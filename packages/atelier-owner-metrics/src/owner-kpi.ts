@@ -49,7 +49,8 @@ interface Kernel {
 }
 const moduleBytes = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
 interface Settlement {
-  delivery(id: number, key: number, time: number, points: number, code: number, kept: number): void
+  delivery(id: number, time: number, points: number, code: boolean, state: number, judged: boolean, root: boolean): number
+  delivery_order(id: number, priority: number, key: number): void
   commit(id: number, sha: number): void
   parent(id: number, parent: number): void
   settle(): void

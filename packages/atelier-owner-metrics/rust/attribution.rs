@@ -10,6 +10,7 @@ struct Row {
     points: Option<f64>,
     time: f64,
     key: usize,
+    priority: usize,
     commits: Vec<usize>,
     primary: Option<usize>,
     net: f64,
@@ -85,7 +86,15 @@ impl Ledger {
             let root = find(&mut roots, i);
             group_depth[root] = group_depth[root].max(depth[i]);
             let old = primary[root];
-            let preference = |j: usize| (!rows[j].kept, Reverse(depth[j]), rows[j].time, j);
+            let preference = |j: usize| {
+                (
+                    !rows[j].kept,
+                    Reverse(depth[j]),
+                    rows[j].time,
+                    rows[j].priority,
+                    j,
+                )
+            };
             if old == NONE || preference(i) < preference(old) {
                 primary[root] = i;
             }
@@ -109,6 +118,7 @@ impl Ledger {
                     rows[k].commits.len(),
                     rows[k].time,
                     rows[k].key,
+                    rows[k].priority,
                     k,
                 )
             };
@@ -178,19 +188,52 @@ fn find(roots: &mut [usize], mut i: usize) -> usize {
     i
 }
 thread_local! {static DATA:RefCell<Ledger>=RefCell::new(Ledger::default());}
+// State codes match LIVE_STATES. A covered row can regain its credit only
+// if its judgment still matches the current evidence. Preserve a previous
+// winner only if it was the credited root of this same judgment.
+const PENDING: usize = 0;
+const CREDITED: usize = 2;
+const COVERED: usize = 3;
+fn eligibility(state: usize, judged: bool, root: bool) -> (usize, bool) {
+    let own = match state {
+        COVERED if judged => CREDITED,
+        COVERED => PENDING,
+        other => other,
+    };
+    (own, state == CREDITED && root && judged)
+}
+
 #[no_mangle]
-pub extern "C" fn delivery(i: usize, key: usize, time: f64, points: f64, code: i32, kept: i32) {
-    DATA.with(|x| {
-        let mut data = x.borrow_mut();
+pub extern "C" fn delivery(
+    i: usize,
+    time: f64,
+    points: f64,
+    code: bool,
+    state: usize,
+    judged: bool,
+    root: bool,
+) -> usize {
+    let (own, kept) = eligibility(state, judged, root);
+    DATA.with_borrow_mut(|data| {
         data.ensure(i);
         let row = &mut data.rows[i];
         row.active = true;
-        row.key = key;
         row.time = time;
-        row.points = (!points.is_nan()).then_some(points);
-        row.code = code != 0;
-        row.kept = kept != 0;
-    })
+        row.points = (own == CREDITED && !points.is_nan()).then_some(points);
+        row.code = code;
+        row.kept = kept;
+    });
+    own
+}
+
+// IDs arrive in SQLite order. Preserve JS UTF-16 tie breaks separately,
+// without retaining JSON commit lists until all IDs and keys are sorted.
+#[no_mangle]
+pub extern "C" fn delivery_order(i: usize, priority: usize, key: usize) {
+    DATA.with_borrow_mut(|data| {
+        data.rows[i].priority = priority;
+        data.rows[i].key = key;
+    });
 }
 #[no_mangle]
 pub extern "C" fn parent(i: usize, j: usize) {
@@ -224,6 +267,25 @@ mod tests {
             points: Some(points),
             ..Row::default()
         }
+    }
+    #[test]
+    fn restore_only_current_judgments() {
+        assert_eq!(eligibility(COVERED, false, true), (PENDING, false));
+        assert_eq!(eligibility(COVERED, true, true), (CREDITED, false));
+        assert_eq!(eligibility(CREDITED, false, true), (CREDITED, false));
+        assert_eq!(eligibility(CREDITED, true, false), (CREDITED, false));
+        assert_eq!(eligibility(CREDITED, true, true), (CREDITED, true));
+        assert_eq!(eligibility(1, true, true), (1, false));
+    }
+    #[test]
+    fn priority_is_independent_of_arrival() {
+        let mut x = Ledger {
+            rows: vec![row(1, &[1], 2.), row(1, &[1], 5.)],
+        };
+        x.rows[0].priority = 1;
+        x.settle();
+        assert_eq!(x.rows[0].primary, Some(1));
+        assert_eq!(x.rows[1].net, 5.);
     }
     #[test]
     fn transitive() {

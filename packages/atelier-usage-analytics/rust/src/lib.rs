@@ -1,6 +1,6 @@
+mod calibration;
 mod delivery;
 mod steps;
-mod calibration;
 use serde::Serialize;
 use std::cmp::Ordering;
 
@@ -53,15 +53,24 @@ struct Ranking {
     all_accounts: Vec<(usize, f64, f64)>,
     entries: Vec<Entry>,
 }
-fn ranking(data: &[u8]) -> Option<Ranking> {
-    if data.len() % 64 != 0 {
-        return None;
-    }
-    let mut groups: Vec<Entry> = vec![];
-    let mut weights: Vec<(bool, f64)> = vec![];
-    let mut total = 0.;
-    for raw in data.chunks_exact(64) {
-        let [model, input, cache, output, at, account, group, row] = numbers(raw);
+// Aggregate at the host cursor. No event buffer, statement or account
+// identifier survives this ranking instance.
+#[derive(Default)]
+struct Ranker {
+    groups: Vec<Entry>,
+    weights: Vec<(bool, f64)>,
+    total: f64,
+}
+impl Ranker {
+    fn push(
+        &mut self,
+        [model, input, cache, output, at, account, group, row]: [f64; 8],
+    ) -> Option<()> {
+        let Self {
+            groups,
+            weights,
+            total,
+        } = self;
         let (cost, estimated) = weight([model, input, cache, output]);
         // Negative one-based indices identify seeded accounts.
         let seeded = account < 0.;
@@ -70,7 +79,7 @@ fn ranking(data: &[u8]) -> Option<Ranking> {
             weights.push((seeded, 0.))
         }
         weights.get_mut(account)?.1 += cost;
-        total += cost;
+        *total += cost;
         let id = group as usize / 3;
         if id == groups.len() {
             groups.push(Entry {
@@ -91,53 +100,104 @@ fn ranking(data: &[u8]) -> Option<Ranking> {
         e.weighted_tokens += cost;
         e.last_at = e.last_at.max(at);
         e.estimated |= estimated;
+        Some(())
     }
-    let share = |cost: f64| {
-        if total > 0. {
-            (cost / total * 1000.).round() / 10.
-        } else {
-            0.
+    fn finish(self) -> Ranking {
+        let Self {
+            groups,
+            weights,
+            total,
+        } = self;
+        let share = |cost: f64| {
+            if total > 0. {
+                (cost / total * 1000.).round() / 10.
+            } else {
+                0.
+            }
+        };
+        let mut top: [Vec<Entry>; 3] = Default::default();
+        for e in groups.into_iter().filter(|e| e.weighted_tokens > 0.) {
+            let list = &mut top[e.kind];
+            let pos = list.partition_point(|item| order(item, &e).is_lt());
+            if pos < LIMIT {
+                list.insert(pos, e);
+                list.truncate(LIMIT)
+            }
         }
-    };
-    let mut top: [Vec<Entry>; 3] = Default::default();
-    for e in groups.into_iter().filter(|e| e.weighted_tokens > 0.) {
-        let list = &mut top[e.kind];
-        let pos = list.partition_point(|item| order(item, &e).is_lt());
-        if pos < LIMIT {
-            list.insert(pos, e);
-            list.truncate(LIMIT)
+        let mut entries: Vec<_> = top.into_iter().flatten().collect();
+        entries.sort_unstable_by(order);
+        for e in &mut entries {
+            e.share = share(e.weighted_tokens);
+            e.weighted_tokens = e.weighted_tokens.round();
+        }
+        let mut accounts = vec![];
+        let mut all_accounts = vec![];
+        let mut unknown = 0.;
+        for (i, (seeded, w)) in weights.into_iter().enumerate() {
+            if w <= 0. {
+                continue;
+            }
+            let item = (i, w.round(), share(w));
+            all_accounts.push(item);
+            if seeded {
+                accounts.push(item)
+            } else {
+                unknown += w
+            }
+        }
+        if unknown > 0. {
+            accounts.push((usize::MAX, unknown.round(), share(unknown)))
+        }
+        Ranking {
+            total_weighted_tokens: total.round(),
+            accounts,
+            all_accounts,
+            entries,
         }
     }
-    let mut entries: Vec<_> = top.into_iter().flatten().collect();
-    entries.sort_unstable_by(order);
-    for e in &mut entries {
-        e.share = share(e.weighted_tokens);
-        e.weighted_tokens = e.weighted_tokens.round();
-    }
-    let mut accounts = vec![];
-    let mut all_accounts = vec![];
-    let mut unknown = 0.;
-    for (i, (seeded, w)) in weights.into_iter().enumerate() {
-        if w <= 0. {
-            continue;
-        }
-        let item = (i, w.round(), share(w));
-        all_accounts.push(item);
-        if seeded {
-            accounts.push(item)
-        } else {
-            unknown += w
-        }
-    }
-    if unknown > 0. {
-        accounts.push((usize::MAX, unknown.round(), share(unknown)))
-    }
-    Some(Ranking {
-        total_weighted_tokens: total.round(),
-        accounts,
-        all_accounts,
-        entries,
+}
+
+thread_local! {
+    static RANKER: std::cell::RefCell<Ranker> = std::cell::RefCell::new(Ranker::default());
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rank_run(
+    model: f64,
+    input: f64,
+    cache: f64,
+    output: f64,
+    at: f64,
+    account: f64,
+    group: f64,
+) -> bool {
+    // Group IDs increase in order of first appearance, including zero-cost
+    // rows. Their ordinal is therefore also the stable final tie break.
+    RANKER.with_borrow_mut(|ranker| {
+        ranker
+            .push([
+                model,
+                input,
+                cache,
+                output,
+                at,
+                account,
+                group,
+                (group / 3.).floor(),
+            ])
+            .is_some()
     })
+}
+#[cfg(test)]
+fn ranking(data: &[u8]) -> Option<Ranking> {
+    if data.len() % 64 != 0 {
+        return None;
+    }
+    let mut ranker = Ranker::default();
+    for raw in data.chunks_exact(64) {
+        ranker.push(numbers(raw))?;
+    }
+    Some(ranker.finish())
 }
 
 #[derive(Default, Serialize)]
@@ -206,7 +266,9 @@ fn pacing(data: &[u8]) -> Option<Vec<Hour>> {
 
 fn run(method: u32, data: &[u8]) -> Option<Vec<u8>> {
     match method {
-        0 => serde_json::to_vec(&ranking(data)?).ok(),
+        0 if data.is_empty() => {
+            RANKER.with_borrow_mut(|state| serde_json::to_vec(&std::mem::take(state).finish()).ok())
+        }
         1 => serde_json::to_vec(&pacing(data)?).ok(),
         2 if data.len() == 32 => serde_json::to_vec(&weight(numbers(data))).ok(),
         3..=5 => calibration::run(method, data),
@@ -267,6 +329,21 @@ mod tests {
         assert_eq!(r.entries.len(), 90);
         assert_eq!(r.entries[0].row, 2);
         assert_eq!(r.entries[89].row, 87);
+    }
+    #[test]
+    fn streamed_owners_keep_their_first_ordinal_and_reset_between_windows() {
+        assert!(rank_run(1., 0., 0., 0., 7., -1., 2.));
+        assert!(rank_run(1., 3., 0., 0., 7., -1., 5.));
+        assert!(rank_run(1., 3., 0., 0., 7., 2., 2.));
+        let data = run(0, &[]).unwrap();
+        let ranking: serde_json::Value = serde_json::from_slice(&data).unwrap();
+        assert_eq!(ranking["entries"][0]["row"], 0);
+        assert_eq!(ranking["entries"][0]["runs"], 2);
+        assert_eq!(ranking["entries"][1]["row"], 1);
+        let data = run(0, &[]).unwrap();
+        let empty: serde_json::Value = serde_json::from_slice(&data).unwrap();
+        assert_eq!(empty["entries"].as_array().unwrap().len(), 0);
+        assert!(!rank_run(1., 3., 0., 0., 7., 0., 2.));
     }
     #[test]
     fn hourly_boundaries_and_missing_data() {

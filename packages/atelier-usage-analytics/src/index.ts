@@ -1,13 +1,14 @@
 import type { PacingWindow, RankingWindow, UsageAnalyticsHost } from '@atelier-main/usage-analytics'
 import type { EfficiencyReportInput } from '@atelier-shared/contracts/efficiency'
 import { buildTokenEfficiencyReport } from './efficiency/report'
-import { evaluate } from './efficiency/calibration'
+import { evaluate, evaluateRanking } from './efficiency/calibration'
 import type { QuotaPacing, UsageAccount, UsageRankEntry, UsageRanking, UsageRankKind } from '@atelier-shared/contracts/system'
 type Row = ReturnType<UsageAnalyticsHost['rankingRows']>[number]
 
 type Tokens = Pick<Row, 'runtime' | 'inputTokens' | 'cachedInputTokens' | 'outputTokens'>
+const modelCode = (runtime: Row['runtime']) => runtime?.startsWith('claude') ? 2 : runtime === 'codex' ? 1 : 0
 function tokens(row: Tokens, put: (n: number) => void) {
-  put(row.runtime?.startsWith('claude') ? 2 : row.runtime === 'codex' ? 1 : 0)
+  put(modelCode(row.runtime))
   put(row.inputTokens ?? 0)
   put(row.cachedInputTokens ?? NaN)
   put(row.outputTokens ?? 0)
@@ -37,14 +38,21 @@ type AccountRow = [number, number, number]
 type Entry = Omit<UsageRankEntry, keyof ReturnType<typeof owner> | 'accounts'> & { row: number; accounts: number[] }
 type Ranked = { totalWeightedTokens: number; entries: Entry[]; accounts: AccountRow[]; allAccounts: AccountRow[] }
 
-function rankUsage(window: RankingWindow, { rankingRows, isAccountId, seededAccounts }: UsageAnalyticsHost): UsageRanking {
-  const rows = rankingRows(window.rangeStart, window.rangeEnd)
+type RankingHost = UsageAnalyticsHost & {
+  rankingEntries?(rangeStart: number, rangeEnd: number): Iterable<Row>
+}
+function rankUsage(window: RankingWindow, host: RankingHost): UsageRanking {
+  const { isAccountId, seededAccounts } = host
   const groups = [new Map<string, number>(), new Map<string, number>(), new Map<string, number>()]
   const ids = new Map<UsageAccount | null, number>()
-  let next = 0
-  const result = evaluate<Ranked>(0, rows.length * 8, put => {
-    for (let i = 0; i < rows.length; i++) {
-      const row = rows[i]
+  const owners: ReturnType<typeof owner>[] = []
+  const result = evaluateRanking<Ranked>(push => {
+    // Finish the cursor before returning to the host. IteratorClose also runs
+    // when classification or the guest throws partway through a ranking.
+    const rows = host.rankingEntries
+      ? host.rankingEntries(window.rangeStart, window.rangeEnd)
+      : host.rankingRows(window.rangeStart, window.rangeEnd)
+    for (const row of rows) {
       const account = isAccountId(row.account) ? row.account : row.runtime?.startsWith('claude') ? 'claude' : null
       if (window.account && window.account !== account) continue
       let index = ids.get(account)
@@ -56,12 +64,13 @@ function rankUsage(window: RankingWindow, { rankingRows, isAccountId, seededAcco
       const kind = who.kind === 'task' ? 0 : who.kind === 'chat' ? 1 : 2
       const keys = groups[kind]
       let group = keys.get(who.id)
-      if (group === undefined) keys.set(who.id, group = 3 * next++ + kind)
-      tokens(row, put)
-      put(row.at)
-      put(index)
-      put(group)
-      put(i)
+      if (group === undefined) {
+        group = 3 * owners.length + kind
+        keys.set(who.id, group)
+        owners.push(who)
+      }
+      if (!push(modelCode(row.runtime), row.inputTokens ?? 0, row.cachedInputTokens ?? NaN,
+        row.outputTokens ?? 0, row.at, index, group)) throw new Error('Invalid usage records')
     }
   })
   const names = [...ids.keys()]
@@ -72,7 +81,7 @@ function rankUsage(window: RankingWindow, { rankingRows, isAccountId, seededAcco
   const entries = result.entries.map(({ row, accounts, ...entry }) => {
     const allAccounts = accounts.map(id => names[id]).filter((id): id is UsageAccount => id !== null)
       .sort((a, b) => order.indexOf(a) - order.indexOf(b))
-    return { ...owner(rows[row]), ...entry, accounts: allAccounts.filter(id => seededAccounts.includes(id)), allAccounts }
+    return { ...owners[row], ...entry, accounts: allAccounts.filter(id => seededAccounts.includes(id)), allAccounts }
   })
   return { ...window, totalWeightedTokens: result.totalWeightedTokens, accounts: accounts(result.accounts), allAccounts: accounts(result.allAccounts), entries }
 }
