@@ -1,4 +1,4 @@
-import { createDay, medianResponse, wakingTime, moodPolicy } from './owner-kpi'
+import { createDay, medianResponse, wakingTime, moodPolicy, waitPolicy, waitQueries } from './owner-kpi'
 import type Database from 'better-sqlite3'
 import type { UserBuiltinMetric, UserDayReport, UserDeduction } from '@atelier-shared/contracts/owners'
 import type { OwnerMetricsHost } from '@atelier-main/owner-metrics-host'
@@ -218,25 +218,17 @@ interface WaitRow extends Omit<UserWait, 'activeWaitMs'> { status: string; stopp
 
 // A null lower bound requests open waits only. Older resolved history never
 // has to be returned to Node to reconstruct a single owner day.
-function waitRows(db: Database.Database, until: number, from: number | null = null, self = ownScope(db)): WaitRow[] {
-  const rows: WaitRow[] = []
-  function append(input: Iterable<WaitRow>) {
-    for (const row of input) if (!self(row.taskId ?? null, row.conversationId ?? null)) rows.push(row)
+function* waitRows(db: Database.Database, until: number, from: number | null, self: OwnerScope): Generator<WaitRow> {
+  const include = (row: WaitRow) => !self(row.taskId ?? null, row.conversationId ?? null)
+  const args = from === null ? [until] : [until, from]
+  for (const sql of waitQueries(from === null)) {
+    for (const row of db.prepare(sql).iterate(...args) as Iterable<WaitRow>) if (include(row)) yield row
   }
-  const forms = db.prepare(`SELECT 'form:'||a.id AS key,a.title,a.created_at AS start,a.answered_at AS end,a.status,a.updated_at AS stoppedAt,
-    COALESCE(a.task_id,c.task_id) AS taskId,a.conversation_id AS conversationId,a.id AS interactionId
-    FROM agent_interactions a LEFT JOIN conversations c ON c.id=a.conversation_id WHERE a.created_at<? AND (a.answered_at IS NULL OR a.answered_at>=?) AND NOT (a.status='answered' AND a.answered_by IS NOT NULL)`).iterate(until, from) as Iterable<WaitRow>
-  append(forms)
-  const stages = db.prepare(`SELECT * FROM (SELECT 'stage:'||v.id AS key, t.title, v.arrived_at AS start,
-    (SELECT MIN(r.completed_at) FROM task_stage_records r WHERE r.visit_id=v.id AND r.decided_by='human') AS end,
-    v.status, v.completed_at AS stoppedAt,v.task_id AS taskId,v.id AS visitId,t.status AS taskStatus
-    FROM task_node_visits v JOIN workflow_nodes n ON n.id=v.node_id JOIN tasks t ON t.id=v.task_id
-    WHERE n.assignee_type='human' AND v.arrived_at<?
-      AND NOT EXISTS (SELECT 1 FROM task_stage_assignees a WHERE a.task_id=v.task_id AND a.node_id=v.node_id AND a.member_id!='${PRIMARY_ADMIN_MEMBER_ID}')) AS w
-      WHERE w.end IS NULL OR w.end>=?`).iterate(until, from) as Iterable<WaitRow>
-  append(stages)
-  return rows.sort((a, b) => a.start - b.start || a.key.localeCompare(b.key))
 }
+
+const statuses = ['active', 'pending', 'answered', 'cancelled']
+type WaitKey = Pick<UserWait, 'start' | 'key'>
+const orderWait = (a: WaitKey, b: WaitKey) => a.start - b.start || a.key.localeCompare(b.key)
 
 function asWait(row: WaitRow, until: number): UserWait {
   return { key: row.key, title: row.title, start: row.start, end: row.end, activeWaitMs: activeWaitMs(row.start, until),
@@ -246,16 +238,35 @@ function asWait(row: WaitRow, until: number): UserWait {
 
 function userWaits(db: Database.Database, date: string) { return waitsForScope(db, date, ownScope(db)) }
 function waitsForScope(db: Database.Database, date: string, self: OwnerScope): { resolved: UserWait[]; stale: UserWait[] } {
-  const from = dayStart(date), to = dayEnd(date), rows = waitRows(db, to, from, self)
-  const resolved = rows.filter(row => row.end !== null && row.end >= from && row.end < to && (row.interactionId ? row.status === 'answered' : true)).map(row => asWait(row, row.end!))
-  const stale = rows.filter(row => (row.end === null || row.end >= to)
-    && (row.interactionId ? row.status !== 'cancelled' || (row.stoppedAt ?? 0) >= to : row.status === 'active' || (row.stoppedAt ?? 0) >= to))
-    .map(row => asWait(row, to)).filter(row => row.activeWaitMs >= USER_SCORE_RULES.timeliness.staleMs).slice(0, USER_SCORE_RULES.timeliness.staleMaxItems)
-  return { resolved, stale }
+  const from = dayStart(date), to = dayEnd(date)
+  const { staleMaxItems, staleMs } = USER_SCORE_RULES.timeliness
+  const resolved: UserWait[] = [], stale: UserWait[] = []
+  const policy = waitPolicy()
+  for (const row of waitRows(db, to, from, self)) {
+    const action = policy.wait_action(false, !!row.interactionId, statuses.indexOf(row.status), false,
+      row.end ?? NaN, row.stoppedAt ?? 0, from, to)
+    if (action === 1) resolved.push(asWait(row, row.end!))
+    if (action !== 2) continue
+    // Keep the oldest qualifying waits. A locale tie favors the earlier
+    // cursor entry, as in the original stable sort.
+    if (stale.length === staleMaxItems && orderWait(row, stale[stale.length - 1]) >= 0) continue
+    const candidate = asWait(row, to)
+    if (candidate.activeWaitMs >= staleMs) {
+      stale.push(candidate)
+      stale.sort(orderWait)
+      if (stale.length > staleMaxItems) stale.pop()
+    }
+  }
+  return { resolved: resolved.sort(orderWait), stale }
 }
 
 function openUserWaits(db: Database.Database, now: number): UserWait[] {
-  return waitRows(db, now + 1).filter(row => row.end === null && (row.interactionId ? row.status === 'pending' : row.status === 'active' && row.taskStatus === 'in_progress')).map(row => asWait(row, now))
+  const policy = waitPolicy(), open: UserWait[] = []
+  for (const row of waitRows(db, now + 1, null, ownScope(db))) {
+    if (policy.wait_action(true, !!row.interactionId, statuses.indexOf(row.status), row.taskStatus === 'in_progress',
+      row.end ?? NaN, 0, 0, 0) === 3) open.push(asWait(row, now))
+  }
+  return open.sort(orderWait)
 }
 
 function userDayReport(db: Database.Database, date: string, now: number): UserDayReport {

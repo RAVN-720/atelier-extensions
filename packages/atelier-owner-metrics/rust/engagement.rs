@@ -190,3 +190,110 @@ mod tests {
         assert_eq!(wait_ms(0., 7. * HOUR, 0., 0., 0., 8., 23.), 0.);
     }
 }
+
+// Missing end is NaN. Resolve on [from, until); cancellation at or after
+// the boundary still counts for the past day.
+// 0: skip, 1: resolved, 2: potentially stale, 3: open right now.
+#[no_mangle]
+pub extern "C" fn wait_action(
+    live: bool,
+    form: bool,
+    status: i32,
+    running: bool,
+    end: f64,
+    stopped: f64,
+    from: f64,
+    until: f64,
+) -> u32 {
+    const ACTIVE: i32 = 0;
+    const PENDING: i32 = 1;
+    const ANSWERED: i32 = 2;
+    const CANCELLED: i32 = 3;
+    if live {
+        let open = if form {
+            status == PENDING
+        } else {
+            status == ACTIVE && running
+        };
+        return if open && end.is_nan() { 3 } else { 0 };
+    }
+    if end < until {
+        return u32::from(end >= from && (!form || status == ANSWERED));
+    }
+    let waiting = if form {
+        status != CANCELLED
+    } else {
+        status == ACTIVE
+    };
+    if waiting || stopped >= until {
+        2
+    } else {
+        0
+    }
+}
+
+#[test]
+fn boundary_waits() {
+    let pending = f64::NAN;
+    let decide =
+        |form, status, end, stopped| wait_action(false, form, status, true, end, stopped, 10., 20.);
+    assert_eq!(decide(true, 2, 9., 9.), 0);
+    assert_eq!(decide(true, 2, 10., 10.), 1);
+    assert_eq!(decide(true, 2, 20., 20.), 2);
+    assert_eq!(decide(true, 3, pending, 19.), 0);
+    assert_eq!(decide(true, 3, pending, 20.), 2);
+    assert_eq!(decide(false, -1, 12., 12.), 1);
+    assert_eq!(decide(false, -1, pending, 19.), 0);
+    assert_eq!(decide(false, 0, pending, 0.), 2);
+    assert_eq!(wait_action(true, false, 0, false, pending, 0., 0., 0.), 0);
+    assert_eq!(wait_action(true, false, 0, true, pending, 0., 0., 0.), 3);
+    assert_eq!(wait_action(true, true, 1, false, pending, 0., 0., 0.), 3);
+    assert_eq!(wait_action(true, true, 1, false, 1., 0., 0., 0.), 0);
+}
+
+// The live reminder path needs no closed titles or history. A null MIN
+// matches the absence of a human record with non-null completion.
+// member_admin is core's PRIMARY_ADMIN_MEMBER_ID, also used by actionStream.
+const WAITS: &str = concat!(
+    r#"SELECT 'form:'||a.id AS key,a.title,a.created_at AS start,a.answered_at AS end,a.status,a.updated_at AS stoppedAt,
+    COALESCE(a.task_id,c.task_id) AS taskId,a.conversation_id AS conversationId,a.id AS interactionId
+    FROM agent_interactions a LEFT JOIN conversations c ON c.id=a.conversation_id WHERE a.created_at<? AND (a.answered_at IS NULL OR a.answered_at>=?) AND NOT (a.status='answered' AND a.answered_by IS NOT NULL)"#,
+    "\0",
+    r#"SELECT * FROM (SELECT 'stage:'||v.id AS key, t.title, v.arrived_at AS start,
+    (SELECT MIN(r.completed_at) FROM task_stage_records r WHERE r.visit_id=v.id AND r.decided_by='human') AS end,
+    v.status, v.completed_at AS stoppedAt,v.task_id AS taskId,v.id AS visitId,t.status AS taskStatus
+    FROM task_node_visits v JOIN workflow_nodes n ON n.id=v.node_id JOIN tasks t ON t.id=v.task_id
+    WHERE n.assignee_type='human' AND v.arrived_at<?
+      AND NOT EXISTS (SELECT 1 FROM task_stage_assignees a WHERE a.task_id=v.task_id AND a.node_id=v.node_id AND a.member_id!='member_admin')) AS w
+      WHERE w.end IS NULL OR w.end>=?"#,
+    "\0",
+    r#"SELECT 'form:'||a.id AS key,a.title,a.created_at AS start,a.answered_at AS end,a.status,a.updated_at AS stoppedAt,
+    COALESCE(a.task_id,c.task_id) AS taskId,a.conversation_id AS conversationId,a.id AS interactionId
+    FROM agent_interactions a LEFT JOIN conversations c ON c.id=a.conversation_id WHERE a.created_at<? AND a.status='pending' AND a.answered_at IS NULL"#,
+    "\0",
+    r#"SELECT 'stage:'||v.id AS key, t.title, v.arrived_at AS start,
+    NULL AS end,
+    v.status, v.completed_at AS stoppedAt,v.task_id AS taskId,v.id AS visitId,t.status AS taskStatus
+    FROM task_node_visits v JOIN workflow_nodes n ON n.id=v.node_id JOIN tasks t ON t.id=v.task_id
+    WHERE n.assignee_type='human' AND v.arrived_at<?
+      AND NOT EXISTS (SELECT 1 FROM task_stage_assignees a WHERE a.task_id=v.task_id AND a.node_id=v.node_id AND a.member_id!='member_admin')
+      AND v.status='active' AND t.status='in_progress'
+      AND NOT EXISTS (SELECT 1 FROM task_stage_records r WHERE r.visit_id=v.id AND r.decided_by='human' AND r.completed_at IS NOT NULL)"#,
+    "\0",
+);
+#[no_mangle]
+pub extern "C" fn waits_ptr() -> *const u8 {
+    WAITS.as_ptr()
+}
+#[no_mangle]
+pub extern "C" fn waits_len() -> usize {
+    WAITS.len()
+}
+#[test]
+fn day_and_live_bindings() {
+    let params: Vec<_> = WAITS
+        .split_terminator('\0')
+        .map(|q| q.matches('?').count())
+        .collect();
+    assert_eq!(params, [2, 2, 1, 1]);
+}
