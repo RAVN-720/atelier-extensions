@@ -13,3 +13,5 @@ The `atelier-workflow-growth.panel` view owns workflow/stage performance, interv
 ## Rust scoring policy
 
 Run `sh rust/build.sh` with Rust 1.100.1 and the wasm32-unknown-unknown target to run the native tests and regenerate the embedded policy. The package build verifies the source and artifact digests. The module imports no host functions. Its records use batch-local numeric identifiers, without task titles, node names, model names or stage output. The host restores snapshot metadata and inserts each snapshot through the existing transaction.
+
+The Rust planner streams up to 64 snapshots per page through a guest private to each backfill. Nested inserts cannot overwrite its cursor. The host retains input metadata and the caller's required evaluation history. Proposal selection walks backward only until the latest twenty matching evaluations are found.
