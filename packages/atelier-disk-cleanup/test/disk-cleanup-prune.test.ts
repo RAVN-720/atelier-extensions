@@ -60,6 +60,11 @@ afterEach(() => {
   rmSync(directory, { recursive: true, force: true })
 })
 
+it('uses only the final report after many diagnostics and trailing blank lines', async () => {
+  fixture.output = 'progress\r\n'.repeat(250000) + fixture.output + '\n \t\r\n'
+  await expect(pruneArtifactRoots()).resolves.toEqual({ freedBytes: 8192, deleted: 3, skipped: { testflight: 'release-running' } })
+})
+
 it('runs a bounded asynchronous Node child with paths as arguments and maps its last JSON line', async () => {
   const commit = 'a'.repeat(40)
   fixture.commit = commit
