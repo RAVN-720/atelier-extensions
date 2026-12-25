@@ -339,11 +339,11 @@ function createWorkflowPromptService(host) {
                 if (done)
                     tell();
                 // Nothing it needs comes back within a minute.
-                retryAt = queue.length && !done ? Date.now() + PROMPT_SERVICE.retryMs : 0;
+                retryAt = prompt_scorer_1.scoreSchedule.retry(Date.now(), !!queue.length, !!done);
             }
             catch (error) {
                 console.error('[workflow-prompts] scoring failed:', error);
-                retryAt = Date.now() + PROMPT_SERVICE.retryMs;
+                retryAt = prompt_scorer_1.scoreSchedule.retry(Date.now(), true, false);
             }
             finally {
                 scoring = false;

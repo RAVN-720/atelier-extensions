@@ -1,4 +1,4 @@
-import { createSettlement, pointsPolicy } from './owner-kpi'
+import { createSettlement, deliveryRows, pointsPolicy } from './owner-kpi'
 import type Database from 'better-sqlite3'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
@@ -181,8 +181,7 @@ function highlight(notes: Highlights, name: string | null, out: Record<string, u
 /** Keep only repository names, the current delivery and (when judging) the prompt tail.
  * Close the synchronous iterator before callers run git or write to the database. */
 function codeDelivery(db: Database.Database, task: Delivery, notes?: Highlights) {
-  const rows = db.prepare(`SELECT n.name, n.role, r.status, r.output, r.completed_at AS completedAt FROM task_stage_records r
-    LEFT JOIN workflow_nodes n ON n.id = r.node_id WHERE r.task_id = ? ORDER BY r.created_at, r.id`).iterate(task.id) as Iterable<StageRow>
+  const rows = db.prepare(deliveryRows()).iterate(Number(!!notes), task.id) as Iterable<StageRow>
   const paths = new Set<string>(), worktrees = new Set<string>()
   const policy = pointsPolicy()
   let state = 0, latest = NaN, head: string | null = null, base: string | null = null
@@ -596,7 +595,7 @@ async function consistencyCheck(db: Database.Database, now: number, deps: WorkPo
   const last = Number((db.prepare("SELECT value FROM efficiency_meta WHERE key='work_points_v2_checked_at'").get() as { value: string } | undefined)?.value ?? 0)
   if (now - last < WORK_POINT_RULES.checkEveryMs) return
   // Waits out the judging backlog; a failed judgment, retried daily, does not hold it.
-  if ((db.prepare("SELECT COUNT(*) AS n FROM work_points_v2 WHERE state='pending'").get() as { n: number }).n) return
+  if (db.prepare("SELECT 1 FROM work_points_v2 WHERE state='pending' LIMIT 1").get()) return
   db.prepare("INSERT INTO efficiency_meta (key, value) VALUES ('work_points_v2_checked_at', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(now))
   const rows = db.prepare(`SELECT w.task_id AS taskId, w.points, w.evidence FROM work_points_v2 w WHERE w.state='credited' AND w.version=? AND w.evidence IS NOT NULL
     ORDER BY (SELECT MAX(c.checked_at) FROM work_points_v2_checks c WHERE c.task_id = w.task_id) IS NOT NULL, (SELECT MAX(c.checked_at) FROM work_points_v2_checks c WHERE c.task_id = w.task_id), w.assessed_at

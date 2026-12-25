@@ -383,6 +383,12 @@ function lengthFindings(corpus: Corpus): { score: number; findings: Finding[] } 
 // ─── Candidate pairs ─────────────────────────────────────────────────────────
 
 interface Kernel {
+  schedule_limit(index: number): number
+  due_trigger(now: number, at: number): number
+  daily_slot(minute: number): number
+  retry_blocked(now: number, failed: number): number
+  reuse_run(now: number, end: number): number
+  workflow_retry(now: number, queued: boolean, done: boolean): number
   calibration_moved(answered: number, same: number): number
   calibration_result(answered: number, same: number, second: number, agree: number): number
   add_exit(index: number, current: boolean): void
@@ -416,6 +422,10 @@ function kernel(together: (i: number, j: number) => boolean, compare: (a: number
   } }).exports as unknown as Kernel
 }
 const rules = kernel(() => false, () => 0)
+export const scoreSchedule = {
+  limit: rules.schedule_limit, due: rules.due_trigger, daily: rules.daily_slot,
+  blocked: rules.retry_blocked, reuse: rules.reuse_run, retry: rules.workflow_retry
+}
 export const calibrationMoves = rules.calibration_moved
 export function calibrationTotals(answered: number, same: number, second: number, agree: number) {
   const counts = rules.calibration_result(answered, same, second, agree)
