@@ -55,15 +55,20 @@ export function runChild(command, args, options) {
   }
   const timeout = setTimeout(() => terminate(30_000), options.timeout)
   const output = new Promise((resolve, reject) => {
-    child.stdout.on('data', (chunk) => {
+    function receive(chunk) {
       if (!stream.write(chunk) && !terminated) terminate(3000)
-    })
-    child.once('error', reject)
-    child.once('close', code => {
+    }
+    function finish(code) {
+      // Keep no dangling rejection handler on a successfully closed child.
+      child.off('error', reject)
+      child.stdout.off('data', receive)
       const report = code === 0 ? stream.finish() : null
       if (report !== null) resolve(report)
       else reject(new Error('Worktree cache child failed'))
-    })
+    }
+    child.stdout.on('data', receive)
+    child.once('error', reject)
+    child.once('close', finish)
   }).finally(() => {
     stream.discard()
     clearTimeout(timeout)
