@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import { newPlanBlock, type PlanBlock } from '../../src/shared/timebox-placement'
-import { buildReplan, ReplanError, type ReplanEvent } from '../../src/shared/timebox-replan'
+import { buildReplan, ReplanError } from '../../rust/replan.mjs'
+import type { ReplanEvent } from '../../src/shared/contracts/timebox'
 import { DEFAULT_TIMEBOX_SETTINGS } from '../../src/shared/timebox-rules'
 
 const hm = (text: string) => { const [h, m] = text.split(':').map(Number); return h * 60 + m }

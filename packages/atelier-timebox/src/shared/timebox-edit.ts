@@ -22,7 +22,7 @@
  */
 import type { DayBlockKind, FragmentItem, ItemComplexity, ItemPriority, MovedItem, NewItem, ReplanChange, ReplanProposal } from './contracts/timebox'
 import { fitsAt, fragmentBlockTitle, gapAfter, newPlanBlock, requiredGap, activeBlock, type Interval, type PlanBlock } from './timebox-placement'
-import { displayTitle } from './timebox-replan'
+import { displayTitle } from '../../rust/replan.mjs'
 import { MORNING_END, type TimeboxSettings } from './timebox-rules'
 import { formatClock, formatClockRange, formatMinute } from './timebox-time'
 
