@@ -5,7 +5,7 @@
     "zh-TW": "流程成效評估",
     "en": "Workflow Evaluation"
   },
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "Optional workflow evidence grading, attention budgets and optimization proposal policy",
   "main": "./dist/index.cjs",
   "engines": {
