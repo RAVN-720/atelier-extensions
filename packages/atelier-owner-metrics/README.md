@@ -4,6 +4,11 @@ Owner metrics, scoring, work assessment and the analytics view for Atelier. Requ
 
 The package owns policy and rendering. Metric judgments use the loader's package/version/content identity, cross-reload host leases and stale-continuation guards. Missing metric policy does not run scoring.
 
+Stage histories stream from SQLite. Rust tracks the current delivery and checks release evidence.
+Deployment presence spans the workflow, while proof of success starts over at each new Dev head.
+The host retains distinct checkout paths and the latest eight stage summaries, six test results and last verification for the prompt.
+Raw outputs stay out of Wasm and are discarded as the iterator advances.
+
 ## Host data
 
 - Owner days, quiet hours and day reports follow the host time zone (`context.timeZone()`). The view uses the browser's zone.

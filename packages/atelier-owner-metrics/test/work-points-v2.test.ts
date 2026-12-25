@@ -116,6 +116,32 @@ describe('work points v2 against the database', () => {
   }
   const code = (taskId: string, head: string, base = 'base') => stage(taskId, 'dev', { baseSha: base, commitSha: head, worktreePath: '/nowhere' })
 
+  it('checks the first Dev report even when an earlier release used the same SHA', async () => {
+    const id = task()
+    stage(id, 'deploy', { pushedCommitSha: 'h1', condition: 'deployed' })
+    code(id, 'h1')
+    stage(id, 'review', { decision: 'merged', mergedCommitSha: 'h2' })
+    await pass()
+    expect(row(id)?.state).toBe('unverified')
+    expect(onMain).toHaveBeenCalledWith(expect.arrayContaining(['/nowhere']), 'h1')
+  })
+
+  it('keeps only the latest non-empty prompt highlights while reading long histories', async () => {
+    const id = task()
+    for (let n = 0; n < 12; n++) stage(id, 'review', {
+      summary: `stage[${n}]`, tests: ['', `test[${n}]`], deploymentVerification: { verified: n }, other: 'x'.repeat(8192)
+    })
+    stage(id, 'review', { summary: 'ignored', tests: ['ignored'], deploymentVerification: 'ignored' }, 'failed')
+    await pass()
+    const prompt = judge.mock.calls[0][0]
+    expect(prompt).toContain('stage[4]')
+    expect(prompt).not.toContain('stage[3]')
+    expect(prompt).toContain('test[6]')
+    expect(prompt).not.toContain('test[5]')
+    expect(prompt).toContain('{"verified":11}')
+    expect(prompt).not.toContain('{"verified":10}')
+  })
+
   it.each([
     ['a done task without code', (id: string) => void id, 'credited'],
     ['a deployed code task', (id: string) => { code(id, 'h1'); stage(id, 'deploy', { condition: 'deployed' }) }, 'credited'],
