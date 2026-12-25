@@ -1,7 +1,7 @@
 import * as serverReader from '../src/shared/prompt-text'
 import * as viewReader from '../view/shared/prompt-text'
 import { expect, it } from 'vitest'
-import type { PromptDecision, PromptIssue, PromptMoveTarget } from '../src/shared/contracts/workflow-prompts'
+import type { PromptDecision, PromptIssue, PromptMoveTarget } from '../view/shared/contracts/workflow-prompts'
 import { applyEdits, pairSentences, diffText, promptSentences, sentenceSpan, sentenceTexts } from '../src/shared/prompt-text'
 import { PlanError, planPrompt, PromptPlan, type PlanInput } from '../src/workflow-prompt-plan'
 
@@ -228,4 +228,15 @@ it('retains split UTF-16 matches and translation groups', () => {
   const text = 'Alpha. Beta. Gamma. Delta.'
   const rows = serverReader.draftSentences(text, [null, 'Alpha. Beta.', 'Alpha. Beta. Gamma.'])
   expect(rows.map(row => text.slice(row.start, row.end))).toEqual(['Alpha. Beta. Gamma.', 'Delta.'])
+})
+
+it('preserves sentence boundaries across long shared prefixes and suffixes', () => {
+  const prefix = '同'.repeat(4097), suffix = '字'.repeat(6145)
+  const before = prefix + '🐈' + suffix + '。\nEnd.'
+  const after = prefix + '🐦' + suffix + '。\nEnd.'
+  expect(applyEdits(before, diffText(before, after))).toBe(after)
+  const left = sentenceSpan(before, 0)!
+  const right = { ...left, from: left.to, to: { sentence: 1, offset: 1 } }
+  expect(serverReader.spansOverlap(left, right)).toBe(false)
+  expect(serverReader.spansOverlap(left, { ...right, locale: 'en' })).toBe(true)
 })

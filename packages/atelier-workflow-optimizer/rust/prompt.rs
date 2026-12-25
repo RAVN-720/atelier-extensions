@@ -1,6 +1,7 @@
 //! Preserve the editor's LCS tie-breaking with one short score row and a
 //! single direction bit per cell. Equal ends remain outside the cell budget.
 mod groups;
+mod ranges;
 mod words;
 use std::cell::RefCell;
 const LIMIT: usize = 1_100_000;
@@ -148,30 +149,31 @@ fn alias(_: usize, _: usize) -> bool {
 
 // UTF-16 offsets must remain valid even for a cut inside a surrogate pair.
 // Only the slice boundaries return to the host, never copies of edit text.
-fn diff(left: &[u32], right: &[u32], a: &[u32], b: &[u32], base: &[u32], next: &[u32]) -> Vec<u32> {
+fn diff(
+    left: &[u32], right: &[u32], a: &[u32], b: &[u32], base_len: usize, next_len: usize,
+    mut shared: impl FnMut(usize, usize, usize, bool) -> usize,
+) -> Vec<u32> {
     let n = left.len() / 2;
     let mut out = vec![0];
     let (mut from, mut to, mut first) = (0, 0, 0);
     let mut hunk = |i: usize, j: usize| {
         let end = if i == n {
-            base.len()
+            base_len
         } else {
             a[2 * i] as usize
         };
         let new_end = if j == right.len() {
-            next.len()
+            next_len
         } else {
             b[2 * j] as usize
         };
         let (mut start, mut new_start, mut stop, mut new_stop) = (from, to, end, new_end);
-        while start < stop && new_start < new_stop && base[start] == next[new_start] {
-            start += 1;
-            new_start += 1
-        }
-        while stop > start && new_stop > new_start && base[stop - 1] == next[new_stop - 1] {
-            stop -= 1;
-            new_stop -= 1
-        }
+        let prefix = shared(start, new_start, (stop - start).min(new_stop - new_start), false);
+        start += prefix;
+        new_start += prefix;
+        let suffix = shared(stop, new_stop, (stop - start).min(new_stop - new_start), true);
+        stop -= suffix;
+        new_stop -= suffix;
         if start < stop || new_start < new_stop {
             for k in first..i {
                 let (s, e) = (a[2 * k] as usize, a[2 * k + 1] as usize);
@@ -216,8 +218,8 @@ fn run(data: &[u32], mode: u32) -> Option<Vec<u32>> {
     }
     let (a, data) = data.split_at_checked(n * 2)?;
     let (b, data) = data.split_at_checked(m.checked_mul(2)?)?;
-    let (base, next) = data.split_at_checked(h[2] as usize)?;
-    Some(diff(left, right, a, b, base, next))
+    let [next_len] = *data else { return None };
+    Some(diff(left, right, a, b, h[2] as usize, next_len as usize, ranges::shared))
 }
 thread_local! {static BUFFER:RefCell<Vec<u32>>=const{RefCell::new(Vec::new())};}
 #[no_mangle]
@@ -279,8 +281,9 @@ mod tests {
                 &[2],
                 &[0, 3],
                 &[0, 3],
-                &[65, 66, 67],
-                &[65, 88, 67]
+                3,
+                3,
+                |_, _, count, _| count.min(1)
             ),
             [0, 0, 3, 0, 3]
         );
