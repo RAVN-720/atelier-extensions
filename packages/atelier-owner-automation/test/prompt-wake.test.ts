@@ -2,7 +2,7 @@ import {afterEach,beforeEach,describe,expect,it} from 'vitest'
 import type Database from 'better-sqlite3'
 import {migratedMemoryDb} from '@atelier-test/migrated-db'
 import {latestPromptScoreRun} from '@atelier-main/prompt-score-store'
-import {promptScoreWakeReason} from '../src/prompt-wake'
+import {moodSummary, promptScoreWakeReason} from '../src/owners'
 const taipei = (hhmm: string, day = '2026-11-13') => new Date(`${day}T${hhmm}:00+08:00`).getTime()
 let db: Database.Database
 beforeEach(() => { db = migratedMemoryDb() })
@@ -23,4 +23,23 @@ describe('prompt wake policy',()=>{
     insert('b', taipei('09:00'), after)
     expect(promptScoreWakeReason(latestPromptScoreRun(db)!, latestPromptScoreRun(db, taipei('09:00'))) !== null).toBe(wakes)
   })
+})
+
+it('indexes the first matching text per source while retaining the classification cursor and output order', () => {
+  const rows = [
+    { source: 'message', sourceId: 'same', mood: 'annoyed', occurredAt: 700, classifiedAt: 800 },
+    { source: 'form', sourceId: 'same', mood: 'upset', occurredAt: 200, classifiedAt: 1200 },
+    { source: 'message', sourceId: 'absent', mood: 'annoyed', occurredAt: 400, classifiedAt: 1100 }
+  ]
+  const summary = moodSummary(rows, (from, until) => {
+    expect([from, until]).toEqual([200, 701])
+    const base = { sourceId: 'same', occurredAt: 700, replyingTo: null, selfOwner: false, ref: { conversationId: 'chat' } }
+    return [
+      { ...base, source: 'message', text: 'first' },
+      { ...base, source: 'message', text: 'second' },
+      { ...base, source: 'form', text: 'form' }
+    ]
+  })
+  expect(summary).toEqual({ urgent: true, moodAt: 1200,
+    detail: 'user_mood: message:same conversation chat annoyed "first"; form:same conversation chat upset "form"; message:absent conversation - annoyed ""' })
 })
