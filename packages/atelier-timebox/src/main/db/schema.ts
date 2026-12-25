@@ -1,4 +1,5 @@
 import { sqliteTable, integer, text } from 'drizzle-orm/sqlite-core'
+import type { ItemComplexity, ItemDeadline, ItemPriority, RepeatRule } from '../../shared/contracts/timebox'
 
 // ─── Timeboxing (docs/timeboxing.md) ─────────────────────────────────────────
 // The user's own time, not agent time. Times of day are minutes from local midnight.
@@ -129,9 +130,9 @@ export const timeboxProposals = sqliteTable('timebox_proposals', {
   /** Free focus items the replan inserts. */
   focus: text('focus_json', { mode: 'json' }).$type<Array<{ itemId: string; title: string; estimateMinutes: number }>>().notNull(),
   /** What the proposal was built on; applying refuses when it changed. Null on proposals from before the day panel. */
-  basis: text('basis_json', { mode: 'json' }).$type<import('./timebox').ProposalBasis>(),
+  basis: text('basis_json', { mode: 'json' }).$type<ProposalBasis>(),
   /** Day panel edits: own focus items and repeat-series changes written with the plan. */
-  edit: text('edit_json', { mode: 'json' }).$type<import('./timebox').ProposalEdit>(),
+  edit: text('edit_json', { mode: 'json' }).$type<ProposalEdit>(),
   createdAt: integer('created_at').notNull(),
   decidedAt: integer('decided_at')
 })
@@ -151,7 +152,7 @@ export const timeboxSeries = sqliteTable('timebox_series', {
   /** Last date of this series after 這次和之後 split or ended it. */
   endDate: text('end_date'),
   /** Per date: removed, or changed times (fixed) / minutes (unset). */
-  exceptions: text('exceptions_json', { mode: 'json' }).$type<Record<string, import('./timebox').SeriesException>>().notNull(),
+  exceptions: text('exceptions_json', { mode: 'json' }).$type<Record<string, SeriesException>>().notNull(),
   removedAt: integer('removed_at'),
   createdAt: integer('created_at').notNull(),
   updatedAt: integer('updated_at').notNull()
@@ -166,3 +167,42 @@ export const timeboxScheduleRules = sqliteTable('timebox_schedule_rules', {
   createdAt: integer('created_at').notNull(),
   updatedAt: integer('updated_at').notNull()
 })
+
+/** One date of a repeat series: removed, or changed times (fixed occurrences) / minutes (unset ones). */
+export type SeriesException = { removed: true } | { start: number; end: number } | { minutes: number }
+
+/** What a proposal was built on. `fragmentIds` and `meetings` are null where the proposal did not read them (report and extend). */
+export interface ProposalBasis {
+  revision: number
+  /** Waiting fragments outside the plan, sorted. */
+  fragmentIds: string[] | null
+  /** Busy events in working hours as `id@start-end`, sorted. */
+  meetings: string[] | null
+  calendarSource: string | null
+}
+
+export interface SeriesFields {
+  title: string
+  estimateMinutes: number
+  priority: ItemPriority
+  complexity: ItemComplexity
+  deadline: ItemDeadline
+  fixedStart: number | null
+  rule: RepeatRule
+}
+
+/** A repeat-series write that commits with the plan. */
+export type SeriesOp =
+  | { kind: 'create'; id: string; startDate: string; fields: SeriesFields }
+  | { kind: 'exception'; seriesId: string; date: string; exception: SeriesException }
+  /** 這次和之後: the series ends the day before; a new one starts at `date` with the change. */
+  | { kind: 'split'; seriesId: string; date: string; newSeriesId: string | null; changes: Partial<SeriesFields> }
+  | { kind: 'update'; seriesId: string; changes: Partial<SeriesFields> }
+  | { kind: 'remove'; seriesId: string }
+
+/** Day panel edits written with the plan when a proposal is applied. */
+export interface ProposalEdit {
+  /** `fixedStart` is set only for an item saved with a set time (left as it is when absent). */
+  focus: Array<{ itemId: string; title: string; estimateMinutes: number; labels: import('../../shared/timebox-placement').FocusLabels; fixedStart?: number | null }>
+  series: SeriesOp[]
+}

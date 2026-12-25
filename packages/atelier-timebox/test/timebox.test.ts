@@ -1,3 +1,5 @@
+import Database from 'better-sqlite3'
+import { migrateTimebox } from '../src/shared/timebox-rules'
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTimeboxRuntime } from '../src/runtime'
 import { REPORT_HELP } from '../src/main/timebox'
@@ -730,4 +732,28 @@ it('publishes only planner methods, leaving calendar authorization to the host',
   expect(handlers['timebox.scheduleRules']()).toEqual(timeboxScheduleRules())
   await expect(handlers['timebox.saveSettings']({ workStart: -1 })).rejects.toBeInstanceOf(ValidationError)
   await expect(handlers['timebox.saveSettings']({ workStart: 465 })).resolves.toMatchObject({ workStart: 465 })
+})
+
+it('upgrades partial Timebox schemas once without losing rows or repeating a table survey', () => {
+  const db = new Database(':memory:')
+  try {
+    db.exec(`CREATE TABLE timebox_settings (id TEXT PRIMARY KEY, work_start INTEGER NOT NULL, work_end INTEGER NOT NULL,
+      lunch_start INTEGER, lunch_end INTEGER, buffer_minutes INTEGER NOT NULL, split_minutes INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL, rest_minutes INTEGER NOT NULL DEFAULT 15);
+      INSERT INTO timebox_settings VALUES ('user', 480, 900, NULL, NULL, 5, 60, 0, 45)`)
+    const migrate = () => {
+      const reads: string[] = [], writes: string[] = []
+      db.transaction(() => migrateTimebox({
+        prepare(sql) { reads.push(sql); return db.prepare(sql) },
+        exec(sql) { writes.push(sql); db.exec(sql) }
+      })).immediate()
+      expect(reads).toHaveLength(4)
+      expect(new Set(reads).size).toBe(4)
+      expect(db.prepare('SELECT rest_after_minutes, rest_minutes FROM timebox_settings').get())
+        .toEqual({ rest_after_minutes: 120, rest_minutes: 45 })
+      return writes.filter(sql => sql.startsWith('ALTER TABLE'))
+    }
+    expect(migrate()).toHaveLength(12)
+    expect(migrate()).toEqual([])
+  } finally { db.close() }
 })

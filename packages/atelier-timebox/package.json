@@ -3,7 +3,7 @@
   "displayName": "Timebox",
   "displayNames": {"zh-TW": "時間規劃", "en": "Timebox"},
   "tags": ["planning", "calendar", "scheduling"],
-  "version": "1.2.18",
+  "version": "1.2.19",
   "private": true,
   "description": "Timebox planning, scheduling, day plans and calendar synchronization for Atelier.",
   "main": "./index.cjs",
