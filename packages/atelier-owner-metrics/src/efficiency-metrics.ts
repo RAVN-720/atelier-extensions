@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3'
 import type { EfficiencyMetric } from '@atelier-shared/contracts/owners'
-import type { EfficiencyReport } from '@atelier-shared/contracts/efficiency'
+import { measuredRework } from './owner-kpi'
 import type {OwnerMetricsHost} from '@atelier-main/owner-metrics-host'
 export function createEfficiencyMetrics(host:OwnerMetricsHost,modules:{'atelier-owner-scoreboard':ReturnType<typeof import('./atelier-owner-scoreboard').createAtelierOwnerScoreboard>;'work-points-v2':ReturnType<typeof import('./work-points-v2').createWorkPointsV2>}){
 const {dayEnd}=modules['atelier-owner-scoreboard']
@@ -61,35 +61,37 @@ function revisableEfficiencyDates(db: Database.Database, metricId: string, key: 
 }
 
 
-const reports = new Map<string, EfficiencyReport>()
+const samples = new Map<string, Record<EfficiencyMetric, number | null>>()
 
 let sampling = 0
 
-/** Keep one report per date across all metrics in one sampling pass, including asynchronous probes. */
+/** Keep one numeric snapshot per date across all metrics in one sampling pass, including asynchronous probes. */
 async function withEfficiencyMetricCache<T>(run: () => Promise<T>): Promise<T> {
   sampling++
   try { return await run() }
-  finally { if (--sampling === 0) reports.clear() }
+  finally { if (--sampling === 0) samples.clear() }
 }
 
 
 /** The 7 days ending at the end of the owner date. Outside sampling, the cache lives for one tick. */
 function computeEfficiencyMetric(_db: Database.Database, key: EfficiencyMetric, date: string): number | null {
   if (!hasEfficiencyAnalytics()) return null
-  let report = reports.get(date)
-  if (!report) {
-    report = buildTokenEfficiencyReport({ days: 7 }, dayEnd(date))
-    reports.set(date, report)
-    if (!sampling) queueMicrotask(() => { if (!sampling) reports.clear() })
+  let values = samples.get(date)
+  if (!values) {
+    // Do not pin the full report and its task detail across async probes.
+    const { totals, coverage } = buildTokenEfficiencyReport({ days: 7 }, dayEnd(date))
+    values = {
+      eff_tokens_per_task: totals.headlinePerTask,
+      eff_points_per_mtok: totals.pointsPerMTok,
+      eff_points_v2_per_mtok: totals.pointsV2PerMTok,
+      eff_rework_token_share: measuredRework(totals.tasksDelivered, totals.unclassifiedTokenShare, totals.reworkTokenShare),
+      eff_overhead_token_share: totals.overheadTokenShare,
+      eff_ledger_coverage: coverage.coverage
+    }
+    samples.set(date, values)
+    if (!sampling) queueMicrotask(() => { if (!sampling) samples.clear() })
   }
-  switch (key) {
-    case 'eff_tokens_per_task': return report.totals.headlinePerTask
-    case 'eff_points_per_mtok': return report.totals.pointsPerMTok
-    case 'eff_points_v2_per_mtok': return report.totals.pointsV2PerMTok
-    case 'eff_rework_token_share': return report.totals.tasksDelivered && report.totals.unclassifiedTokenShare === 0 ? report.totals.reworkTokenShare : null
-    case 'eff_overhead_token_share': return report.totals.overheadTokenShare
-    case 'eff_ledger_coverage': return report.coverage.coverage
-  }
+  return values[key]
 }
 return {EFFICIENCY_METRICS,RETIRED_EFFICIENCY_METRICS,POINTS_V1_METRIC,isEfficiencyMetric,efficiencyMetricsReady,efficiencyMetricReady,POINTS_PROVISIONAL,efficiencyMetricNote,revisableEfficiencyDates,withEfficiencyMetricCache,computeEfficiencyMetric}
 }

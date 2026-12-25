@@ -18,3 +18,7 @@ The package owns policy and rendering. Metric judgments use the loader's package
 ## Build and test
 
 `npm run build` and `npm run build:view`, then `npm pack --ignore-scripts --offline`. The published package holds `index.cjs`, `dist/` and this README. Tests run from the source checkout with `ATELIER_CORE_ROOT` pointing at an Atelier core checkout.
+
+The embedded Rust module computes attention, project weighting, medians, KPI windows, significance and rework eligibility. The adapter sends numeric data only and drops instances above 8 MiB after the call. During asynchronous sampling, each date retains six scalar metric values. Detailed reports remain owned by the host.
+
+Run `sh rust/build.sh` with the Rust `wasm32-unknown-unknown` target installed after changing the kernel. It runs native tests and updates the embedded module and checksums. The package build verifies those checksums before bundling.

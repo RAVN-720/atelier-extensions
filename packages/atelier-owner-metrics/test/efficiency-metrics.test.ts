@@ -7,7 +7,7 @@ import { efficiencyReportFixture } from '@atelier-main/test-support/efficiency-r
 import { dayEnd } from './modules/atelier-owner-scoreboard'
 
 const mocks = vi.hoisted(() => ({ build: vi.fn(), available: true }))
-vi.mock('@atelier-main/efficiency-report', () => ({ buildTokenEfficiencyReport: mocks.build }))
+vi.mock('@atelier-main/efficiency-report', () => ({ buildOwnerEfficiencyReport: mocks.build, buildTokenEfficiencyReport: mocks.build }))
 vi.mock('@atelier-main/usage-analytics', () => ({ hasEfficiencyAnalytics: () => mocks.available }))
 import { computeEfficiencyMetric, EFFICIENCY_METRICS, efficiencyMetricsReady, RETIRED_EFFICIENCY_METRICS, withEfficiencyMetricCache } from './modules/efficiency-metrics'
 import { computeBuiltinMetric, BUILTIN_METRICS, isBuiltinMetric } from './modules/owner-metrics'
@@ -58,4 +58,17 @@ it.each([
   const fixture = efficiencyReportFixture(7)
   mocks.build.mockReturnValue({ ...fixture, totals: { ...fixture.totals, ...totals }, coverage: { ...fixture.coverage, ...(noCoverage ? { coverage: null } : {}) } })
   expect(keys.map(key => computeEfficiencyMetric(db, key, DATE))).toEqual(keys.map(() => null))
+})
+
+it('takes a numeric snapshot and never reads the full report again during a pass', async () => {
+  const report = efficiencyReportFixture(7)
+  const original = report.totals.pointsV2PerMTok
+  mocks.build.mockReturnValue(report)
+  await withEfficiencyMetricCache(async () => {
+    computeEfficiencyMetric(db, 'eff_tokens_per_task', DATE)
+    await Promise.resolve()
+    Object.defineProperty(report, 'totals', { get() { throw new Error('full report accessed twice') } })
+    expect(computeEfficiencyMetric(db, 'eff_points_v2_per_mtok', DATE)).toBe(original)
+  })
+  expect(mocks.build).toHaveBeenCalledOnce()
 })
