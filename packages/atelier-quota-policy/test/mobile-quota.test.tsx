@@ -2,11 +2,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MobileQuotaPreferences } from '../view/MobileQuotaPreferences'
-import { QuotaSprintControls } from '../view/QuotaSprintControls'
+import { QuotaSprintControls, quotaSprintLabel } from '../view/QuotaSprintControls'
 import { QuotaReminders } from '../view/QuotaReminders'
 import { DEFAULT_QUOTA_SETTINGS, mergeQuotaSettings } from '../src/shared/quota'
 import { StrictMode, useState } from 'react'
-import type { BudgetSnapshot } from '../src/shared/contracts/system'
+import type { BudgetProvider, BudgetSnapshot } from '../src/shared/contracts/system'
 afterEach(cleanup)
 const thresholdInput = async () => {
   fireEvent.click(await screen.findByRole('button', { name: /^剩餘低於/ }))
@@ -123,4 +123,25 @@ it('keeps confirmed quota reminders when returning before the host responds', as
   pending = true
   render(<QuotaReminders client={client}/>)
   expect(screen.getByRole('button', { name: /^重設前幾小時提醒/ })).toBeTruthy()
+})
+
+it('selects active and blocked labels ahead of stale schedule metadata', () => {
+  const provider = { name: 'Example', sprint: {
+    active: true, source: 'manual', until: null, autoStartsAt: 0, blocked: 'unreadable'
+  } } as BudgetProvider
+  expect(quotaSprintLabel(provider)).toBe('Example：手動衝刺中')
+  const sprint = provider.sprint!
+  sprint.source = 'auto'
+  sprint.until = 0
+  expect(quotaSprintLabel(provider)).toMatch(/^Example：自動衝刺中，到 .+ 重置$/)
+  sprint.active = false
+  expect(quotaSprintLabel(provider)).toBe('Example：讀不到額度，暫不衝刺')
+  sprint.blocked = 'exhausted'
+  expect(quotaSprintLabel(provider)).toBe('Example：額度已用完，無法衝刺')
+  sprint.blocked = 'no_reset'
+  expect(quotaSprintLabel(provider)).toBe('Example：重置時間未知，暫不衝刺')
+  sprint.blocked = null
+  expect(quotaSprintLabel(provider)).toContain('每週額度重置前 4 小時')
+  sprint.autoStartsAt = null
+  expect(quotaSprintLabel(provider)).toBe('Example：未開啟衝刺，使用一般限制')
 })

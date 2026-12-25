@@ -30,7 +30,6 @@ var AUTOMATION_CAP = 90;
 var CODEX_AUTOMATION_CAP = 95;
 var automationCapPercent = (id) => quotaSprintProvider(id) === "claude" ? AUTOMATION_CAP : CODEX_AUTOMATION_CAP;
 var providerCap = (provider) => provider.automationCapPercent ?? automationCapPercent(provider.id);
-var QUOTA_SPRINT_LEAD_MS = 4 * 36e5;
 var CODEX_DAY_MS = 864e5;
 var CODEX_WEEK_MS = 7 * CODEX_DAY_MS;
 
