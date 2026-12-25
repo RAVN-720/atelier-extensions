@@ -82,3 +82,8 @@ monitor conversation. The host owns the attached Canvas surface and navigation.
 `npm run build:view` bundles the browser program and stylesheet into `dist/`.
 
 Version 1.2.9 parses log headings, markers and brief sections and builds the timeline in Rust. Each document uses its own short-lived Wasm memory. Node supplies the current time zone and materializes only selected display fields. The numeric scheduler and timeline matcher retain no document text. The list preview reads a bounded UTF-8 suffix and preserves the previous 8,192 UTF-16 unit limit. Rebuild with `sh rust/build.sh` using Rust with the `wasm32-unknown-unknown` target, then `npm run build`.
+
+Matter details read log files in 64 KiB chunks, up to the file size at open.
+The Rust parser carries the current heading and first-line marker across chunks.
+Scratch space scales with the longest individual line. The returned timeline still
+contains every displayed entry.

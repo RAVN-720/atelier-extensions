@@ -38,3 +38,8 @@ Run `sh rust/build.sh` with the Rust `wasm32-unknown-unknown` target installed t
 Each sample and prune warning channel remembers only the last 128 distinct
 error digests. An evicted warning can be logged again. Extension disposal stops
 registered timers and invalidates in-flight checks without retaining idle services.
+
+Rust decides whether to reopen a disk-pressure episode, hold it, or emit a single
+notice. SQLite supplies the latest relevant timestamp and three existence flags
+inside the original immediate transaction. Historical notice bodies are not read
+for this decision. The host retains all filesystem and task operations.

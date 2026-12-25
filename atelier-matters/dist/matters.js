@@ -5,7 +5,7 @@ const node_crypto_1 = require("node:crypto");
 const node_fs_1 = require("node:fs");
 const node_path_1 = require("node:path");
 const matter_store_1 = require("./matter-store");
-const { buildMatterTimeline, matterLogMarker, parseMatterAgents, parseMatterLog } = require('../dist/matter-log.js');
+const { buildMatterTimeline, matterLogMarker, parseMatterAgents, readMatterLog } = require('../dist/matter-log.js');
 const settings_1 = require("./settings");
 const { MATTER_CLOSE_CHOICE, MATTER_CONTINUE_CHOICE, clampMatterRunAt } = require('../dist/rules.js');
 function createMatterService({ database, dataDir, ValidationError, AgentInteractionValidationError, newChatVendor, creation, insertSchedule, updateSchedule, announceScheduleCreated, createOrGetAgentInteractionResult, answeredByUser, broadcast, now: clock = Date.now }) {
@@ -308,7 +308,7 @@ function createMatterService({ database, dataDir, ValidationError, AgentInteract
         const closeQuestions = sql.prepare(`SELECT i.created_at AS at, i.description AS reason FROM agent_interactions i
       JOIN conversations c ON c.id = i.conversation_id WHERE c.project_id = ? AND i.request_key LIKE ? ORDER BY i.created_at`)
             .all(matter.id, `%:${matter_store_1.MATTER_CLOSE_KEY}`);
-        const timeline = buildMatterTimeline(parseMatterLog(readText(matter.directory, 'log.md')), { notices, closeQuestions, seenAt: matter.seenAt, active: matter.status === 'active' });
+        const timeline = buildMatterTimeline(matter.directory ? readMatterLog((0, node_path_1.join)(matter.directory, 'log.md')) : [], { notices, closeQuestions, seenAt: matter.seenAt, active: matter.status === 'active' });
         const row = summary(matter);
         return { ...row, attention: row.attention ?? 'none', summary: brief.summary || matter.description || '', doneCondition: brief.doneCondition,
             identifiers: brief.identifiers, timeline };
