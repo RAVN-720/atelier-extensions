@@ -232,3 +232,40 @@ it('summarizes large signal backlogs without committing early or rolling back a 
   expect(state.get('last-signals-wake')).toBe(500)
   expect(schedule.collectAtelierDue(db, 520)).toEqual([])
 })
+
+it('uses the bounded reader for wakes and keeps the cursor at the newest change, including unseen rows', async () => {
+  const { createAtelierOwnerSchedule } = await import('../src/atelier')
+  const state = new Map<string, number>([['cursor:signals', 15]])
+  const ownerSignalWindow = vi.fn(() => ({
+    total: 120000, updated: 91000, latest: 500,
+    rows: Array.from({ length: 8 }, (_, i) => ({ id: String(i), kind: 'workflow', updatedAt: 500 - i })),
+    untriaged: 0, newestUntriaged: []
+  }))
+  const host = {
+    openOwnerSignals: () => { throw new Error('Unexpected full signal read') },
+    ownerSignalWindow,
+    readOwnerState: (_db: Database.Database, key: string) => state.get(key),
+    writeOwnerState: (_db: Database.Database, key: string, value: number) => state.set(key, value),
+    dueTaskRecoveries: () => [],
+    incidentState: () => null,
+    OWNER_TIMING: { signalCoalesceMs: 50 }
+  }
+  const schedule = createAtelierOwnerSchedule(host as unknown as Parameters<typeof createAtelierOwnerSchedule>[0])
+  const [wake] = schedule.collectAtelierDue(db, 510)
+  expect(ownerSignalWindow).toHaveBeenCalledWith(db, 8, 15)
+  expect(wake.detail).toMatch(/^signals: 91000 new or recurring .*7 workflow, …\); 120000 open$/)
+  expect(state.get('cursor:signals')).toBe(15)
+  wake.commit('run')
+  expect(state.get('cursor:signals')).toBe(500)
+})
+
+it('samples untriaged signals independently of the change cursor on legacy hosts', async () => {
+  const { signalWindow } = await import('../src/owners')
+  const rows = [{ updatedAt: 30, triage: {} }, { updatedAt: 20 }, { updatedAt: 10 }]
+  const store = { openOwnerSignals: () => rows } as unknown as Parameters<typeof signalWindow>[0]
+  expect(signalWindow(store, db, 1, 20)).toEqual({
+    total: 3, updated: 1, latest: 30, rows: [rows[0]], untriaged: 2, newestUntriaged: [rows[1]]
+  })
+  expect(signalWindow(store, db, 3, 30)).toMatchObject({ updated: 0, latest: null, rows: [] })
+  expect(signalWindow(store, db, 5)).toMatchObject({ updated: 3, latest: 30, rows })
+})

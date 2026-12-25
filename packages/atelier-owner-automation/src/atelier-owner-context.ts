@@ -1,3 +1,4 @@
+import { signalWindow } from './owners'
 import type Database from 'better-sqlite3'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -6,7 +7,7 @@ export function createAtelierOwnerContext(host:OwnerPolicyHost & { __owner_chart
 const { dataDir } = host['__paths']
 const { isOwnerConversation } = host['__system_conversations']
 const { buildOwnerScoreboard, ownerVerdictRules } = host['__atelier_owner_scoreboard']
-const { listOwnerBets, openOwnerSignals, ownerSettings, ownerWakes, readOwnerState, OWNER_BET_LIMIT, OWNER_FIX_LIMIT, listOwnerFixes, fixesInBetWindow } = host['__atelier_owner_store']
+const { listOwnerBets, ownerSettings, ownerWakes, readOwnerState, OWNER_BET_LIMIT, OWNER_FIX_LIMIT, listOwnerFixes, fixesInBetWindow } = host['__atelier_owner_store']
 const { OWNER_CODEX_SHARE_CAP, ownerQuotaStatus } = host['__owner_quota']
 const { currentLaneQuota } = host['__lane_quota']
 const { OWNER_KPIS } = host['___shared_atelier_owner']
@@ -99,7 +100,7 @@ const kpiValues = (w: Kpi['rolling7']) => ({ from: w.from, to: w.to, leadTimeHou
 
 
 function fullLedger(db: Database.Database, board: Board, kpi: Kpi, quota: Quota, measurement: string | null, lastWake: unknown) {
-  const signals = openOwnerSignals(db)
+  const signals = signalWindow(host.__atelier_owner_store, db, 5)
   const bets = listOwnerBets(db, 8)
   return {
     counterCommit: measurement,
@@ -116,7 +117,7 @@ function fullLedger(db: Database.Database, board: Board, kpi: Kpi, quota: Quota,
       overlappingFixes: bet.status === 'landed' ? fixesInBetWindow(db, bet).length : (bet.overlappingFixes?.length ?? 0),
       checkAt: iso(bet.checkAt), verdict: bet.measurement?.verdict ?? null, reason: bet.measurement?.reason.slice(0, 240) ?? null })),
     due: bets.filter(bet => bet.status === 'landed' && bet.measurement?.verdict === 'regressed').map(bet => `revert ${bet.id}`),
-    signals: { open: signals.length, newest: signals.slice(0, 5).map(s => ({ id: s.id, kind: s.kind, ask: s.ask ?? null,
+    signals: { open: signals.total, newest: signals.rows.map(s => ({ id: s.id, kind: s.kind, ask: s.ask ?? null,
       summary: s.summary.slice(0, 160), recurrences: s.recurrences?.length ?? 0, linkedBet: s.triage?.betId ?? null })) },
     lastWake,
     maxDailyWakes: ownerSettings(db).maxDailyWakes
@@ -126,10 +127,9 @@ function fullLedger(db: Database.Database, board: Board, kpi: Kpi, quota: Quota,
 
 /** Headline numbers and what needs action now; history and settled items stay behind OWNER_LEDGER_READS. */
 function summaryLedger(db: Database.Database, board: Board, kpi: Kpi, quota: Quota, measurement: string | null, lastWake: unknown) {
-  const signals = openOwnerSignals(db)
+  const signals = signalWindow(host.__atelier_owner_store, db, 3)
   const active = listOwnerBets(db, OWNER_BET_LIMIT).filter(bet => bet.status === 'open' || bet.status === 'landed')
   const fixes = listOwnerFixes(db, OWNER_FIX_LIMIT).filter(fix => fix.status === 'dispatched')
-  const untriaged = signals.filter(signal => !signal.triage)
   return {
     counterCommit: measurement?.slice(0, 10) ?? null,
     kpi: kpiHeadline(kpi),
@@ -141,7 +141,7 @@ function summaryLedger(db: Database.Database, board: Board, kpi: Kpi, quota: Quo
     fixes: { unfinished: `${fixes.length}/${OWNER_FIX_LIMIT}`, dispatched: fixes.map(fix => ({ id: fix.id, title: fix.title.slice(0, 80), taskId: fix.taskId })) },
     codexQuota: { cap: quota.capPercent, waiting: quota.waiting.length,
       accountsNotOk: quota.accounts.filter(account => account.state !== 'ok').map(account => ({ account: account.account, ownerPercent: account.ownerPercent, state: account.state, resetAt: iso(account.resetAtMs) })) },
-    signals: { open: signals.length, untriaged: untriaged.length, newestUntriaged: untriaged.slice(0, 3).map(s => ({ id: s.id, kind: s.kind,
+    signals: { open: signals.total, untriaged: signals.untriaged, newestUntriaged: signals.newestUntriaged.map(s => ({ id: s.id, kind: s.kind,
       ...(s.ask ? { ask: s.ask } : {}), summary: s.summary.slice(0, 100) })) },
     lastWake,
     maxDailyWakes: ownerSettings(db).maxDailyWakes

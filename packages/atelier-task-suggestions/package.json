@@ -3,7 +3,7 @@
   "displayName": "Task Suggestions",
   "displayNames": {"zh-TW": "任務建議", "en": "Task Suggestions"},
   "tags": ["tasks", "ai"],
-  "version": "1.0.2",
+  "version": "1.0.3",
   "private": true,
   "description": "Optional image and text processing for mobile task suggestions",
   "engines": {
@@ -21,7 +21,7 @@
     "README.md"
   ],
   "scripts": {
-    "build": "esbuild src/index.ts --bundle --platform=node --format=cjs --target=node22 --preserve-symlinks --outfile=dist/index.cjs",
+    "build": "shasum -a 256 -c rust/choices.sha256 && esbuild src/host.cjs --bundle --platform=node --format=cjs --target=node22 --preserve-symlinks --outfile=dist/index.cjs",
     "test": "node --test test/*.test.cjs"
   },
   "devDependencies": {

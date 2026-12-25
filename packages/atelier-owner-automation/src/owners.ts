@@ -11,7 +11,8 @@ import type { PromptScoreRun } from '@atelier-main/prompt-score-store'
 import { wasm } from './wake-wasm.json'
 
 type WakeKernel = {
-  signal(at: number, cursor: number): number
+  signal(at: number, cursor: number, all: boolean, triaged: boolean, limit: number): number
+  untriaged(): number
   signal_count(): number
   latest_signal(): number
   coverage(now: number, checked: number, stale: number, alreadySeen: boolean, last: number, cooldown: number): number
@@ -30,8 +31,39 @@ type WakeKernel = {
   urgent(): number
 }
 const compiled = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
-export const wakeKernel = () => new WebAssembly.Instance(compiled).exports as unknown as WakeKernel
+const wakeKernel = () => new WebAssembly.Instance(compiled).exports as unknown as WakeKernel
 const policy = wakeKernel()
+export const wakeTiming: Pick<WakeKernel, 'coverage' | 'remind'> = policy
+
+type OpenSignals = OwnerAutomationHost['atelier']['openOwnerSignals']
+type Signals = ReturnType<OpenSignals>
+type SignalWindow = {
+  total: number; updated: number; latest: number | null; rows: Signals
+  untriaged: number; newestUntriaged: Signals
+}
+type SignalStore = {
+  openOwnerSignals: OpenSignals
+  ownerSignalWindow?(db: Database.Database, limit: number, after?: number): SignalWindow
+}
+
+/** Hosts with the bounded reader return only the records needed by a ledger
+ * or wake. Preserve their ordering on older hosts, without sorting again. */
+export function signalWindow(store: SignalStore, db: Database.Database, limit: number, after?: number): SignalWindow {
+  if (store.ownerSignalWindow) return store.ownerSignalWindow(db, limit, after)
+  const signals = store.openOwnerSignals(db)
+  const snapshot = wakeKernel()
+  const rows: Signals = [], newestUntriaged: Signals = []
+  for (let i = 0; i < signals.length; i++) {
+    const signal = signals[i]
+    const flags = snapshot.signal(signal.updatedAt, after ?? 0, after === undefined, !!signal.triage, limit)
+    if (flags & 1) rows.push(signal)
+    if (flags & 2) newestUntriaged.push(signal)
+  }
+  const updated = snapshot.signal_count()
+  return { total: signals.length, updated, latest: updated ? snapshot.latest_signal() : null,
+    rows, untriaged: snapshot.untriaged(), newestUntriaged }
+}
+
 const coalesced = (now: number, last: number) => !!policy.due(now, last)
 export const PROMPT_WAKE_RULES = { below: policy.minimum(), drop: policy.drop_size() } as const
 
