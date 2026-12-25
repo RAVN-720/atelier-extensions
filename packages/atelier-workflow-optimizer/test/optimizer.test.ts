@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest'
 import type { ProposalControls, ProposalGeneration } from '../src/index'
 import { activate } from '../src/index'
 import type { PlanInput } from '../src/workflow-prompt-plan'
-import { sentenceSpan } from '../src/shared/prompt-spans'
+import { sentenceSpan } from '../src/shared/prompt-text'
 
 interface Optimizer {
   inspect(input: PlanInput): string[]

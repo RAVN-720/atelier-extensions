@@ -1,6 +1,5 @@
 import type { PromptTargetKind } from './shared/contracts/workflow-prompts'
-import { sentenceTexts } from './shared/prompt-spans'
-import { promptLocale } from './shared/prompt-text'
+import { sentenceTexts, promptLocale } from './shared/prompt-text'
 import { PlanError, planPrompt, PromptPlan, type PlanInput, type PlanResult } from './workflow-prompt-plan'
 
 export interface ProposalControls {
