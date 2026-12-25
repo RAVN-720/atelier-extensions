@@ -304,8 +304,22 @@ pub extern "C" fn profile(task: u32, node: u32, vector: u32) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn saved_vector(task: u32, node: u32, record: u32, visit: u32) -> u32 {
-    REPORT.with_borrow(|r| r.routes.resolve(task, node, record, visit))
+pub extern "C" fn saved_vector(task: u32, node: u32, record: u32, visit: u32) -> f64 {
+    REPORT.with_borrow(|r| r.routes.lookup(task, node, record, visit))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn remember_vector(
+    task: u32,
+    saved: u32,
+    complexity: f64,
+    workload: f64,
+    present: u32,
+) -> u32 {
+    REPORT.with_borrow_mut(|r| {
+        r.routes
+            .remember(task, saved, complexity, workload, present)
+    })
 }
 
 // One synchronous result: success plus which display labels the host should keep.

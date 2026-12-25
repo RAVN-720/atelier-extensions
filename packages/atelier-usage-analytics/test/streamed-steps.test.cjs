@@ -297,3 +297,29 @@ test('closes the delivery cursor when tier selection throws', () => {
   assert.throws(() => report(host), /tier lookup failed/)
   assert.ok(closed)
 })
+
+test('shares frozen classifications across tasks but keeps default and unknown results separate', () => {
+  const calls = []
+  const host = reportHost(0, false, { select(saved, assessment) {
+    calls.push([saved, assessment])
+    return saved === 'bad' ? null : { complexity: Number(saved ?? assessment), workload: 1 }
+  } })
+  const read = host.efficiency.reportReads()
+  read.iterate = function* (sql) {
+    for (const [taskId, assessment] of [['a', '1'], ['b', '3']]) {
+      if (sql.includes('SELECT d.task_id AS id')) yield { id: taskId, assessment, points: 1 }
+      else if (sql.includes('FROM model_task_profiles')) {
+        yield { taskId, nodeId: 'frozen', cell: '2' }
+        yield { taskId, nodeId: 'malformed', cell: 'bad' }
+      } else if (sql.includes('SELECT r.task_id AS taskId,r.id,r.node_id')) {
+        for (const nodeId of ['default', 'frozen', 'malformed', 'default']) yield {
+          taskId, nodeId, id: taskId + nodeId, visitKey: taskId, workflowId: 'wf',
+          workflowName: 'Example', nodeName: nodeId, runtime: 'local', rework: 0, retained: 1
+        }
+      }
+    }
+  }
+  const out = report(host)
+  assert.deepEqual(calls, [[undefined, '1'], ['2','1'], ['bad','1'], [undefined,'3']])
+  assert.deepEqual(out.stepCells.map(c => [c.complexity, c.tasks]), [[1,1], [2,2], [null,2], [3,1]])
+})

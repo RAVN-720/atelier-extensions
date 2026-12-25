@@ -6,6 +6,11 @@ type Id = u32;
 
 #[derive(Default)]
 pub struct Routes {
+    // Default classification is per task. Frozen assignments share a result
+    // across tasks, even for malformed saved cells. Slots are one-based.
+    defaults: Vec<Id>,
+    frozen: Vec<Id>,
+    labels: BTreeMap<(u64, u64, u32), Id>,
     visit: BTreeMap<(Id, Id, Id), Id>,
     record: BTreeMap<(Id, Id, Id), Id>,
     // Last assignment and last profile. A profile never overrides an assignment.
@@ -44,6 +49,49 @@ impl Routes {
             .unwrap_or(if latest != 0 { latest } else { profile })
     }
 
+    // Nonnegative requests a host classification (zero means no saved cell).
+    // A negative answer reuses the corresponding one-based label slot.
+    pub fn lookup(&self, task: Id, node: Id, record: Id, visit: Id) -> f64 {
+        let saved = self.resolve(task, node, record, visit);
+        let (cache, key) = if saved == 0 {
+            (&self.defaults, task)
+        } else {
+            (&self.frozen, saved)
+        };
+        match cache.get(key as usize) {
+            Some(&slot) if slot != 0 => -f64::from(slot),
+            _ => f64::from(saved),
+        }
+    }
+
+    // The report displays just two dimensions. Preserve zero, missing values
+    // and legacy non-integral numbers without retaining every host object.
+    pub fn remember(
+        &mut self,
+        task: Id,
+        saved: Id,
+        complexity: f64,
+        workload: f64,
+        present: u32,
+    ) -> Id {
+        let (cache, key) = if saved == 0 {
+            (&mut self.defaults, task)
+        } else {
+            (&mut self.frozen, saved)
+        };
+        let key = key as usize;
+        if cache.len() <= key {
+            cache.resize(key + 1, 0);
+        }
+        let next = self.labels.len() as Id + 1;
+        let slot = *self
+            .labels
+            .entry((complexity.to_bits(), workload.to_bits(), present))
+            .or_insert(next);
+        cache[key] = slot;
+        slot
+    }
+
     // Dense first-seen order is the output order, independent of key sorting.
     pub fn group(
         &mut self,
@@ -66,6 +114,23 @@ impl Routes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn classification_distinguishes_missing_from_unknown_and_scopes_defaults() {
+        let mut r = Routes::default();
+        assert_eq!(r.lookup(1, 1, 1, 1), 0.);
+        assert_eq!(r.remember(1, 0, 0., 0., 0), 1);
+        assert_eq!(r.lookup(1, 2, 2, 2), -1.);
+        assert_eq!(r.lookup(2, 2, 2, 2), 0.);
+        r.profile(2, 1, 1);
+        r.assign(3, 1, 2, 2, 1);
+        assert_eq!(r.lookup(2, 1, 1, 1), 1.);
+        assert_eq!(r.remember(2, 1, 0., 0., 3), 2);
+        assert_eq!(r.lookup(3, 1, 2, 2), -2.);
+        assert_eq!(r.remember(3, 0, 0., 0., 3), 2);
+        assert_eq!(r.lookup(3, 2, 2, 2), -2.);
+        assert_eq!(r.lookup(1, 1, 1, 1), -1.);
+    }
 
     #[test]
     fn frozen_visits_take_precedence_over_newer_dispatches() {

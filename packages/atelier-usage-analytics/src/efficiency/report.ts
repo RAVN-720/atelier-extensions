@@ -19,6 +19,7 @@ interface Engine {
   assignment(task: number, node: number, record: number, visit: number, vector: number): void
   profile(task: number, node: number, vector: number): void
   saved_vector(task: number, node: number, record: number, visit: number): number
+  remember_vector(task: number, saved: number, complexity: number, workload: number, present: number): number
   step_attempt(record: number, workflow: number, node: number, visit: number, task: number,
     complexity: number, workload: number, redo: number, retained: number): number
   window_usage(kind: number, task: boolean, requests: number, input: number, write: number,
@@ -294,7 +295,6 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
     WHERE k.task_id IN (SELECT task_id FROM delivered) AND ${host.guardedEmissionSql}
       AND k.source_visit_id IN (SELECT visit_id FROM task_stage_records WHERE task_id IN (SELECT task_id FROM delivered)) GROUP BY s.node_id`)) emissions.set(row.nodeId, row.rejections)
   type Vector = ReturnType<typeof host.selectedCell>
-  const defaults = new Map<string, Vector>(), frozen = new Map<string, Vector>()
   const modelsSeen = new Map<string, number>()
   const stepMeta: RecordRow[] = [], cellMeta: Array<{ row: RecordRow; vector: Vector }> = [], modelMeta: Part[] = []
   const intern = (map: Map<string, number>, key: string) => {
@@ -336,13 +336,18 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
       if (!engine.step_usage(intern(recordIds, p.stageRecordId), model, p.subagent, p.retry, p.requests, p.uncachedInput,
         p.cacheWrite, p.cachedInput, p.output, p.reasoning, p.headline)) throw Error('Invalid step usage')
     }
+    const vectors: Vector[] = []
     for (const row of records) {
       const task = atom(row.taskId), node = atom(row.nodeId), visit = atom(row.visitKey)
-      const saved = values[engine.saved_vector(task, node, (atoms.get(row.id) ?? -1) + 1, visit) - 1]
-      const cache = saved === undefined ? defaults : frozen
-      const key = saved ?? row.taskId
-      if (!cache.has(key)) cache.set(key, host.selectedCell(saved, assessments.get(row.taskId) ?? null))
-      const vector = cache.get(key)!
+      const request = engine.saved_vector(task, node, (atoms.get(row.id) ?? -1) + 1, visit)
+      let slot = -request
+      if (request >= 0) {
+        const cell = host.selectedCell(values[request - 1], assessments.get(row.taskId) ?? null)
+        const present = Number(cell?.complexity != null) + 2 * Number(cell?.workload != null)
+        slot = engine.remember_vector(task, request, cell?.complexity ?? 0, cell?.workload ?? 0, present)
+        if (slot > vectors.length) vectors.push(cell)
+      }
+      const vector = vectors[slot - 1]
       const labels = engine.step_attempt((recordIds.get(row.id) ?? -1) + 1, atom(row.workflowId), node, visit, task,
         vector?.complexity ?? 0, vector?.workload ?? 0, row.rework ?? -1, row.retained)
       if (!labels) throw Error('Invalid step attempt')
