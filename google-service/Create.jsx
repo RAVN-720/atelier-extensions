@@ -3,7 +3,7 @@ import { Button, Input } from '../view-ui/Controls'
 import { useLocale } from '../view-ui/i18n'
 import './create.css'
 
-/** Issued only by the person's click. Agent actions go through Review. */
+/** Issued only by the person's click. Agent requests require approval in Outbox. */
 export function Create({ event = false, disabled, submit }) {
   const en = useLocale() === 'en'
   const [title, setTitle] = useState('')

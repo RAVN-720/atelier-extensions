@@ -5,8 +5,8 @@ const ttl = 24 * 60 * 60 * 1000
 const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
 /**
- * A broad API request is a proposal, including reads. Only the owning settings page
- * can execute the exact payload that was shown. Never store a token or hand one to an agent.
+ * A broad API request is a proposal, including reads. Outbox routes the decision to
+ * the owning service to execute the exact payload that was shown. Never store a token or hand one to an agent.
  * Existing narrow tools (e.g. a project's PR reader) keep their own authorization.
  */
 exports.register = function register(context, { connections, operations, prepare, execute }) {
@@ -85,17 +85,17 @@ exports.register = function register(context, { connections, operations, prepare
     return result(row)
   })
   register('requests', () => {
-    check(ws.fromOwnView(), '請從服務設定頁操作。')
+    check(ws.fromOwnView(), '請從訊息匣操作。')
     if (!ws.openStore) return []
     return store().prepare("SELECT * FROM service_requests WHERE state='pending' ORDER BY created").all().map(row => {
       const { project, task } = JSON.parse(row.origin)
-      return { id: row.id, project, task, taskId: row.task, account: row.label, request: JSON.parse(row.payload) }
+      return { id: row.id, project, projectId: row.project, task, taskId: row.task, createdAt: row.created, account: row.label, request: JSON.parse(row.payload) }
     })
   })
   register('review', async input => {
     const { id, approve } = input
     check(Object.keys(input).every(key => ['id', 'approve'].includes(key)))
-    check(ws.fromOwnView() && typeof approve === 'boolean', '請從服務設定頁操作。')
+    check(ws.fromOwnView() && typeof approve === 'boolean', '請從訊息匣操作。')
     const row = store().prepare("SELECT * FROM service_requests WHERE id=? AND state='pending'").get(id)
     check(row, '這個操作已處理或已過期。')
     const origin = JSON.parse(row.origin)

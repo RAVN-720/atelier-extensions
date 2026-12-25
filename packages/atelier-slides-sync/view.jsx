@@ -9,7 +9,6 @@ import { SettingsSection } from '../../view-ui/Settings'
 import { SettingRow } from '../../view-ui/Layout'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
 import { Create } from '../../google-service/Create'
-import { Review } from '../../service/Review'
 
 const call = (op, input = {}) => globalThis.atelierView.call('atelier-slides-sync.' + op, input)
 const pickTitle = '選擇 Google 授權 JSON'
@@ -76,7 +75,6 @@ function Connection({ data, projects, disabled, run, onError, back, notice }) {
         />
       }
     >
-      <Review call={call} />
       <SettingsSection title={uiText('帳號設定')} action={reconnect}>
         {!canCreate && !reauth && <p>{uiText('重新連接 Google 帳號以新增與編輯簡報。')}</p>}
         {kind !== 'account' && (
@@ -201,7 +199,6 @@ function App() {
       }
     >
       {notice}
-      <Review call={call} />
     </ConnectionList>
   )
 }

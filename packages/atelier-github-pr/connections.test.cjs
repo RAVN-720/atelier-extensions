@@ -22,8 +22,8 @@ test('every declared contribution is registered, the publication reader included
   assert.equal(typeof h.registered['feature:github-mentions'].mentions, 'function')
   assert.deepEqual(contributes.deploymentVerifiers, ['github-commit-status'])
   assert.deepEqual(Object.keys(h.commands).map((c) => 'atelier-github-pr.' + c).sort(), [...contributes.commands].sort())
-  // The view can call everything except the commands for tasks.
-  assert.deepEqual([...contributes.views[0].procedures, ...['read', 'operations', 'request', 'result'].map(name => 'atelier-github-pr.agent.' + name)].sort(), [...contributes.commands].sort())
+  // Task commands and Outbox reviews are unavailable to the settings view.
+  assert.deepEqual([...contributes.views[0].procedures, 'atelier-github-pr.requests', 'atelier-github-pr.review', ...['read', 'operations', 'request', 'result'].map(name => 'atelier-github-pr.agent.' + name)].sort(), [...contributes.commands].sort())
   assert.deepEqual(contributes.shareCredentialsWith, ['atelier-outbox'])
 })
 

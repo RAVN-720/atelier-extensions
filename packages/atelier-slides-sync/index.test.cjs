@@ -550,7 +550,7 @@ test('the list connects a Google account with one press and offers the vault JSO
   for (let i = 0; i < 100 && !w.document.querySelector('select'); i++) await settle()
   assert.match(w.document.querySelector('h1').textContent, /alex@example\.invalid/)
   assert.doesNotMatch(w.document.body.textContent, /授權 JSON/)
-  assert.deepEqual(calls.filter(([op]) => !['list', 'requests'].includes(op)), [
+  assert.deepEqual(calls.filter(([op]) => op !== 'list'), [
     ['connect-account', { provider: 'google', title: '連接 Google 帳號' }],
     ['connect', { credential: 'grant-alex' }],
   ])

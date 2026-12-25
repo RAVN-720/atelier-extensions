@@ -34,6 +34,20 @@ function fixture(t, name = 'notion-sync') {
   return f
 }
 
+test('service settings cannot list or decide requests reserved for Outbox', () => {
+  for (const name of ['asana-sync', 'github-pr', 'google-calendar', 'linear-tools', 'notion-sync', 'slack-triage', 'slides-sync']) {
+    const id = 'atelier-' + name
+    const { contributes } = require('../../packages/' + id + (name === 'asana-sync' ? '/extension.json' : '/package.json'))
+    const settings = contributes.views.filter(view => view.slot === 'settings.page')
+    assert.ok(settings.length, id)
+    for (const op of ['requests', 'review']) {
+      const command = id + '.' + op
+      if (name !== 'asana-sync') assert.ok(contributes.commands.includes(command), command)
+      for (const view of settings) assert.ok(!view.procedures.includes(command), command)
+    }
+  }
+})
+
 test('project and credential scopes both apply', () => {
   const check = (item, projects) => allowed({ credentials: { describe: () => item } }, { projectId: 'a' }, 'grant', projects)
   assert.equal(check(null), false)
@@ -45,7 +59,7 @@ test('project and credential scopes both apply', () => {
 
 const example = { operation: 'pages.create', key: 'make', body: { parent: { page_id: 'page-1' } } }
 
-test('task cannot act as settings, change targets, replay, or retrieve another task’s result', async t => {
+test('task cannot act as Outbox, change targets, replay, or retrieve another task’s result', async t => {
   const f = fixture(t)
   const discover = await f.call('agent.operations')
   assert.deepEqual(discover.accounts, [{ account: 'user1', label: 'Casey' }])
@@ -64,7 +78,11 @@ test('task cannot act as settings, change targets, replay, or retrieve another t
   await assert.rejects(f.call('requests'))
   await assert.rejects(f.call('review', { id, approve: true }))
   f.view = true
-  assert.deepEqual((await f.call('requests'))[0].request.body, example.body)
+  const [pending] = await f.call('requests')
+  assert.equal(pending.projectId, f.origin.projectId)
+  assert.equal(pending.taskId, f.origin.taskId)
+  assert.ok(Number.isSafeInteger(pending.createdAt) && pending.createdAt > 0)
+  assert.deepEqual(pending.request.body, example.body)
   await assert.rejects(f.call('review', { id, approve: true, body: {} }))
   f.credential = 'different'
   await assert.rejects(f.call('review', { id, approve: true }))

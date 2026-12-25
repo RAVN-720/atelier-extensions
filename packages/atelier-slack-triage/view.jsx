@@ -1,4 +1,3 @@
-import { Review } from '../../service/Review'
 import { msg, t as uiText, useLocale as useUiLocale } from './messages'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -432,7 +431,6 @@ function App() {
       }
     >
       {alert}
-      <Review call={call} />
     </ConnectionList>
   )
 }

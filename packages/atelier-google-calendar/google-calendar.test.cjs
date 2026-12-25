@@ -679,7 +679,7 @@ test('the settings view connects with one press and reconnects pinned to the acc
   assert.ok(button('移除連線'))
   button('重新連接').click()
   await settle()
-  assert.deepEqual(calls.filter(([op]) => !['status', 'requests'].includes(op)), [
+  assert.deepEqual(calls.filter(([op]) => op !== 'status'), [
     ['connect-account', { provider: 'google', title: '連接 Google 帳號' }],
     ['link', { credential: 'grant-mei', add: true }],
     ['connect-account', { provider: 'google', title: '連接 Google 帳號', account: 'mei@example.com' }],
@@ -701,7 +701,6 @@ test('Calendar keeps an event draft during refresh and validates times across la
   w.atelierView = {
     onState(fn) { listeners.add(fn); fn({ active: true, locale }); return () => listeners.delete(fn) },
     async call(name, args) {
-      if (name.endsWith('.requests')) return []
       if (name.endsWith('.create')) {
         writes.push(args)
         return { url: 'https://calendar.google.com/event?eid=demo' }

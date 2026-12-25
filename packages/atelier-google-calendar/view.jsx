@@ -9,7 +9,6 @@ import { SettingRow } from '../../view-ui/Layout'
 import { SelectField } from '../../view-ui/SelectField'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
 import { Create } from '../../google-service/Create'
-import { Review } from '../../service/Review'
 
 const call = (op, input = {}) => globalThis.atelierView.call('atelier-google-calendar.' + op, input)
 const title = 'Google 日曆'
@@ -184,7 +183,6 @@ function App() {
     }))} onOpen={id => { setError(''); nav.open(id) }} focus={nav.returnTo} add={connect}>
       {notice}
       {connections.length > 0 && !connections.some(c => c.write) && <p role="alert">{uiText('選擇一個帳號來寫入新時間盒。')}</p>}
-      <Review call={call} />
     </ConnectionList>
   )
   const { id, state, kind, calendarName } = current
