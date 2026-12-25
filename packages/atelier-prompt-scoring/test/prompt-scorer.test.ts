@@ -1095,3 +1095,20 @@ it('keeps placement ballots private across overlapping calibrations and distingu
   expect(match).toMatchObject({ missing: 1, caught: 1, falsePositives: 0 })
   expect(silent).toMatchObject({ missing: 2, caught: 0, falsePositives: 0 })
 })
+
+it('keeps one grammar across chunk boundaries, continuation rows and tables', () => {
+  const text = [
+    ' '.repeat(4094) + '12. This spans two input chunks.',
+    '  Preserve the continued detail.',
+    'First sentence. Next sentence here.',
+    '', '| First | Second |', '| :-- | --: |', '| Include | both cells |',
+    '~~~', '- Ignore this fenced instruction.', '~~~'
+  ].join('\n')
+  const expected = [
+    { line: 1, text: 'This spans two input chunks. Preserve the continued detail.' },
+    { line: 3, text: 'First sentence.' }, { line: 3, text: 'Next sentence here.' },
+    { line: 7, text: 'Include — both cells' }
+  ]
+  expect(splitUnits(text)).toEqual(expected)
+  expect(splitSections(text).flatMap(piece => piece.rules)).toEqual(expected)
+})

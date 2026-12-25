@@ -6,14 +6,16 @@ import { wasm } from './protocol-wasm.json'
 type VoiceKernel = {
   event(method: number, user: boolean, assistant: boolean): number
   usage(fields: number): number
+  dispatch(method: number, addressed: boolean, active: boolean, waiting: boolean, sameWaiter: boolean): number
 }
 const protocol = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, 'base64'))).exports as unknown as VoiceKernel
-const methods = ['thread/realtime/error', 'thread/realtime/closed', 'thread/realtime/transcript/delta', 'thread/realtime/transcript/done']
+const methods = ['thread/realtime/error', 'thread/realtime/closed', 'thread/realtime/transcript/delta', 'thread/realtime/transcript/done', 'thread/realtime/sdp']
+const CLIENT = 1, ANSWER = 2, TERMINAL = 4, CLEAR_ACTIVE = 8, FAILED = 16
 
 export function normalizeVoiceEvent(method: string, params: Record<string, unknown>, partials = new Map<string, string>()): VoiceEvent | null {
   const key = methods.indexOf(method) + 1
   const item = params.item as { role?: unknown; text?: unknown } | undefined
-  const raw = key > 2 ? String(params.role ?? item?.role ?? '') : ''
+  const raw = key === 3 || key === 4 ? String(params.role ?? item?.role ?? '') : ''
   const action = protocol.event(key, raw.includes('user'), raw.includes('assistant'))
   if (!action) return null
   if (action <= 2) {
@@ -85,6 +87,7 @@ let disposed = false
 let starting: object | null = null
 const partials = new Map<string, string>()
 let child: ChildProcessWithoutNullStreams | null = null
+let releaseInput: (() => void) | undefined
 let initialized: Promise<void> | null = null
 let assertChildEnabled: (() => void) | null = null
 let nextId = 1
@@ -114,6 +117,8 @@ function resetServer(message = 'voice server exited'): void {
   if (activeThreadId) {
     try { finishVoiceSession({ threadId: activeThreadId, status: 'failed' }) } catch { /* best effort */ }
   }
+  releaseInput?.()
+  releaseInput = undefined
   child = null
   assertChildEnabled = null
   initialized = null
@@ -179,19 +184,28 @@ function ensureServer(): Promise<void> {
     assertChildEnabled = binding.assertEnabled
 
     const utf8 = new StringDecoder('utf8')
-    let buffer = ''
-    proc.stdout.on('data', (chunk: Buffer) => {
-      if (child !== proc) return
-      buffer += utf8.write(chunk)
-      let nl = buffer.indexOf('\n')
-      while (nl >= 0) {
-        const line = buffer.slice(0, nl).trim()
-        buffer = buffer.slice(nl + 1)
-        nl = buffer.indexOf('\n')
+    // Each chunk is decoded and searched once. Joining the entire unfinished
+    // frame on every read pinned old data and repeatedly scanned its prefix.
+    const pieces: string[] = []
+    const receive = (chunk: Buffer) => {
+      let start = 0
+      while (child === proc && start < chunk.length) {
+        const nl = chunk.indexOf(10, start)
+        if (nl < 0) {
+          const tail = utf8.write(chunk.subarray(start))
+          if (tail) pieces.push(tail)
+          return
+        }
+        const fragment = utf8.write(chunk.subarray(start, nl + 1))
+        start = nl + 1
+        if (pieces.length) pieces.push(fragment)
+        const line = (pieces.length ? pieces.join('') : fragment).trim()
+        pieces.length = 0
         if (!line) continue
         let msg: RpcMessage
         try { msg = JSON.parse(line) } catch { continue }
 
+        if (!msg || typeof msg !== 'object') continue
         if (msg.id != null && pending.has(msg.id)) {
           pending.get(msg.id)!(msg)
           pending.delete(msg.id)
@@ -199,16 +213,11 @@ function ensureServer(): Promise<void> {
         }
 
         const method = msg.method || ''
-        if (!method.startsWith('thread/realtime/')) continue
-        const ownsEvent = !msg.params?.threadId || msg.params.threadId === activeThreadId || msg.params.threadId === sdpWaiter?.threadId
-
-        if (method === 'thread/realtime/sdp' && sdpWaiter && (!msg.params?.threadId || msg.params.threadId === sdpWaiter.threadId)) {
-          const w = sdpWaiter
-          sdpWaiter = null
-          if (w.timer) { clearTimeout(w.timer); w.timer = null }
-          w.resolve(String(msg.params?.sdp || ''))
-        }
-        const terminal = method === 'thread/realtime/closed' || method === 'thread/realtime/error'
+        if (typeof method !== 'string' || !method.startsWith('thread/realtime/')) continue
+        const id = msg.params?.threadId
+        const route = protocol.dispatch(methods.indexOf(method) + 1, !!id, id === activeThreadId, !!sdpWaiter, id === sdpWaiter?.threadId)
+        if (route & ANSWER) sdpWaiter!.resolve(String(msg.params?.sdp || ''))
+        const terminal = (route & TERMINAL) !== 0
         const threadForUsage = (msg.params?.threadId as string | undefined) ?? activeThreadId
         if (terminal) {
           // Both events tear the session down on the backend; keep main state in
@@ -217,11 +226,11 @@ function ensureServer(): Promise<void> {
             try {
               finishVoiceSession({
                 threadId: threadForUsage,
-                status: method === 'thread/realtime/error' ? 'failed' : 'ended'
+                status: route & FAILED ? 'failed' : 'ended'
               })
             } catch { /* ignore */ }
           }
-          if (!msg.params?.threadId || msg.params.threadId === activeThreadId) {
+          if (route & CLEAR_ACTIVE) {
             activeThreadId = null
           }
         }
@@ -249,12 +258,17 @@ function ensureServer(): Promise<void> {
         }
         if (terminal && threadForUsage) releaseThread(threadForUsage)
         // Signaling and transcripts fan out to clients over SSE
-        if (ownsEvent && (meter || terminal)) {
+        if ((route & CLIENT) && (meter || terminal)) {
           const event = normalizeVoiceEvent(method, msg.params ?? {}, partials)
           if (event) emit(event)
         }
       }
-    })
+    }
+    proc.stdout.on('data', receive)
+    releaseInput = () => {
+      pieces.length = 0
+      proc.stdout.removeListener('data', receive)
+    }
 
     // Diagnostics may contain credentials or private configuration. Report
     // only process status and known OS error codes, never raw stderr.

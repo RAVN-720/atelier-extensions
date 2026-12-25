@@ -27,15 +27,20 @@ module.exports = __toCommonJS(index_exports);
 var import_node_string_decoder = require("node:string_decoder");
 
 // src/protocol-wasm.json
-var wasm = "AGFzbQEAAAABDQJgA39/fwF/YAF/AX8DAwIAAQQFAXABAQEFAwEAAQYWA38BQYCABAt/AEGAgAQLfwBBgIAECwc1BQZtZW1vcnkCAAVldmVudAAABXVzYWdlAAEKX19kYXRhX2VuZAMBC19faGVhcF9iYXNlAwIK8AQCSwEBf0EAIQMCQAJAAkACQAJAIABBf2oOBAAAAQIECyAADwsgAQ0BIAINAQwCCyABDQAgAkUNAQsgAEEBdCABQQFzckF9aiEDCyADC6EEAQR/AkACQAJAIABBA3FFDQBBACEBQQEhAgwBCwJAIABBDHFFDQBBAiECQQIhAQwBCwJAIABBMHFFDQBBBCEBQQMhAgwBC0EAIQFBACECDAELIAAgAXZBA3FBAkYhAQsCQAJAAkAgAEHAAXFFDQBBBiEDQYABIQQMAQsCQCAAQYAGcUUNAEEIIQNBoAEhBAwBCyAAQYAYcUUNAUEKIQNBwAEhBAsgBCACciECIAEgACADdkEDcUECRnIhAQsCQAJAAkAgAEGA4ABxRQ0AQQwhA0GAOCEEDAELAkAgAEGAgANxRQ0AQQ4hA0GAwAAhBAwBCyAAQYCADHFFDQFBECEDQYDIACEECyAAIAN2QQNxQQJHDQAgBCACciECCwJAAkACQCAAQYCAMHFFDQBBEiEDQYCAFCEEDAELIABBgIDAAXFFDQFBFCEDQYCAFiEECyAAIAN2QQNxQQJHDQAgBCACciECC0GAgIAGIQQCQAJAAkAgAEGAgIAGcUUNAEEWIQMMAQsgAEGAgIAYcUUNAUEYIQNBgIDABiEECyAAIAN2QQNxQQJHDQAgBCACciECCwJAAkACQCAAQYCAgOAAcUUNAEEaIQNBgICA4AEhBAwBCwJAIABBgICAgANxRQ0AQRwhA0GAgIDwASEEDAELIABBgICAgARJDQFBHiEDQYCAgIACIQQLIAAgA3ZBA3FBAkcNACAEIAJyIQILIAJBACABGws=";
+var wasm = "AGFzbQEAAAABFgNgBX9/f39/AX9gA39/fwF/YAF/AX8DBAMAAQIEBQFwAQEBBQMBAAEHJQQGbWVtb3J5AgAIZGlzcGF0Y2gAAAVldmVudAABBXVzYWdlAAIKyAUDVwEBfyACIAFBAXMiAXIiBSADIAQgAXJxIgJyIgFBAnIgASACGyABIABBBUYbIQECQCAAQX9qQQFLDQAgAUEUQQQgAEEBRhtyIgBBCHIgACAFGyEBCyABC0sBAX9BACEDAkACQAJAAkACQCAAQX9qDgQAAAECBAsgAA8LIAENASACDQEMAgsgAQ0AIAJFDQELIABBAXQgAUEBc3JBfWohAwsgAwuhBAEEfwJAAkACQCAAQQNxRQ0AQQAhAUEBIQIMAQsCQCAAQQxxRQ0AQQIhAkECIQEMAQsCQCAAQTBxRQ0AQQQhAUEDIQIMAQtBACEBQQAhAgwBCyAAIAF2QQNxQQJGIQELAkACQAJAIABBwAFxRQ0AQQYhA0GAASEEDAELAkAgAEGABnFFDQBBCCEDQaABIQQMAQsgAEGAGHFFDQFBCiEDQcABIQQLIAQgAnIhAiABIAAgA3ZBA3FBAkZyIQELAkACQAJAIABBgOAAcUUNAEEMIQNBgDghBAwBCwJAIABBgIADcUUNAEEOIQNBgMAAIQQMAQsgAEGAgAxxRQ0BQRAhA0GAyAAhBAsgACADdkEDcUECRw0AIAQgAnIhAgsCQAJAAkAgAEGAgDBxRQ0AQRIhA0GAgBQhBAwBCyAAQYCAwAFxRQ0BQRQhA0GAgBYhBAsgACADdkEDcUECRw0AIAQgAnIhAgtBgICABiEEAkACQAJAIABBgICABnFFDQBBFiEDDAELIABBgICAGHFFDQFBGCEDQYCAwAYhBAsgACADdkEDcUECRw0AIAQgAnIhAgsCQAJAAkAgAEGAgIDgAHFFDQBBGiEDQYCAgOABIQQMAQsCQCAAQYCAgIADcUUNAEEcIQNBgICA8AEhBAwBCyAAQYCAgIAESQ0BQR4hA0GAgICAAiEECyAAIAN2QQNxQQJHDQAgBCACciECCyACQQAgARsL";
 
 // src/voice.ts
 var protocol = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, "base64"))).exports;
-var methods = ["thread/realtime/error", "thread/realtime/closed", "thread/realtime/transcript/delta", "thread/realtime/transcript/done"];
+var methods = ["thread/realtime/error", "thread/realtime/closed", "thread/realtime/transcript/delta", "thread/realtime/transcript/done", "thread/realtime/sdp"];
+var CLIENT = 1;
+var ANSWER = 2;
+var TERMINAL = 4;
+var CLEAR_ACTIVE = 8;
+var FAILED = 16;
 function normalizeVoiceEvent(method, params, partials = /* @__PURE__ */ new Map()) {
   const key = methods.indexOf(method) + 1;
   const item = params.item;
-  const raw = key > 2 ? String(params.role ?? item?.role ?? "") : "";
+  const raw = key === 3 || key === 4 ? String(params.role ?? item?.role ?? "") : "";
   const action = protocol.event(key, raw.includes("user"), raw.includes("assistant"));
   if (!action) return null;
   if (action <= 2) {
@@ -106,6 +111,7 @@ function createVoiceBridge(host, emit) {
   let starting = null;
   const partials = /* @__PURE__ */ new Map();
   let child = null;
+  let releaseInput;
   let initialized = null;
   let assertChildEnabled = null;
   let nextId = 1;
@@ -127,6 +133,8 @@ function createVoiceBridge(host, emit) {
       } catch {
       }
     }
+    releaseInput?.();
+    releaseInput = void 0;
     child = null;
     assertChildEnabled = null;
     initialized = null;
@@ -200,15 +208,21 @@ function createVoiceBridge(host, emit) {
       child = proc;
       assertChildEnabled = binding.assertEnabled;
       const utf8 = new import_node_string_decoder.StringDecoder("utf8");
-      let buffer = "";
-      proc.stdout.on("data", (chunk) => {
-        if (child !== proc) return;
-        buffer += utf8.write(chunk);
-        let nl = buffer.indexOf("\n");
-        while (nl >= 0) {
-          const line = buffer.slice(0, nl).trim();
-          buffer = buffer.slice(nl + 1);
-          nl = buffer.indexOf("\n");
+      const pieces = [];
+      const receive = (chunk) => {
+        let start2 = 0;
+        while (child === proc && start2 < chunk.length) {
+          const nl = chunk.indexOf(10, start2);
+          if (nl < 0) {
+            const tail = utf8.write(chunk.subarray(start2));
+            if (tail) pieces.push(tail);
+            return;
+          }
+          const fragment = utf8.write(chunk.subarray(start2, nl + 1));
+          start2 = nl + 1;
+          if (pieces.length) pieces.push(fragment);
+          const line = (pieces.length ? pieces.join("") : fragment).trim();
+          pieces.length = 0;
           if (!line) continue;
           let msg;
           try {
@@ -216,36 +230,30 @@ function createVoiceBridge(host, emit) {
           } catch {
             continue;
           }
+          if (!msg || typeof msg !== "object") continue;
           if (msg.id != null && pending.has(msg.id)) {
             pending.get(msg.id)(msg);
             pending.delete(msg.id);
             continue;
           }
           const method = msg.method || "";
-          if (!method.startsWith("thread/realtime/")) continue;
-          const ownsEvent = !msg.params?.threadId || msg.params.threadId === activeThreadId || msg.params.threadId === sdpWaiter?.threadId;
-          if (method === "thread/realtime/sdp" && sdpWaiter && (!msg.params?.threadId || msg.params.threadId === sdpWaiter.threadId)) {
-            const w = sdpWaiter;
-            sdpWaiter = null;
-            if (w.timer) {
-              clearTimeout(w.timer);
-              w.timer = null;
-            }
-            w.resolve(String(msg.params?.sdp || ""));
-          }
-          const terminal = method === "thread/realtime/closed" || method === "thread/realtime/error";
+          if (typeof method !== "string" || !method.startsWith("thread/realtime/")) continue;
+          const id = msg.params?.threadId;
+          const route = protocol.dispatch(methods.indexOf(method) + 1, !!id, id === activeThreadId, !!sdpWaiter, id === sdpWaiter?.threadId);
+          if (route & ANSWER) sdpWaiter.resolve(String(msg.params?.sdp || ""));
+          const terminal = (route & TERMINAL) !== 0;
           const threadForUsage = msg.params?.threadId ?? activeThreadId;
           if (terminal) {
             if (threadForUsage) {
               try {
                 finishVoiceSession({
                   threadId: threadForUsage,
-                  status: method === "thread/realtime/error" ? "failed" : "ended"
+                  status: route & FAILED ? "failed" : "ended"
                 });
               } catch {
               }
             }
-            if (!msg.params?.threadId || msg.params.threadId === activeThreadId) {
+            if (route & CLEAR_ACTIVE) {
               activeThreadId = null;
             }
           }
@@ -270,12 +278,17 @@ function createVoiceBridge(host, emit) {
             }
           }
           if (terminal && threadForUsage) releaseThread(threadForUsage);
-          if (ownsEvent && (meter || terminal)) {
+          if (route & CLIENT && (meter || terminal)) {
             const event = normalizeVoiceEvent(method, msg.params ?? {}, partials);
             if (event) emit(event);
           }
         }
-      });
+      };
+      proc.stdout.on("data", receive);
+      releaseInput = () => {
+        pieces.length = 0;
+        proc.stdout.removeListener("data", receive);
+      };
       proc.stderr.resume();
       const fail = (message, terminate) => {
         if (child !== proc) return;

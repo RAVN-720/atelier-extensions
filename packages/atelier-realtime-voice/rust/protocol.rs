@@ -74,3 +74,51 @@ mod tests {
         assert_eq!(event(2, false, false), 2);
     }
 }
+
+// Dispatch without copying transcripts, provider payloads or identifiers.
+// A late usage event still reaches accounting even when not for the client.
+const CLIENT: u32 = 1;
+const ANSWER: u32 = 2;
+const TERMINAL: u32 = 4;
+const CLEAR_ACTIVE: u32 = 8;
+const FAILED: u32 = 16;
+
+#[no_mangle]
+pub extern "C" fn dispatch(
+    method: u32,
+    addressed: bool,
+    active: bool,
+    waiting: bool,
+    same_waiter: bool,
+) -> u32 {
+    let current = !addressed || active;
+    let target = waiting && (!addressed || same_waiter);
+    let mut flags = if current || target { CLIENT } else { 0 };
+    if method == 5 && target {
+        flags |= ANSWER
+    }
+    if matches!(method, 1 | 2) {
+        flags |= TERMINAL;
+        if method == 1 {
+            flags |= FAILED
+        }
+        if current {
+            flags |= CLEAR_ACTIVE
+        }
+    }
+    flags
+}
+
+#[test]
+fn stale_events_cannot_end_another_thread_or_answer_its_offer() {
+    assert_eq!(dispatch(1, true, false, true, false), TERMINAL | FAILED);
+    assert_eq!(
+        dispatch(2, true, true, false, false),
+        CLIENT | TERMINAL | CLEAR_ACTIVE
+    );
+    assert_eq!(dispatch(5, true, false, true, false), 0);
+    assert_eq!(dispatch(5, true, false, true, true), CLIENT | ANSWER);
+    assert_eq!(dispatch(5, false, false, true, false), CLIENT | ANSWER);
+    assert_eq!(dispatch(5, false, false, false, false), CLIENT);
+    assert_eq!(dispatch(4, true, false, true, true), CLIENT);
+}
