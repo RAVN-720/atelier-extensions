@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { existsSync } from 'node:fs'
-import { createBenchmarks, compareBenchmarks, deriveModelCell, downstream } from '../src/benchmarks'
+import { createBenchmarks, compareBenchmarks, deriveModelCell, downstream } from '../src/index'
 import { ValidationError } from '@atelier-main/validation'
 const runCodex = vi.fn(), runClaude = vi.fn()
 const { listModelPresets, runModelBenchmark } = createBenchmarks({ runCodex, runClaude, ValidationError, policyIdentity: 'fixture-v1' })
@@ -25,6 +25,22 @@ describe('model benchmark catalog', () => {
     expect(JSON.stringify(presets)).not.toContain('expected')
     presets[0].cell.complexity = 3
     expect(listModelPresets()[0].cell.complexity).toBe(1)
+  })
+  it('matches the original catalog for fixture-v1 and never reuses hashes after a provenance change', () => {
+    const host = { runCodex, runClaude, ValidationError, policyIdentity: 'fixture-v1' }
+    const service = createBenchmarks(host)
+    const hashes = () => service.listModelPresets().map(p => p.presetHash)
+    const before = hashes()
+    expect(before).toEqual([
+      '9e1a5a31c0116cfc0324113de0653102cffa04fa1d5c5fbd9fcc49dae458d344',
+      'c89197e70ebc26d4db4e275fa10dd723297857b1f5518029b6e536f19a49cfc2',
+      '0129683bb248e90074e19d55b60023071c96bc2e8425e076e09ef0330a1e0b71',
+      'd094540f701805412233d5da7473658a1d38757dd91602c932124dfe86b4caf6'
+    ])
+    host.policyIdentity = 'fixture-v2'
+    expect(hashes().every((hash, i) => hash !== before[i])).toBe(true)
+    host.policyIdentity = 'fixture-v1'
+    expect(hashes()).toEqual(before)
   })
   it('rejects unknown presets and missing model without invoking a runtime', async () => {
     await expect(runModelBenchmark({ runtime: 'codex', model: 'new-model', presetId: 'unknown' })).rejects.toThrow('Unknown')

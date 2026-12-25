@@ -1,0 +1,18 @@
+[package]
+name = "model-evaluation"
+version = "1.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "evaluation.rs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde_json = { version = "=1.0.157", features = ["float_roundtrip"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"

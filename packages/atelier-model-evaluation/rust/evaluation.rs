@@ -1,6 +1,7 @@
 //! No access to models, credentials or the database. Workflow node labels
 //! are interned by the host, including isolated start and acceptance nodes.
 mod trials;
+mod benchmarks;
 use std::cell::RefCell;
 
 #[no_mangle]

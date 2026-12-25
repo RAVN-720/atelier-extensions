@@ -22,6 +22,11 @@ Offline build: use a compatible checkout's esbuild to bundle `src/index.ts` with
 Pack with `npm pack --ignore-scripts`. Test sources were transferred with the policy;
 `vitest.integration.config.mts` needs `ATELIER_CHECKOUT` and the checkout's development
 dependencies.
+The Rust kernel builds the fixed catalog and prompts from `rust/presets.json`,
+checks exact answers and literal edits, and decides bundle results. The host
+normalizes JavaScript JSON values, hashes each catalog entry with the current
+package identity and runs the CLI calls. Each reply uses disposable Wasm memory.
+
 The Rust module classifies evidenced task assessments, summarizes benchmark usage and checks whether an independent verifier is downstream. It receives interned workflow node IDs one edge at a time and retains graph memory only during trial validation. The host owns database operations and model calls.
 
 After changing the kernel, use `sh rust/build.sh` with the Rust `wasm32-unknown-unknown` target installed, then `npm run build` and `npm run test:integration` with the checkout above.
