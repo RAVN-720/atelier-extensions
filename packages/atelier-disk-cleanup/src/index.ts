@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import type { ArtifactPruneSummary, DiskCleanupHost, DiskCleanupChatWait, DiskCleanupRecord, DiskCleanupStatus, DiskSample, DiskCleanupOutcome } from './host'
 import { wasm } from './accounting-wasm.json'
-import { migrateDiskCleanup } from './migration'
+import storage from './storage.sql?raw'
 
 export type { ArtifactPruneSummary, DiskCleanupHost } from './host'
 
@@ -22,7 +22,10 @@ interface DiskPolicy {
   usage(blocks: number, available: number): number
   pressure(usage: number, available: number, hasLine: boolean, line: number): number
   below(usage: number, available: number, hasLine: boolean, line: number): number
-  reopen(continuous: boolean, freed: boolean, elapsed: number, noticeElapsed: number, previous: number, current: number): number
+  max_tasks_per_day(): number
+  day_start(now: number): number
+  episode(at: number, usage: number, below: number, started: number, finished: number, previous: number, freed: boolean,
+    nothing: boolean, notified: number, warned: number, capped: number, capReported: number): number
   recovered(worktrees: boolean, diskCheck: boolean, start: number, end: number, at: number, bytes: number): number
   deduction(before: number, after: number, worktrees: number, other: number, history: number): number
 }
@@ -44,7 +47,7 @@ export const PRUNE_INTERVAL_MS = policy.interval()
 export const SETTLE_GRACE_MS = 10 * 60_000
 export const COOLDOWN_MS = policy.cooldown()
 export const ESCALATION_POINTS = policy.escalation()
-export const MAX_TASKS_PER_DAY = 4
+export const MAX_TASKS_PER_DAY = policy.max_tasks_per_day()
 export const SKILL_PATH = '~/.codex/skills/disk-space-recovery/SKILL.md'
 export const meaningfulFreedBytes = (total: number) => policy.meaningful(total)
 
@@ -563,23 +566,24 @@ function createService(host: DiskCleanupHost, installation?: Installation) {
           // Keep that user-owned work intact and count it toward the one-open-task limit.
           if (sql().prepare("SELECT 1 FROM disk_cleanup_runs r JOIN tasks t ON t.id=r.task_id WHERE r.kind='task' AND t.status NOT IN ('done','canceled')").get()) return
           const last = latestTask()
-          let shouldOpen = !last
-          if (last) {
-            const notices = sql().prepare("SELECT rowid,* FROM disk_cleanup_runs WHERE kind='notice' AND outcome!='waiting_account' AND rowid>? ORDER BY rowid DESC").all(last.rowid) as Run[]
-            // Dips during an open run also break the episode; using finish time loses them.
-            const continuous = s.last_below_at == null || s.last_below_at < last.triggered_at
-            const finished = last.finished_at ?? sample.at
-            shouldOpen = !!policy.reopen(continuous, last.outcome === 'freed', sample.at - finished,
-              sample.at - (notices[0]?.triggered_at ?? finished), last.final_used_percent ?? last.used_percent, sample.usedPercent)
-            if (!shouldOpen) {
-              if (continuous && last.outcome === 'nothing_freed' && !notices.some(n => n.outcome === 'nothing_freed')) notice = insertRun('notice', last.task_id, sample, 'nothing_freed')
-              return
+          // Read the latest relevant timestamp and existence flags without bringing
+          // notice payloads or their pending prune reports into the agent.
+          const flags = sql().prepare(`SELECT
+            (SELECT triggered_at FROM disk_cleanup_runs WHERE kind='notice' AND outcome!='waiting_account'
+              AND rowid > @prior ORDER BY rowid DESC LIMIT 1) AS notified,
+            EXISTS(SELECT 1 FROM disk_cleanup_runs WHERE kind='notice' AND outcome='nothing_freed' AND rowid > @prior) AS warned,
+            EXISTS(SELECT 1 FROM disk_cleanup_runs WHERE kind='notice' AND outcome='cap' AND rowid > @prior) AS capReported,
+            EXISTS(SELECT 1 FROM disk_cleanup_runs WHERE kind='task' AND triggered_at > @since LIMIT 1 OFFSET @offset) AS capped`)
+            .get({ prior: last?.rowid ?? null, since: policy.day_start(sample.at), offset: MAX_TASKS_PER_DAY - 1 }) as
+              { notified: number | null; warned: number; capReported: number; capped: number }
+          const finished = last?.finished_at ?? sample.at
+          const action = policy.episode(sample.at, sample.usedPercent, s.last_below_at ?? NaN, last?.triggered_at ?? NaN,
+            finished, last?.final_used_percent ?? last?.used_percent ?? NaN, last?.outcome === 'freed',
+            last?.outcome === 'nothing_freed', flags.notified ?? finished, flags.warned, flags.capped, flags.capReported)
+          if (action !== 1) {
+            if (last && (action === 2 || action === 3)) {
+              notice = insertRun('notice', last.task_id, sample, action === 2 ? 'nothing_freed' : 'cap')
             }
-          }
-          if (!shouldOpen) return
-          const count = sql().prepare("SELECT COUNT(*) AS count FROM disk_cleanup_runs WHERE kind='task' AND triggered_at>?").get(sample.at - 24 * 3_600_000) as { count: number }
-          if (count.count >= MAX_TASKS_PER_DAY) {
-            if (last && !sql().prepare("SELECT 1 FROM disk_cleanup_runs WHERE kind='notice' AND outcome='cap' AND rowid>?").get(last.rowid)) notice = insertRun('notice', last.task_id, sample, 'cap')
             return
           }
           const taskId = deps.createTask({ title: titleFor(sample), notes: notesFor(sample, taskLine(sample), pruned) })
@@ -628,6 +632,13 @@ function createService(host: DiskCleanupHost, installation?: Installation) {
   return { status: getDiskCleanupStatus, saveSettings: saveDiskCleanupSettings, attention: diskCleanupAttention,
     check: runDiskCleanupCheck, start: startDiskCleanupMonitor, stop: stopDiskCleanupMonitor,
     createMonitor: createDiskCleanupMonitor, pruneBeforeCleanup, pruneArtifactRoots }
+}
+
+export function migrateDiskCleanup(sqlite: ReturnType<DiskCleanupHost['db']>): void {
+  sqlite.exec(storage)
+  const columns = new Set(sqlite.prepare("SELECT name FROM pragma_table_info('disk_cleanup_runs')").pluck().all())
+  if (!columns.has('pending_prune')) sqlite.exec('ALTER TABLE disk_cleanup_runs ADD COLUMN pending_prune TEXT')
+  if (!columns.has('chat_wait')) sqlite.exec('ALTER TABLE disk_cleanup_runs ADD COLUMN chat_wait TEXT')
 }
 
 export function activate(context: { features: { register(id: string, implementation: object): void }; onDispose(dispose: () => void): void }): void {

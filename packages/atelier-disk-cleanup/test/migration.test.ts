@@ -1,7 +1,7 @@
 // @vitest-environment node
 import Database from 'better-sqlite3'
 import { expect, it } from 'vitest'
-import { migrateDiskCleanup } from '../src/migration'
+import { migrateDiskCleanup } from '../src'
 
 it('adds cleanup storage to existing data and preserves settings and history on restart', () => {
   const sql = new Database(':memory:')
