@@ -4,7 +4,7 @@ import type { UserBuiltinMetric, UserDayReport, UserDeduction } from '@atelier-s
 import type { OwnerMetricsHost } from '@atelier-main/owner-metrics-host'
 import type { OwnerMetricsEnv } from './index'
 
-export function createUserServices(host: OwnerMetricsHost, modules: { 'atelier-owner-scoreboard': ReturnType<typeof import('./atelier-owner-scoreboard').createAtelierOwnerScoreboard> }, env: OwnerMetricsEnv) {
+export function createUserServices(host: OwnerMetricsHost, modules: { 'atelier-owner-scoreboard': ReturnType<typeof import('./owner-kpi').createAtelierOwnerScoreboard> }, env: OwnerMetricsEnv) {
 const { dayStart, dayEnd, ownerDateOf, shiftDate } = modules["atelier-owner-scoreboard"]
 
 

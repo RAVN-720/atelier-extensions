@@ -7,7 +7,7 @@ import type Database from 'better-sqlite3'
 import type { OwnerBuiltinMetric, OwnerMetric, OwnerScope, UserBuiltinMetric } from '@atelier-shared/contracts/owners'
 import type { OwnerMetricsHost } from '@atelier-main/owner-metrics-host'
 
-export function createOwnerMetrics(host: OwnerMetricsHost, modules: { 'efficiency-metrics':ReturnType<typeof import('./efficiency-metrics').createEfficiencyMetrics>, 'atelier-owner-scoreboard': ReturnType<typeof import('./atelier-owner-scoreboard').createAtelierOwnerScoreboard>, 'user-engagement': ReturnType<typeof import('./user-engagement').createUserServices>['user-engagement'], 'user-mood': ReturnType<typeof import('./user-engagement').createUserServices>['user-mood'] }) {
+export function createOwnerMetrics(host: OwnerMetricsHost, modules: { 'efficiency-metrics':ReturnType<typeof import('./efficiency-metrics').createEfficiencyMetrics>, 'atelier-owner-scoreboard': ReturnType<typeof import('./owner-kpi').createAtelierOwnerScoreboard>, 'user-engagement': ReturnType<typeof import('./user-engagement').createUserServices>['user-engagement'], 'user-mood': ReturnType<typeof import('./user-engagement').createUserServices>['user-mood'] }) {
 const { dayEnd, dayStart, shiftDate } = modules["atelier-owner-scoreboard"]
 const { computeEfficiencyMetric, efficiencyMetricNote, efficiencyMetricReady, isEfficiencyMetric, revisableEfficiencyDates, withEfficiencyMetricCache } = modules["efficiency-metrics"]
 const { computeUserMetric } = modules["user-engagement"]

@@ -4,6 +4,8 @@ Owner metrics, scoring, work assessment and the analytics view for Atelier. Requ
 
 The package owns policy and rendering. Metric judgments use the loader's package/version/content identity, cross-reload host leases and stale-continuation guards. Missing metric policy does not run scoring.
 
+The scoreboard streams stage attempts, asks and incident assessments from SQLite. It aggregates task reworks and tokens per completed task and reuses complete days for the seven-day rates. Rust classifies failures and retries, tests counter significance and applies the shared readiness rules for seven- and fourteen-day verdicts.
+
 Stage histories stream from SQLite. Rust tracks the current delivery and checks release evidence.
 Deployment presence spans the workflow, while proof of success starts over at each new Dev head.
 The host retains distinct checkout paths and the latest eight stage summaries, six test results and last verification for the prompt.

@@ -1,4 +1,4 @@
-import { createAtelierDiscovery } from '../src/atelier'
+import { createAtelierDiscovery } from '../src/assessment'
 import { workflowIncidentHost } from '@atelier-main/workflow-incident-host'
 import { createIncidentAssessment } from '../src/assessment'
 import { createNativeDiscovery, createIncidentDecoder, createNativeScope } from '../src/native'

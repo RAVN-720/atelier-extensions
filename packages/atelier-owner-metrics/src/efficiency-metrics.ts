@@ -2,7 +2,7 @@ import type Database from 'better-sqlite3'
 import type { EfficiencyMetric } from '@atelier-shared/contracts/owners'
 import { measuredRework, intakePolicy } from './owner-kpi'
 import type {OwnerMetricsHost} from '@atelier-main/owner-metrics-host'
-export function createEfficiencyMetrics(host:OwnerMetricsHost,modules:{'atelier-owner-scoreboard':ReturnType<typeof import('./atelier-owner-scoreboard').createAtelierOwnerScoreboard>;'work-points-v2':ReturnType<typeof import('./work-points-v2').createWorkPointsV2>}){
+export function createEfficiencyMetrics(host:OwnerMetricsHost,modules:{'atelier-owner-scoreboard':ReturnType<typeof import('./owner-kpi').createAtelierOwnerScoreboard>;'work-points-v2':ReturnType<typeof import('./work-points-v2').createWorkPointsV2>}){
 const {dayEnd}=modules['atelier-owner-scoreboard']
 const {buildTokenEfficiencyReport}=host['__efficiency_report']
 const {hasEfficiencyAnalytics}=host['__usage_analytics']

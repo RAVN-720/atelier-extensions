@@ -1,6 +1,5 @@
 import type { WorkflowIncidentHost } from '@atelier-main/workflow-incident-host'
-import { createAtelierDiscovery } from './atelier'
-import { createIncidentAssessment, incidentPolicy } from './assessment'
+import { createAtelierDiscovery, createIncidentAssessment, incidentPolicy } from './assessment'
 import { createNativeDiscovery, createIncidentDecoder, createNativeScope } from './native'
 
 /** One detection pass per core sweep, run only while the host may run. Core
