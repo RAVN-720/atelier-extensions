@@ -413,280 +413,21 @@ function createProjectOwners(host) {
   return { projectOwnerLoop, seedProjectOwners };
 }
 
-// src/atelier.ts
-var import_node_os = require("node:os");
-function createAtelierOwnerSchedule(host) {
-  const {
-    client,
-    ATELIER_CHAT_OWNER,
-    OWNER_TIMING,
-    OWNER_ROTATE_AFTER_MESSAGES: OWNER_ROTATE_AFTER_MESSAGES2,
-    archiveOwnerChat,
-    createOwnerChat,
-    pendingChatMessages,
-    openOwnerSignals,
-    readOwnerState,
-    writeOwnerState,
-    ownerTaskState,
-    dueTaskRecoveries,
-    recoveryBrief,
-    noteTaskRecoveryAttempt,
-    incidentState,
-    ownerSettings,
-    prepareAtelierOwnerWake,
-    listOwnerChats,
-    runAtelierOwnerWake
-  } = host;
-  const iso = (at) => new Date(at).toISOString();
-  function rotateOwnerConversation(db, conversationId, now) {
-    const count = db.prepare("SELECT count(*) AS n FROM messages WHERE conversation_id=?").get(conversationId).n;
-    if (count <= OWNER_ROTATE_AFTER_MESSAGES2 || ownerBusy(db, conversationId)) return conversationId;
-    return db.transaction(() => {
-      archiveOwnerChat(db, ATELIER_CHAT_OWNER, conversationId, now);
-      return createOwnerChat(db, ATELIER_CHAT_OWNER, now).conversationId;
-    }).immediate();
-  }
-  function ownerBusy(db, conversationId) {
-    const turn = db.prepare("SELECT completed_at FROM chat_turns WHERE conversation_id=? ORDER BY started_at DESC, rowid DESC LIMIT 1").get(conversationId);
-    return !!turn && turn.completed_at === null || pendingChatMessages(conversationId).length > 0;
-  }
-  function collectAtelierDue(db, now) {
-    const due = [];
-    const host2 = (0, import_node_os.hostname)();
-    const signals = openOwnerSignals(db);
-    const signalCursor = readOwnerState(db, "cursor:signals") ?? 0;
-    const updated = signals.filter((signal) => signal.updatedAt > signalCursor);
-    if (updated.length) {
-      const latest = Math.max(...updated.map((signal) => signal.updatedAt));
-      due.push({
-        reason: "signals",
-        standalone: now - (readOwnerState(db, "last-signals-wake") ?? 0) >= OWNER_TIMING.signalCoalesceMs,
-        detail: `signals: ${updated.length} new or recurring (${updated.slice(0, 8).map((signal) => `${signal.id} ${signal.kind}${signal.ask ? `/${signal.ask}` : ""}`).join(", ")}${updated.length > 8 ? ", \u2026" : ""}); ${signals.length} open`,
-        commit: () => {
-          writeOwnerState(db, "cursor:signals", Math.max(latest, readOwnerState(db, "cursor:signals") ?? 0));
-          writeOwnerState(db, "last-signals-wake", now);
-        }
-      });
-    }
-    const dueBets = readOwnerState(db, "due-bets") ?? [];
-    if (dueBets.length) {
-      const lines = dueBets.map((id) => {
-        const bet = db.prepare("SELECT body FROM owner_bets WHERE id=?").get(id);
-        const parsed = bet ? JSON.parse(bet.body) : null;
-        const verdict = parsed?.measurement?.verdict ?? "unknown";
-        const fixes = parsed?.overlappingFixes ?? [];
-        return `${id} ${parsed?.counter ?? ""} verdict=${verdict}${verdict === "regressed" ? " (revert required: owner.bet.revert, then undo the change)" : ""}${fixes.length ? `; ${fixes.length} owner fix(es) landed in its window: ${fixes.map((fix) => fix.fixId).join(", ")}` : ""}`;
-      });
-      due.push({
-        reason: "bet_due",
-        standalone: true,
-        priority: true,
-        detail: `bet_due: ${lines.join("; ")}`,
-        commit: () => writeOwnerState(db, "due-bets", (readOwnerState(db, "due-bets") ?? []).filter((id) => !dueBets.includes(id)))
-      });
-    }
-    const links = db.prepare("SELECT task_id FROM owner_task_links ORDER BY created_at DESC LIMIT 200").all();
-    if (links.length) {
-      const known = readOwnerState(db, "task-states") ?? {};
-      const changed = {};
-      for (const { task_id: id } of links) {
-        const state = ownerTaskState(db, id);
-        if (state !== known[id]) changed[id] = state;
-      }
-      if (Object.keys(changed).length) writeOwnerState(db, "task-states", { ...known, ...changed });
-    }
-    const recoveries = dueTaskRecoveries(db, "atelier", now);
-    if (recoveries.length) due.push({
-      reason: "task_recovery",
-      standalone: true,
-      detail: recoveryBrief(recoveries),
-      start: (runId) => writeOwnerState(db, "task-recovery-run:atelier", {
-        runId,
-        episodes: recoveries.map(({ taskId, visitId, escalationAt }) => ({ taskId, visitId, escalationAt }))
-      }),
-      commit: () => {
-        for (const row of recoveries) noteTaskRecoveryAttempt(db, "atelier", row, now);
-      }
-    });
-    const circuit = incidentState(db, `safety:${host2}`)?.circuit ?? null;
-    if (circuit && readOwnerState(db, "cursor:circuit") !== circuit.at) {
-      due.push({
-        reason: "circuit",
-        standalone: true,
-        priority: true,
-        detail: `circuit: incident sensor circuit open since ${iso(circuit.at)} (${circuit.reason})`,
-        commit: () => writeOwnerState(db, "cursor:circuit", circuit.at)
-      });
-    }
-    if (!circuit && incidentState(db, `settings:${host2}`)?.enabled) {
-      const checkedAt = incidentState(db, `coverage:${host2}`)?.checkedAt ?? 0;
-      const notice = readOwnerState(db, "cursor:coverage");
-      if (now - checkedAt > OWNER_TIMING.coverageStaleMs && notice?.checkedAt !== checkedAt && now - (notice?.at ?? 0) >= OWNER_TIMING.coverageWakeMs) {
-        due.push({
-          reason: "coverage_stale",
-          standalone: true,
-          detail: `coverage_stale: incident sensor coverage last checked ${checkedAt ? iso(checkedAt) : "never"}`,
-          commit: () => writeOwnerState(db, "cursor:coverage", { checkedAt, at: now })
-        });
-      }
-    }
-    return due;
-  }
-  async function ownerSweep(now) {
-    const db = client();
-    if (!ownerSettings(db).enabled) return;
-    await prepareAtelierOwnerWake(db, now);
-    for (const chat of listOwnerChats(db, "atelier", { archived: false })) rotateOwnerConversation(db, chat.conversationId, now);
-    await runAtelierOwnerWake({ manual: false, now });
-  }
-  let started = false;
-  function startAtelierOwner() {
-    if (started) return () => {
-    };
-    started = true;
-    let stopped = false, busy = false, timer;
-    const loop = async () => {
-      if (stopped || busy) return;
-      busy = true;
-      try {
-        await ownerSweep(Date.now());
-        writeOwnerState(client(), "service-error", null);
-      } catch (error) {
-        try {
-          writeOwnerState(client(), "service-error", { at: Date.now(), error: error instanceof Error ? error.message.slice(0, 500) : String(error) });
-        } catch {
-        }
-      } finally {
-        busy = false;
-        if (!stopped) {
-          timer = setTimeout(() => void loop(), OWNER_TIMING.sweepMs);
-          timer.unref();
-        }
-      }
-    };
-    timer = setTimeout(() => void loop(), OWNER_TIMING.firstSweepMs);
-    timer.unref();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-      started = false;
-    };
-  }
-  return { collectAtelierDue, sweepAtelierOwner: ownerSweep, startAtelierOwner };
-}
-
-// src/monitors.ts
+// src/owners.ts
 var import_node_fs2 = require("node:fs");
 var import_node_path2 = require("node:path");
-function scriptTimeout(value, limits, ErrorType) {
-  const min = limits.minTimeoutMinutes ?? 1;
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > limits.timeoutMinutes) {
-    throw new ErrorType(min === 0 ? "script.timeoutMinutes must be a positive safe integer or 0 for no timeout" : `script.timeoutMinutes must be a whole number from ${min} to ${limits.timeoutMinutes}`);
-  }
-  return value;
-}
-function createMonitors(host) {
-  const {
-    client,
-    ValidationError,
-    ownerReceipt,
-    requestIdOf,
-    monitorView,
-    objectInput,
-    only,
-    text,
-    readOwnerMonitor,
-    OWNER_MONITOR_LIMITS,
-    launchScript,
-    stageArrival,
-    kickOwnerMonitors,
-    startOwnerMonitors,
-    ownerMonitorTick
-  } = host;
-  const TASK_STATES = ["done", "canceled", "failed", "waiting", "active", "missing"];
-  function taskTargetOf(raw) {
-    const input = objectInput(raw, "task");
-    only(input, ["taskId", "states", "stageNodeId", "repeat"]);
-    const states = input.states === void 0 ? [] : input.states;
-    if (!Array.isArray(states) || states.some((state) => !TASK_STATES.includes(state))) throw new ValidationError(`task.states must list states from ${TASK_STATES.join(", ")}`);
-    const stageNodeId = input.stageNodeId === void 0 || input.stageNodeId === null ? null : text(input.stageNodeId, "task.stageNodeId", 200);
-    if (!states.length && !stageNodeId) throw new ValidationError("task needs states, stageNodeId or both");
-    if (input.repeat !== void 0 && typeof input.repeat !== "boolean") throw new ValidationError("task.repeat must be a boolean");
-    return { kind: "task", taskId: text(input.taskId, "task.taskId", 200), states: [...new Set(states)], stageNodeId, repeat: input.repeat === true };
-  }
-  function scriptTargetOf(raw) {
-    const input = objectInput(raw, "script");
-    only(input, ["command", "cwd", "timeoutMinutes", "on"]);
-    const cwd = text(input.cwd, "script.cwd", 1e3);
-    let directory = false;
-    try {
-      directory = (0, import_node_path2.isAbsolute)(cwd) && (0, import_node_fs2.statSync)(cwd).isDirectory();
-    } catch {
-    }
-    if (!directory) throw new ValidationError("script.cwd must be an absolute path to an existing directory");
-    const timeoutMinutes = scriptTimeout(input.timeoutMinutes, OWNER_MONITOR_LIMITS, ValidationError);
-    const on = input.on ?? "exit";
-    if (on !== "exit" && on !== "success" && on !== "failure") throw new ValidationError("script.on must be exit, success or failure");
-    return { kind: "script", command: text(input.command, "script.command", OWNER_MONITOR_LIMITS.command), cwd, timeoutMinutes, on };
-  }
-  function requireLiveOwnerTurn(db, sourceTurnId) {
-    const row = db.prepare(`SELECT t.conversation_id AS conversationId FROM chat_turns t
-      JOIN conversations c ON c.id=t.conversation_id AND c.rail_turn_id=t.id
-      WHERE t.id=? AND t.completed_at IS NULL AND t.interrupted_at IS NULL
-        AND (t.conversation_id IN (SELECT conversation_id FROM owner_chats WHERE owner_id='atelier')
-          OR t.conversation_id IN (SELECT conversation_id FROM owner_runs WHERE owner_id='atelier'))`).get(sourceTurnId);
-    if (!row) throw new ValidationError("sourceTurnId must be the Atelier Owner turn that is running now ($ATELIER_CHAT_TURN_ID)");
-    return row.conversationId;
-  }
-  function createMonitor(raw) {
-    const input = objectInput(raw);
-    only(input, ["requestId", "sourceTurnId", "note", "delivery", "task", "script"]);
-    const requestId = requestIdOf(input.requestId);
-    if (input.delivery !== "same_session" && input.delivery !== "new_session") throw new ValidationError("delivery must be same_session or new_session");
-    if (input.task === void 0 === (input.script === void 0)) throw new ValidationError("Give exactly one of task or script");
-    const target = input.task !== void 0 ? taskTargetOf(input.task) : scriptTargetOf(input.script);
-    const payload = { sourceTurnId: text(input.sourceTurnId, "sourceTurnId", 200), delivery: input.delivery, note: text(input.note, "note", OWNER_MONITOR_LIMITS.note), target };
-    const db = client(), now = Date.now();
-    const id = db.transaction(() => ownerReceipt(db, "owner.monitor.create", requestId, payload, () => {
-      const conversationId = requireLiveOwnerTurn(db, payload.sourceTurnId);
-      const active = db.prepare("SELECT count(*) AS n FROM owner_monitors WHERE owner_id='atelier' AND status='active'").get().n;
-      if (active >= OWNER_MONITOR_LIMITS.active) throw new ValidationError(`At most ${OWNER_MONITOR_LIMITS.active} active monitors; cancel one with owner.monitor.cancel first`);
-      let cursor = {};
-      if (target.kind === "task") {
-        const task = db.prepare("SELECT workflow_id AS workflowId FROM tasks WHERE id=?").get(target.taskId);
-        if (!task) throw new ValidationError(`Task ${target.taskId} does not exist`);
-        if (target.stageNodeId && !db.prepare("SELECT 1 FROM workflow_nodes WHERE id=? AND workflow_id=?").get(target.stageNodeId, task.workflowId)) {
-          throw new ValidationError(`stageNodeId ${target.stageNodeId} is not a node of this task's workflow (see task.workflowState)`);
-        }
-        cursor = { task: { lastState: null, stageSeenAt: target.stageNodeId ? stageArrival(db, target.taskId, target.stageNodeId, true) : 0 } };
-      }
-      const monitorId = crypto.randomUUID();
-      db.prepare(`INSERT INTO owner_monitors (id, owner_id, request_id, status, conversation_id, source_turn_id, delivery, note, target, cursor, fired, created_at, updated_at)
-        VALUES (?, 'atelier', ?, 'active', ?, ?, ?, ?, ?, ?, 0, ?, ?)`).run(monitorId, requestId, conversationId, payload.sourceTurnId, payload.delivery, payload.note, JSON.stringify(target), JSON.stringify(cursor), now, now);
-      return { refs: { monitorId }, result: monitorId };
-    }, (refs) => refs.monitorId, now)).immediate();
-    if (target.kind === "script") launchScript(db, id, now);
-    else kickOwnerMonitors();
-    return monitorView(db, readOwnerMonitor(db, id));
-  }
-  return { startOwnerMonitors, tickMonitors: ownerMonitorTick, createMonitor };
-}
-
-// src/owners.ts
-var import_node_fs3 = require("node:fs");
-var import_node_path3 = require("node:path");
 
 // src/wake-wasm.json
-var wasm = "AGFzbQEAAAABLghgAAF8YAN/f38Bf2ACfHwBf2ABfAF/YAN8fH8AYAN8fH8Bf2AAAX9gAnx8AXwDEA8AAQACAgAAAwAEBQAGBwcEBQFwAQEBBQMBAAIGFgN/AUGAgAQLfwBBmYAEC38AQaCABAsHnAEQBm1lbW9yeQIABmN1cnNvcgAAC2Rpc3Bvc2l0aW9uAAEJZHJvcF9zaXplAAIDZHVlAAMEZmVsbAAEBWZpcnN0AAUIaW50ZXJ2YWwABgNsb3cABwdtaW5pbXVtAAgHb2JzZXJ2ZQAJBnJlbWluZAAKBXVudGlsAAsGdXJnZW50AAwKX19kYXRhX2VuZAMBC19faGVhcF9iYXNlAwIK0QIPCwBBACsDkICEgAALHQEBfyABQQFzIgMgA0ECQQEgAkEFSRsgARsgABsLCwBEAAAAAAAAFEALEQAgACABoUQAAAAAcJlkQWYLEQAgACABoUQAAAAAAAAUQGYLCwBBACsDgICEgAALCwBEAAAAAHCZZEELDgAgAEQAAAAAAABUQGMLCwBEAAAAAAAAVEALaABBAEEAKwOAgISAACAAEI2AgIAAOQOAgISAAEEAQQArA4iAhIAAIAAQjoCAgAA5A4iAhIAAQQBBACsDkICEgAAgARCOgICAADkDkICEgABBACACQQAtAJiAhIAAckEBcToAmICEgAALDQAgACABZiACQQFzcQsVAEEAKwOIgISAAEQAAAAAAADwP6ALCwBBAC0AmICEgAALFAAgACAAIAEgACABYxsgASABYhsLFAAgASABIAAgACABYxsgACAAYhsLCyABAEGAgAQLGAAAAAAAAPB/AAAAAAAA8P8AAAAAAADw/w==";
+var wasm = "AGFzbQEAAAABOAlgBnx8fH98fAF/YAABfGADf39/AX9gAnx8AX9gAXwBf2ADfHx/AGADfHx/AX9gAAF/YAJ8fAF8AxQTAAECAQMDAQEBBAEFBgMHAQcICAQFAXABAQEFAwEAAgYWA38BQYCABAt/AEGsgAQLfwBBsIAECwfPARQGbWVtb3J5AgAIY292ZXJhZ2UAAAZjdXJzb3IAAQtkaXNwb3NpdGlvbgACCWRyb3Bfc2l6ZQADA2R1ZQAEBGZlbGwABQVmaXJzdAAGCGludGVydmFsAAcNbGF0ZXN0X3NpZ25hbAAIA2xvdwAJB21pbmltdW0ACgdvYnNlcnZlAAsGcmVtaW5kAAwGc2lnbmFsAA0Mc2lnbmFsX2NvdW50AA4FdW50aWwADwZ1cmdlbnQAEApfX2RhdGFfZW5kAwELX19oZWFwX2Jhc2UDAgreAxMmAQF/QQAhBgJAIAAgAaEgAmRFDQAgAw0AIAAgBKEgBWYhBgsgBgsLAEEAKwOQgISAAAsdAQF/IAFBAXMiAyADQQJBASACQQVJGyABGyAAGwsLAEQAAAAAAAAUQAsRACAAIAGhRAAAAABwmWRBZgsRACAAIAGhRAAAAAAAABRAZgsLAEEAKwOAgISAAAsLAEQAAAAAcJlkQQsLAEEAKwOYgISAAAsOACAARAAAAAAAAFRAYwsLAEQAAAAAAABUQAtoAEEAQQArA4CAhIAAIAAQkYCAgAA5A4CAhIAAQQBBACsDiICEgAAgABCSgICAADkDiICEgABBAEEAKwOQgISAACABEJKAgIAAOQOQgISAAEEAIAJBAC0AoICEgAByQQFxOgCggISAAAsNACAAIAFmIAJBAXNxC00BAX9BACECAkAgACABZEUNAEEAQQAoAqiAhIAAIgJBAWo2AqiAhIAAQQBBACsDmICEgAAgABCSgICAADkDmICEgAAgAkEISSECCyACCwsAQQAoAqiAhIAACxUAQQArA4iAhIAARAAAAAAAAPA/oAsLAEEALQCggISAAAsUACAAIAAgASAAIAFjGyABIAFiGwsUACABIAEgACAAIAFjGyAAIABiGwsLKAEAQYCABAsgAAAAAAAA8H8AAAAAAADw/wAAAAAAAPD/AAAAAAAA8P8=";
 
 // src/owners.ts
 var compiled = new WebAssembly.Module(Buffer.from(wasm, "base64"));
-var kernel = () => new WebAssembly.Instance(compiled).exports;
-var policy = kernel();
+var wakeKernel = () => new WebAssembly.Instance(compiled).exports;
+var policy = wakeKernel();
 var coalesced = (now, last) => !!policy.due(now, last);
 var PROMPT_WAKE_RULES = { below: policy.minimum(), drop: policy.drop_size() };
 function moodSummary(moods, read) {
-  const range = kernel();
+  const range = wakeKernel();
   const wanted = /* @__PURE__ */ new Map();
   for (const row of moods) {
     range.observe(row.occurredAt, row.classifiedAt, row.mood === "upset");
@@ -992,7 +733,7 @@ function createOwnerLoop(host) {
       console.error("[owners] upgrading dispatch metrics failed:", error);
     }
     try {
-      if ((0, import_node_fs3.existsSync)((0, import_node_path3.join)(dataDir(), PROMPTS_OWNER_ON_FILE))) seedPromptsOwner(db, now);
+      if ((0, import_node_fs2.existsSync)((0, import_node_path2.join)(dataDir(), PROMPTS_OWNER_ON_FILE))) seedPromptsOwner(db, now);
     } catch (error) {
       console.error("[owners] seeding the prompts owner failed:", error);
     }
@@ -1033,6 +774,273 @@ function createOwnerLoop(host) {
     }
   };
   return { sweepOwners, settleOwnerWake };
+}
+
+// src/atelier.ts
+var import_node_os = require("node:os");
+function createAtelierOwnerSchedule(host) {
+  const {
+    client,
+    ATELIER_CHAT_OWNER,
+    OWNER_TIMING,
+    OWNER_ROTATE_AFTER_MESSAGES: OWNER_ROTATE_AFTER_MESSAGES2,
+    archiveOwnerChat,
+    createOwnerChat,
+    pendingChatMessages,
+    openOwnerSignals,
+    readOwnerState,
+    writeOwnerState,
+    ownerTaskState,
+    dueTaskRecoveries,
+    recoveryBrief,
+    noteTaskRecoveryAttempt,
+    incidentState,
+    ownerSettings,
+    prepareAtelierOwnerWake,
+    listOwnerChats,
+    runAtelierOwnerWake
+  } = host;
+  const iso = (at) => new Date(at).toISOString();
+  function rotateOwnerConversation(db, conversationId, now) {
+    const count = db.prepare("SELECT count(*) AS n FROM messages WHERE conversation_id=?").get(conversationId).n;
+    if (count <= OWNER_ROTATE_AFTER_MESSAGES2 || ownerBusy(db, conversationId)) return conversationId;
+    return db.transaction(() => {
+      archiveOwnerChat(db, ATELIER_CHAT_OWNER, conversationId, now);
+      return createOwnerChat(db, ATELIER_CHAT_OWNER, now).conversationId;
+    }).immediate();
+  }
+  function ownerBusy(db, conversationId) {
+    const turn = db.prepare("SELECT completed_at FROM chat_turns WHERE conversation_id=? ORDER BY started_at DESC, rowid DESC LIMIT 1").get(conversationId);
+    return !!turn && turn.completed_at === null || pendingChatMessages(conversationId).length > 0;
+  }
+  function collectAtelierDue(db, now) {
+    const due = [];
+    const host2 = (0, import_node_os.hostname)();
+    const signals = openOwnerSignals(db);
+    const signalCursor = readOwnerState(db, "cursor:signals") ?? 0;
+    const snapshot = wakeKernel();
+    const examples = [];
+    for (let i = 0; i < signals.length; i++) {
+      const signal = signals[i];
+      if (snapshot.signal(signal.updatedAt, signalCursor)) {
+        examples.push(`${signal.id} ${signal.kind}${signal.ask ? `/${signal.ask}` : ""}`);
+      }
+    }
+    const updated = snapshot.signal_count();
+    if (updated) {
+      const latest = snapshot.latest_signal();
+      due.push({
+        reason: "signals",
+        standalone: !!snapshot.remind(now - (readOwnerState(db, "last-signals-wake") ?? 0), OWNER_TIMING.signalCoalesceMs, false),
+        detail: `signals: ${updated} new or recurring (${examples.join(", ")}${updated > examples.length ? ", \u2026" : ""}); ${signals.length} open`,
+        commit: () => {
+          writeOwnerState(db, "cursor:signals", Math.max(latest, readOwnerState(db, "cursor:signals") ?? 0));
+          writeOwnerState(db, "last-signals-wake", now);
+        }
+      });
+    }
+    const dueBets = readOwnerState(db, "due-bets") ?? [];
+    if (dueBets.length) {
+      const lines = dueBets.map((id) => {
+        const bet = db.prepare("SELECT body FROM owner_bets WHERE id=?").get(id);
+        const parsed = bet ? JSON.parse(bet.body) : null;
+        const verdict = parsed?.measurement?.verdict ?? "unknown";
+        const fixes = parsed?.overlappingFixes ?? [];
+        return `${id} ${parsed?.counter ?? ""} verdict=${verdict}${verdict === "regressed" ? " (revert required: owner.bet.revert, then undo the change)" : ""}${fixes.length ? `; ${fixes.length} owner fix(es) landed in its window: ${fixes.map((fix) => fix.fixId).join(", ")}` : ""}`;
+      });
+      due.push({
+        reason: "bet_due",
+        standalone: true,
+        priority: true,
+        detail: `bet_due: ${lines.join("; ")}`,
+        commit: () => writeOwnerState(db, "due-bets", (readOwnerState(db, "due-bets") ?? []).filter((id) => !dueBets.includes(id)))
+      });
+    }
+    const links = db.prepare("SELECT task_id FROM owner_task_links ORDER BY created_at DESC LIMIT 200").all();
+    if (links.length) {
+      const known = readOwnerState(db, "task-states") ?? {};
+      const changed = {};
+      for (const { task_id: id } of links) {
+        const state = ownerTaskState(db, id);
+        if (state !== known[id]) changed[id] = state;
+      }
+      if (Object.keys(changed).length) writeOwnerState(db, "task-states", { ...known, ...changed });
+    }
+    const recoveries = dueTaskRecoveries(db, "atelier", now);
+    if (recoveries.length) due.push({
+      reason: "task_recovery",
+      standalone: true,
+      detail: recoveryBrief(recoveries),
+      start: (runId) => writeOwnerState(db, "task-recovery-run:atelier", {
+        runId,
+        episodes: recoveries.map(({ taskId, visitId, escalationAt }) => ({ taskId, visitId, escalationAt }))
+      }),
+      commit: () => {
+        for (const row of recoveries) noteTaskRecoveryAttempt(db, "atelier", row, now);
+      }
+    });
+    const circuit = incidentState(db, `safety:${host2}`)?.circuit ?? null;
+    if (circuit && readOwnerState(db, "cursor:circuit") !== circuit.at) {
+      due.push({
+        reason: "circuit",
+        standalone: true,
+        priority: true,
+        detail: `circuit: incident sensor circuit open since ${iso(circuit.at)} (${circuit.reason})`,
+        commit: () => writeOwnerState(db, "cursor:circuit", circuit.at)
+      });
+    }
+    if (!circuit && incidentState(db, `settings:${host2}`)?.enabled) {
+      const checkedAt = incidentState(db, `coverage:${host2}`)?.checkedAt ?? 0;
+      const notice = readOwnerState(db, "cursor:coverage");
+      if (snapshot.coverage(now, checkedAt, OWNER_TIMING.coverageStaleMs, notice?.checkedAt === checkedAt, notice?.at ?? 0, OWNER_TIMING.coverageWakeMs)) {
+        due.push({
+          reason: "coverage_stale",
+          standalone: true,
+          detail: `coverage_stale: incident sensor coverage last checked ${checkedAt ? iso(checkedAt) : "never"}`,
+          commit: () => writeOwnerState(db, "cursor:coverage", { checkedAt, at: now })
+        });
+      }
+    }
+    return due;
+  }
+  async function ownerSweep(now) {
+    const db = client();
+    if (!ownerSettings(db).enabled) return;
+    await prepareAtelierOwnerWake(db, now);
+    for (const chat of listOwnerChats(db, "atelier", { archived: false })) rotateOwnerConversation(db, chat.conversationId, now);
+    await runAtelierOwnerWake({ manual: false, now });
+  }
+  let started = false;
+  function startAtelierOwner() {
+    if (started) return () => {
+    };
+    started = true;
+    let stopped = false, busy = false, timer;
+    const loop = async () => {
+      if (stopped || busy) return;
+      busy = true;
+      try {
+        await ownerSweep(Date.now());
+        writeOwnerState(client(), "service-error", null);
+      } catch (error) {
+        try {
+          writeOwnerState(client(), "service-error", { at: Date.now(), error: error instanceof Error ? error.message.slice(0, 500) : String(error) });
+        } catch {
+        }
+      } finally {
+        busy = false;
+        if (!stopped) {
+          timer = setTimeout(() => void loop(), OWNER_TIMING.sweepMs);
+          timer.unref();
+        }
+      }
+    };
+    timer = setTimeout(() => void loop(), OWNER_TIMING.firstSweepMs);
+    timer.unref();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      started = false;
+    };
+  }
+  return { collectAtelierDue, sweepAtelierOwner: ownerSweep, startAtelierOwner };
+}
+
+// src/monitors.ts
+var import_node_fs3 = require("node:fs");
+var import_node_path3 = require("node:path");
+function scriptTimeout(value, limits, ErrorType) {
+  const min = limits.minTimeoutMinutes ?? 1;
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > limits.timeoutMinutes) {
+    throw new ErrorType(min === 0 ? "script.timeoutMinutes must be a positive safe integer or 0 for no timeout" : `script.timeoutMinutes must be a whole number from ${min} to ${limits.timeoutMinutes}`);
+  }
+  return value;
+}
+function createMonitors(host) {
+  const {
+    client,
+    ValidationError,
+    ownerReceipt,
+    requestIdOf,
+    monitorView,
+    objectInput,
+    only,
+    text,
+    readOwnerMonitor,
+    OWNER_MONITOR_LIMITS,
+    launchScript,
+    stageArrival,
+    kickOwnerMonitors,
+    startOwnerMonitors,
+    ownerMonitorTick
+  } = host;
+  const TASK_STATES = ["done", "canceled", "failed", "waiting", "active", "missing"];
+  function taskTargetOf(raw) {
+    const input = objectInput(raw, "task");
+    only(input, ["taskId", "states", "stageNodeId", "repeat"]);
+    const states = input.states === void 0 ? [] : input.states;
+    if (!Array.isArray(states) || states.some((state) => !TASK_STATES.includes(state))) throw new ValidationError(`task.states must list states from ${TASK_STATES.join(", ")}`);
+    const stageNodeId = input.stageNodeId === void 0 || input.stageNodeId === null ? null : text(input.stageNodeId, "task.stageNodeId", 200);
+    if (!states.length && !stageNodeId) throw new ValidationError("task needs states, stageNodeId or both");
+    if (input.repeat !== void 0 && typeof input.repeat !== "boolean") throw new ValidationError("task.repeat must be a boolean");
+    return { kind: "task", taskId: text(input.taskId, "task.taskId", 200), states: [...new Set(states)], stageNodeId, repeat: input.repeat === true };
+  }
+  function scriptTargetOf(raw) {
+    const input = objectInput(raw, "script");
+    only(input, ["command", "cwd", "timeoutMinutes", "on"]);
+    const cwd = text(input.cwd, "script.cwd", 1e3);
+    let directory = false;
+    try {
+      directory = (0, import_node_path3.isAbsolute)(cwd) && (0, import_node_fs3.statSync)(cwd).isDirectory();
+    } catch {
+    }
+    if (!directory) throw new ValidationError("script.cwd must be an absolute path to an existing directory");
+    const timeoutMinutes = scriptTimeout(input.timeoutMinutes, OWNER_MONITOR_LIMITS, ValidationError);
+    const on = input.on ?? "exit";
+    if (on !== "exit" && on !== "success" && on !== "failure") throw new ValidationError("script.on must be exit, success or failure");
+    return { kind: "script", command: text(input.command, "script.command", OWNER_MONITOR_LIMITS.command), cwd, timeoutMinutes, on };
+  }
+  function requireLiveOwnerTurn(db, sourceTurnId) {
+    const row = db.prepare(`SELECT t.conversation_id AS conversationId FROM chat_turns t
+      JOIN conversations c ON c.id=t.conversation_id AND c.rail_turn_id=t.id
+      WHERE t.id=? AND t.completed_at IS NULL AND t.interrupted_at IS NULL
+        AND (t.conversation_id IN (SELECT conversation_id FROM owner_chats WHERE owner_id='atelier')
+          OR t.conversation_id IN (SELECT conversation_id FROM owner_runs WHERE owner_id='atelier'))`).get(sourceTurnId);
+    if (!row) throw new ValidationError("sourceTurnId must be the Atelier Owner turn that is running now ($ATELIER_CHAT_TURN_ID)");
+    return row.conversationId;
+  }
+  function createMonitor(raw) {
+    const input = objectInput(raw);
+    only(input, ["requestId", "sourceTurnId", "note", "delivery", "task", "script"]);
+    const requestId = requestIdOf(input.requestId);
+    if (input.delivery !== "same_session" && input.delivery !== "new_session") throw new ValidationError("delivery must be same_session or new_session");
+    if (input.task === void 0 === (input.script === void 0)) throw new ValidationError("Give exactly one of task or script");
+    const target = input.task !== void 0 ? taskTargetOf(input.task) : scriptTargetOf(input.script);
+    const payload = { sourceTurnId: text(input.sourceTurnId, "sourceTurnId", 200), delivery: input.delivery, note: text(input.note, "note", OWNER_MONITOR_LIMITS.note), target };
+    const db = client(), now = Date.now();
+    const id = db.transaction(() => ownerReceipt(db, "owner.monitor.create", requestId, payload, () => {
+      const conversationId = requireLiveOwnerTurn(db, payload.sourceTurnId);
+      const active = db.prepare("SELECT count(*) AS n FROM owner_monitors WHERE owner_id='atelier' AND status='active'").get().n;
+      if (active >= OWNER_MONITOR_LIMITS.active) throw new ValidationError(`At most ${OWNER_MONITOR_LIMITS.active} active monitors; cancel one with owner.monitor.cancel first`);
+      let cursor = {};
+      if (target.kind === "task") {
+        const task = db.prepare("SELECT workflow_id AS workflowId FROM tasks WHERE id=?").get(target.taskId);
+        if (!task) throw new ValidationError(`Task ${target.taskId} does not exist`);
+        if (target.stageNodeId && !db.prepare("SELECT 1 FROM workflow_nodes WHERE id=? AND workflow_id=?").get(target.stageNodeId, task.workflowId)) {
+          throw new ValidationError(`stageNodeId ${target.stageNodeId} is not a node of this task's workflow (see task.workflowState)`);
+        }
+        cursor = { task: { lastState: null, stageSeenAt: target.stageNodeId ? stageArrival(db, target.taskId, target.stageNodeId, true) : 0 } };
+      }
+      const monitorId = crypto.randomUUID();
+      db.prepare(`INSERT INTO owner_monitors (id, owner_id, request_id, status, conversation_id, source_turn_id, delivery, note, target, cursor, fired, created_at, updated_at)
+        VALUES (?, 'atelier', ?, 'active', ?, ?, ?, ?, ?, ?, 0, ?, ?)`).run(monitorId, requestId, conversationId, payload.sourceTurnId, payload.delivery, payload.note, JSON.stringify(target), JSON.stringify(cursor), now, now);
+      return { refs: { monitorId }, result: monitorId };
+    }, (refs) => refs.monitorId, now)).immediate();
+    if (target.kind === "script") launchScript(db, id, now);
+    else kickOwnerMonitors();
+    return monitorView(db, readOwnerMonitor(db, id));
+  }
+  return { startOwnerMonitors, tickMonitors: ownerMonitorTick, createMonitor };
 }
 
 // src/index.ts

@@ -30,3 +30,5 @@ The server reads prompt structure and language with the shared Rust scanner in
 `tools/prompt-read`. Rebuild with `sh tools/prompt-read/build.sh` from the
 repository root (Rust 1.91.1, `wasm32-unknown-unknown`), then rebuild both
 prompt scoring and workflow optimizer. The browser view uses its own reader.
+
+The Rust optimizer merges overlapping instruction groups in their original planner order. It works on sentence and decision indices, without receiving prompt text. Run `sh rust/build.sh` after changes to the kernel.
