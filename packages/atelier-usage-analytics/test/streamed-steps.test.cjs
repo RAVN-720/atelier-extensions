@@ -44,7 +44,7 @@ test('keeps repeated records, retries, empty attempts and model order on both ho
   let closed = 0
   const current = report(reportHost(6, true, { close: () => { closed++ } }))
   assert.deepEqual(current, legacy)
-  assert.equal(closed, 10) // Includes the sample and delivery windows. No overruns here.
+  assert.equal(closed, 11) // Includes delivered task metadata, sample and delivery windows. No overruns here.
   assert.equal(current.steps[0].attempts, 6)
   assert.equal(current.steps[0].visits, 3)
   assert.deepEqual(current.steps[0].models.map(m => [m.model, m.tokens.headline]), [['m0', 5], ['m1', 10]])
@@ -111,6 +111,8 @@ test('streams fallback rows in bounded batches without dropping earlier task evi
     let encoded
     read.all = (sql, args) => { encoded ??= args[0].fallback; return all(sql) }
     if (stream) {
+      const iterate = read.iterate
+      read.iterate = (sql, args) => { encoded ??= args[0].fallback; return iterate(sql, args) }
       read.fallbackLedger = () => assert.fail('unexpected array allocation')
       read.fallbackEntries = function* () { yield* rows }
     } else read.fallbackLedger = () => rows
@@ -241,4 +243,57 @@ test('closes a failing calibration cursor, and discards the partial guest', () =
   assert.ok(closed)
   read.iterate = iterate
   assert.deepEqual(report(host), report(reportHost(0,false)))
+})
+
+test('resolves frozen visits, last record, node, profile and assessment without charging attempts twice', () => {
+  function run(stream) {
+    const inputs = [], closed = []
+    const host = reportHost(0, false, { select: (saved, assessment) => {
+      inputs.push([saved, assessment])
+      return saved === 'invalid' ? null : { complexity: Number(saved ?? assessment), workload: 1 }
+    } })
+    const read = host.efficiency.reportReads()
+    const base = { taskId: 't', nodeId: 'n' }
+    function* rows(sql) {
+      if (sql.includes('SELECT d.task_id AS id')) {
+        yield { id: 't', assessment: '3', points: 1 }
+        yield { id: 'z', assessment: '2', points: 0 }
+      } else if (sql.includes('FROM model_routing_assignments')) {
+        for (const [recordId, visitId, cell] of [['a','v','1'],['a','v','2'],['b','w','3']]) {
+          yield { ...base, recordId, visitId, cell }
+        }
+      } else if (sql.includes('FROM model_task_profiles')) {
+        yield { ...base, cell: 'ignore' }
+        yield { ...base, taskId: 'z', cell: 'invalid' }
+      } else if (sql.includes('SELECT r.task_id AS taskId,r.id,r.node_id')) {
+        for (const [id, visitKey, taskId, nodeId] of [
+          ['b','v','t','n'], ['a','other','t','n'], ['x','u','t','n'],
+          ['a','v','z','n'], ['a','v','z','other'], ['a','v','z','other']
+        ]) yield { id, visitKey, taskId, nodeId, workflowId: 'wf', workflowName: 'Demo',
+          nodeName: nodeId, runtime: 'local', rework: 0, retained: 1 }
+      }
+    }
+    read.all = sql => { assert.ok(!stream); return [...rows(sql)] }
+    if (stream) read.iterate = function* (sql) {
+      try { yield* rows(sql) } finally { closed.push(sql) }
+    }
+    const out = report(host)
+    assert.deepEqual(inputs, [['1','3'],['2','3'],['3','3'],['invalid','2'],[undefined,'2']])
+    assert.deepEqual(out.stepCells.map(c => c.complexity), [1, 2, 3, null, 2])
+    assert.equal(out.totals.tasksDelivered, 2)
+    assert.deepEqual(out.steps.map(s => s.attempts), [4, 2])
+    if (stream) assert.equal(closed.length, 11)
+    return out
+  }
+  assert.deepEqual(run(true), run(false))
+})
+
+test('closes the delivery cursor when tier selection throws', () => {
+  let closed = false
+  const host = reportHost(1, true, {
+    close: sql => { if (sql.includes('SELECT d.task_id AS id')) closed = true }
+  })
+  host.efficiency.tierForWorkflow = () => { throw Error('tier lookup failed') }
+  assert.throws(() => report(host), /tier lookup failed/)
+  assert.ok(closed)
 })

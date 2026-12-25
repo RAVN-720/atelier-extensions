@@ -54,3 +54,10 @@ The efficiency report consumes the kind and model windows through synchronous `i
 The efficiency report streams calibration observations, overrun details and live deliveries when the host exposes a cursor. Older hosts retain their array reads. Rust validates the numeric samples on arrival, keeps only accepted records and updates rolling delivery buckets directly. Task labels stay on the host. A single 32-bit rank per task preserves the host locale's ordering after the cursor closes. Each report owns its Wasm instance, including during nested reads and errors.
 
 Pacing folds quota samples and work into the displayed hours directly. The gain algorithm still receives the full sample window from the host, but the guest no longer needs a second packed copy of samples or work.
+
+The step report interns identifiers once. Rust freezes the first assignment
+per visit, then falls back to the last record assignment, node assignment,
+profile or host assessment. Each report owns these indexes. Neither attempts
+nor retries multiply ledger charges by the number of assignments.
+Delivery metadata streams when supported. Rust counts tasks and ranks groups
+in stable order, with thin groups following the larger samples.

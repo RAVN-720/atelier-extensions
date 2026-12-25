@@ -12,25 +12,74 @@ fn add(total: &mut Counts, values: Counts) {
         *a += b;
     }
 }
-#[derive(Default, Serialize)]
+#[derive(Default)]
 struct Bucket {
     tasks: usize,
     points: f64,
     tokens: Counts,
-    #[serde(skip)]
     latest: usize,
 }
-#[derive(Default, Serialize)]
+#[derive(Default)]
 struct Delivery {
+    tasks: usize,
     totals: Counts,
     points: f64,
     buckets: Vec<Bucket>,
     order: [Vec<usize>; 4],
     // Model totals are independent of credit. Even a cache-only row
     // belongs to the recorded model, while its credit goes to unknown.
-    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     models: std::collections::BTreeMap<usize, Counts>,
 }
+type DisplayGroup<'a> = (usize, usize, f64, &'a Counts, f64, Option<f64>, bool);
+#[derive(Serialize)]
+struct Summary<'a> {
+    tasks: usize,
+    totals: Counts,
+    points: f64,
+    models: &'a std::collections::BTreeMap<usize, Counts>,
+    groups: Vec<DisplayGroup<'a>>,
+}
+
+impl Delivery {
+    fn summary(&self) -> Summary<'_> {
+        let mut groups: Vec<_> = self
+            .order
+            .iter()
+            .flatten()
+            .map(|&id| {
+                let bucket = &self.buckets[id];
+                let headline = bucket.tokens[HEADLINE];
+                let rate = (headline > 0.).then(|| bucket.points / (headline / 1e6));
+                (
+                    id,
+                    bucket.tasks,
+                    bucket.points,
+                    &bucket.tokens,
+                    headline / bucket.tasks as f64,
+                    rate,
+                    bucket.tasks < 5,
+                )
+            })
+            .collect();
+        // Stable ties preserve dimension order and then first appearance,
+        // including cache-only groups with no points-per-token denominator.
+        groups.sort_by(|a, b| {
+            a.6.cmp(&b.6).then_with(|| {
+                b.5.unwrap_or(-1.)
+                    .partial_cmp(&a.5.unwrap_or(-1.))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+        });
+        Summary {
+            tasks: self.tasks,
+            totals: self.totals,
+            points: self.points,
+            models: &self.models,
+            groups,
+        }
+    }
+}
+
 impl Delivery {
     fn credit(&mut self, dimension: usize, id: usize, task: usize, points: f64, counts: Counts) {
         if id >= self.buckets.len() {
@@ -60,7 +109,6 @@ struct Part {
 struct Report {
     parts: Vec<Vec<Part>>,
     output: Delivery,
-    task: usize,
     rows: usize,
 }
 
@@ -86,9 +134,10 @@ impl Report {
             Some(id) => self.parts.get(id)?.as_slice(),
             None => &[],
         };
-        self.task += 1;
+        self.output.tasks += 1;
+        let ordinal = self.output.tasks;
         // Metadata has two reserved buckets and at most two per task or row.
-        let limit = 2 + 2 * (self.rows + self.task);
+        let limit = 2 + 2 * (self.rows + ordinal);
         if tier >= limit || project >= limit {
             return None;
         }
@@ -99,19 +148,19 @@ impl Report {
         let output = &mut self.output;
         output.points += points;
         add(&mut output.totals, whole);
-        output.credit(0, tier, self.task, points, whole);
-        output.credit(1, project, self.task, points, whole);
+        output.credit(0, tier, ordinal, points, whole);
+        output.credit(1, project, ordinal, points, whole);
         if whole[HEADLINE] == 0. {
-            output.credit(2, 0, self.task, points, whole);
-            output.credit(3, 1, self.task, points, whole);
+            output.credit(2, 0, ordinal, points, whole);
+            output.credit(3, 1, ordinal, points, whole);
         } else {
             for row in rows {
                 if row.lane >= limit || row.model >= limit {
                     return None;
                 }
                 let share = points * row.counts[HEADLINE] / whole[HEADLINE];
-                output.credit(2, row.lane, self.task, share, row.counts);
-                output.credit(3, row.model, self.task, share, row.counts);
+                output.credit(2, row.lane, ordinal, share, row.counts);
+                output.credit(3, row.model, ordinal, share, row.counts);
             }
         }
         Some(())
@@ -192,7 +241,7 @@ fn summarize(mut data: &[u8]) -> Option<Delivery> {
 
 pub fn run() -> Option<Vec<u8>> {
     let output = REPORT.with_borrow_mut(|report| std::mem::take(report).output);
-    serde_json::to_vec(&output).ok()
+    serde_json::to_vec(&output.summary()).ok()
 }
 
 #[cfg(test)]
@@ -247,4 +296,22 @@ mod tests {
         assert_eq!(out.models[&3][3], 12.);
         assert_eq!(out.models[&3][HEADLINE], 7.);
     }
+}
+
+#[test]
+fn display_groups_are_stable_and_use_distinct_task_counts() {
+    let mut report = Report::default();
+    for ordinal in 0..5 {
+        report.task(None, ordinal as f64, 2, 3).unwrap();
+    }
+    report.task(None, 1., 4, 5).unwrap();
+    let summary = report.output.summary();
+    assert_eq!(summary.tasks, 6);
+    assert_eq!(
+        summary.groups.iter().map(|g| g.0).collect::<Vec<_>>(),
+        [2, 3, 0, 1, 4, 5]
+    );
+    assert_eq!(summary.groups[0].4, 0.);
+    assert_eq!(summary.groups[0].5, None);
+    assert!(!summary.groups[0].6 && summary.groups[4].6);
 }
