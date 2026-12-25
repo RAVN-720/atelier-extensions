@@ -278,3 +278,159 @@ mod tests {
         assert_eq!(&out[out.len() - 3..], [600000, 600000, 400000]);
     }
 }
+
+// Match the last complete sentence before the UTF-16 budget. The caller
+// supplies exactly one unit of lookahead for the English start predicate.
+// Pack line advance with width so the bridge never splits fragments again.
+fn cut(window: &[u16], sentences: bool) -> u32 {
+    let budget = window.len() - 1;
+    let mut end = 0;
+    if sentences {
+        for (i, &c) in window[..budget].iter().enumerate() {
+            match c {
+                0x3002 | 0xff01 | 0xff1f | 0xff1b => end = i + 1,
+                46 | 33 | 63 => {
+                    let mut next = i + 1;
+                    while next <= budget && space(window[next]) {
+                        next += 1
+                    }
+                    if next > i + 1
+                        && next <= budget
+                        && matches!(window[next],65..=90|48..=57|96|34|39|40|42|91|0x3400..=0x9fff)
+                    {
+                        end = next;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if end == 0 {
+        end = window
+            .iter()
+            .rposition(|&c| c == 32)
+            .filter(|i| i * 2 >= budget)
+            .unwrap_or(budget);
+        if (0xd800..=0xdbff).contains(&window[end - 1]) {
+            end -= 1
+        }
+    }
+    let rows = window[..end].iter().filter(|&&c| c == 10).count();
+    end as u32 | (rows as u32) << 16
+}
+#[no_mangle]
+pub extern "C" fn section_cut(sentences: bool) -> u32 {
+    TEXT.with_borrow(|v| cut(v, sentences))
+}
+#[test]
+fn budget_cut() {
+    let scan = |s: &str, on| cut(&s.encode_utf16().collect::<Vec<_>>(), on);
+    assert_eq!(scan("abc.\nA!", true), 5 | (1 << 16));
+    assert_eq!(scan("abc.\na!", true), 6 | (1 << 16));
+    assert_eq!(scan("abc。太長", true), 4);
+    assert_eq!(scan("abc。太長", false), 5);
+    assert_eq!(scan("abc🌱", false), 3);
+    assert_eq!(scan("abc xx", false), 3);
+}
+
+// Fence runs can cross feed boundaries. Emit only potential headings outside
+// fences. The bridge extracts the title from the original line (including the
+// exact ECMAScript dot/whitespace and non-greedy capture semantics).
+#[derive(Default)]
+struct Outline {
+    row: u32,
+    start: u32,
+    offset: u32,
+    fence: u16,
+    width: u32,
+    first: u16,
+    run: u32,
+    gap: bool,
+    suffix: bool,
+    spaces: bool,
+    out: Vec<u32>,
+}
+impl Outline {
+    fn feed(&mut self, text: &[u16], last: bool) {
+        self.out.clear();
+        for &c in text {
+            if c == 10 {
+                self.end();
+            } else if self.first == 0 {
+                if space(c) {
+                    self.spaces |= c != 32;
+                } else if c == 35
+                    && !self.spaces
+                    && self.offset - self.start <= 3
+                    && self.fence == 0
+                {
+                    self.out.extend([self.start, self.row + 1]);
+                    self.first = 1;
+                } else {
+                    self.first = if matches!(c, 96 | 126) { c } else { 1 };
+                    self.run = 1;
+                }
+            } else if !self.gap && self.first == c {
+                self.run += 1;
+            } else {
+                self.gap = true;
+                self.suffix |= !space(c);
+            }
+            self.offset += 1;
+        }
+        if last {
+            self.end();
+        }
+    }
+    fn end(&mut self) {
+        if matches!(self.first, 96 | 126) && self.run >= 3 {
+            if self.fence == 0 {
+                self.fence = self.first;
+                self.width = self.run;
+            } else if self.first == self.fence && self.run >= self.width && !self.suffix {
+                self.fence = 0;
+            }
+        }
+        self.start = self.offset + 1;
+        self.row += 1;
+        self.first = 0;
+        self.run = 0;
+        self.gap = false;
+        self.suffix = false;
+        self.spaces = false;
+    }
+}
+thread_local! { static OUTLINE:RefCell<Outline>=RefCell::new(Outline::default()); }
+#[no_mangle]
+pub extern "C" fn outline_feed(first: bool, last: bool) -> usize {
+    OUTLINE.with_borrow_mut(|r| {
+        if first {
+            *r = Outline {
+                out: std::mem::take(&mut r.out),
+                ..Outline::default()
+            }
+        }
+        TEXT.with_borrow(|v| r.feed(v, last));
+        r.out.len()
+    })
+}
+#[no_mangle]
+pub extern "C" fn outline_spans() -> *const u32 {
+    OUTLINE.with_borrow(|r| r.out.as_ptr())
+}
+
+#[test]
+fn heading_candidates() {
+    let s =
+        "   # ok\n    # no\n\t# no\n~~~~js\n# no\n~~~\n# no\n~~~~ x\n# no\n\u{feff}~~~~~\r\n# yes";
+    let input: Vec<_> = s.encode_utf16().collect();
+    for n in 1..=input.len() {
+        let mut r = Outline::default();
+        let mut out = Vec::new();
+        for part in input.chunks(n) {
+            r.feed(part, false);
+            out.extend_from_slice(&r.out);
+        }
+        assert_eq!(out, [0, 1, input.len() as u32 - 5, 11]);
+    }
+}

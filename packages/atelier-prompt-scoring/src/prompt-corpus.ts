@@ -136,6 +136,9 @@ interface Reader {
   section_text(length: number): number
   section_feed(first: boolean, done: boolean): number
   spans(): number
+  outline_feed(first: boolean, last: boolean): number
+  outline_spans(): number
+  section_cut(sentences: boolean): number
   base_block(kind: number, doc: boolean, reaches: boolean, matched: boolean, repo: boolean): number
 }
 let compiled: WebAssembly.Module | undefined
@@ -188,12 +191,15 @@ function scanUnits(text: string, first: number, paragraph?: (body: string, line:
 export function splitSections(text: string): SectionPiece[] {
   const out: SectionPiece[] = []
   const headings: Array<{ text: string; line: number }> = [], occurrences = new Map<string, number>()
-  let section = '', start = 1, lines: string[] = [], fence: string | null = null
-  const flush = () => {
-    let leading = 0
-    while (leading < lines.length && !lines[leading].trim()) leading++
-    start += leading
-    const body = (leading ? lines.slice(leading) : lines).join('\n')
+  let section = '', start = 1, from = 0
+  const flush = (end: number) => {
+    const raw = text.slice(from, end)
+    const first = raw.search(/\S/)
+    if (first < 0) return
+    const leading = first ? raw.lastIndexOf('\n', first) + 1 : 0
+    for (let i = 0; i < leading; i++) if (raw.charCodeAt(i) === 10) start++
+    // Avoid retaining an entire file through one small section.
+    const body = raw.length - leading < text.length / 2 ? Buffer.from(raw.slice(leading), 'utf16le').toString('utf16le') : raw.slice(leading)
     type Item = { text: string; line: number }
     const pieces: Array<{ text: string; line: number; items: Item[] }> = []
     let chunk = '', chunkLine = start, chunkItems: Item[] = []
@@ -211,20 +217,13 @@ export function splitSections(text: string): SectionPiece[] {
       emit()
       let rest = part, restLine = line
       while (rest.length > SECTION_CHAR_BUDGET) {
-        let cut = 0
-        if (sentences) for (const match of rest.matchAll(new RegExp(SENTENCE_END.source, 'g'))) {
-          const end = match.index + match[0].length
-          if (end > SECTION_CHAR_BUDGET) break
-          if (match.index > 0) cut = end
-        }
-        if (!cut) {
-          cut = rest.lastIndexOf(' ', SECTION_CHAR_BUDGET)
-          if (cut < SECTION_CHAR_BUDGET / 2) cut = SECTION_CHAR_BUDGET
-          if (/[\uD800-\uDBFF]/.test(rest[cut - 1])) cut--
-        }
+        const window = rest.slice(0, SECTION_CHAR_BUDGET + 1)
+        const guest = getReader(), ptr = guest.section_text(window.length)
+        Buffer.from(guest.memory.buffer, ptr, window.length * 2).write(window, 'utf16le')
+        const result = guest.section_cut(sentences), cut = result & 65535
         const fragment = rest.slice(0, cut)
         append(fragment, restLine, '', judged ? itemOf(fragment, restLine) : []); emit()
-        restLine += fragment.split('\n').length - 1; rest = rest.slice(cut)
+        restLine += result >>> 16; rest = rest.slice(cut)
       }
       append(rest, restLine, '', judged ? itemOf(rest, restLine) : [])
     }
@@ -264,23 +263,30 @@ export function splitSections(text: string): SectionPiece[] {
       out.push({ text: single ? local[0].text : piece.text, line: piece.line, section, context: headings.filter(Boolean).map(heading => ({ ...heading })), ...(i === 0 ? { original: body } : {}), rules: local,
         items: single ? [{ text: local[0].text, line: local[0].line }] : piece.items })
     }
-    lines = []
   }
-  text.split('\n').forEach((line, index) => {
-    const marker = line.match(/^\s*(`{3,}|~{3,})/)
-    if (marker) { if (!fence) fence = marker[1]; else if (fence[0] === marker[1][0] && marker[1].length >= fence.length && !line.slice(marker[0].length).trim()) fence = null }
-    const heading = !fence && line.match(/^ {0,3}(#{1,6})\s+(.+?)\s*#*$/)
-    if (heading) {
-      flush()
-      headings.length = heading[1].length - 1; headings.push({ text: heading[2], line: index + 1 })
+  // Snapshot sparse coordinates before the shared Wasm buffer grows in flush.
+  const outline = getReader()
+  const size = 4096
+  for (let offset = 0; offset < text.length; offset += size) {
+    const chunk = text.slice(offset, offset + size)
+    const ptr = outline.section_text(chunk.length)
+    Buffer.from(outline.memory.buffer, ptr, chunk.length * 2).write(chunk, 'utf16le')
+    const count = outline.outline_feed(offset === 0, offset + chunk.length === text.length)
+    if (!count) continue
+    const spans = new Uint32Array(outline.memory.buffer, outline.outline_spans(), count).slice()
+    for (let i = 0; i < count; i += 2) {
+      const at = spans[i], line = spans[i + 1], end = text.indexOf('\n', at)
+      const heading = text.slice(at, end < 0 ? text.length : end).match(/^ {0,3}(#{1,6})\s+(.+?)\s*#*$/)
+      if (!heading) continue
+      flush(Math.max(from, at - 1))
+      headings.length = heading[1].length - 1; headings.push({ text: heading[2], line })
       const path = headings.filter(Boolean).map(heading => heading.text).join(' / '), count = (occurrences.get(path) ?? 0) + 1
-      occurrences.set(path, count); section = `${path} [${count}]`; start = index + 2
-    } else {
-      if (!lines.length) start = index + 1
-      lines.push(line)
+      occurrences.set(path, count); section = `${path} [${count}]`; start = line + 1
+      from = end < 0 ? text.length : end + 1
     }
-  })
-  flush()
+  }
+  if (outline.memory.buffer.byteLength <= 1024 * 1024) reader = outline
+  flush(text.length)
   return out
 }
 
@@ -293,7 +299,10 @@ function codeLine(repoRoot: string | null, file: string, text: string, cache: Ma
   if (!content) return null
   const probe = text.slice(0, 50).replace(/`/g, '\\`').replace(/\$\{/g, '\\${')
   const index = content.indexOf(probe)
-  return index < 0 ? null : content.slice(0, index).split('\n').length
+  if (index < 0) return null
+  let line = 1
+  for (let i = 0; i < index; i++) if (content.charCodeAt(i) === 10) line++
+  return line
 }
 
 /** Block entries shown in a unit's `where`; the rest are counted. */
