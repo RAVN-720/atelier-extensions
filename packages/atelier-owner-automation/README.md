@@ -40,3 +40,5 @@ node "<dataDir>/extensions/atelier-owner-automation/scripts/workflow-friction-au
 ```
 
 Version 1.5.1 evaluates wake intervals, linked task changes, score drops, reminders and mood ranges in Rust. Only numbers and boolean flags cross the boundary. The host keeps admission, message text and durable cursor updates. Rebuild with `sh rust/build.sh` using Rust with the `wasm32-unknown-unknown` target, then `npm run build`.
+
+Version 1.5.2 computes the signal count, cursor, limited examples, coalescing and coverage timing in Rust without copying the entire backlog. The host still loads open incidents and advances the cursor only on commit.

@@ -79,6 +79,42 @@ pub extern "C" fn urgent() -> bool {
     WINDOW.get().urgent
 }
 
+// One isolated instance per snapshot. The calling host keeps message text
+// and stores the high-water timestamp only when the wake is acknowledged.
+thread_local! {
+    static SIGNALS:Cell<(u32,f64)>=const{Cell::new((0,f64::NEG_INFINITY))};
+}
+const SHOWN: u32 = 8;
+#[no_mangle]
+pub extern "C" fn signal(at: f64, cursor: f64) -> bool {
+    if at > cursor {
+        let (n, latest) = SIGNALS.get();
+        SIGNALS.set((n + 1, latest.max(at)));
+        n < SHOWN
+    } else {
+        false
+    }
+}
+#[no_mangle]
+pub extern "C" fn signal_count() -> u32 {
+    SIGNALS.get().0
+}
+#[no_mangle]
+pub extern "C" fn latest_signal() -> f64 {
+    SIGNALS.get().1
+}
+#[no_mangle]
+pub extern "C" fn coverage(
+    now: f64,
+    checked: f64,
+    stale: f64,
+    already_seen: bool,
+    last: f64,
+    cooldown: f64,
+) -> bool {
+    now - checked > stale && !already_seen && now - last >= cooldown
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,6 +132,19 @@ mod tests {
         assert_eq!(disposition(false, false, -1), 1);
         assert_eq!(disposition(false, false, 4), 2);
     }
+    #[test]
+    fn signal_boundaries() {
+        assert!(!signal(10., 10.) && !signal(f64::NAN, 10.));
+        for i in 0..160000 {
+            assert_eq!(signal(11. + i as f64, 10.), i < 8);
+        }
+        assert!(!signal(20., 10.));
+        assert_eq!((signal_count(), latest_signal()), (160001, 160010.));
+        assert!(!coverage(100., 50., 50., false, 0., 0.));
+        assert!(!coverage(100., 49., 50., true, 0., 0.));
+        assert!(coverage(100., 49., 50., false, 20., 80.));
+    }
+
     #[test]
     fn independent_time_axes() {
         observe(900., 700., false);

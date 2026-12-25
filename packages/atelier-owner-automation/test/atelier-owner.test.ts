@@ -207,3 +207,28 @@ it('keeps stored monitor views and cancel without an automation extension', asyn
   expect(canceled).toMatchObject({ id: monitorId, status: 'canceled' })
   expect(ownerHandlers['owner.monitor.cancel']({ requestId: 'cancel-existing', monitorId })).toEqual(canceled)
 })
+
+it('summarizes large signal backlogs without committing early or rolling back a newer cursor', async () => {
+  const { createAtelierOwnerSchedule } = await import('../src/atelier')
+  const state = new Map<string, number>([['cursor:signals', 10]])
+  const signal = { id: 'item', updatedAt: 20, kind: 'workflow', ask: 'check' }
+  const rows = Array(160000).fill(signal)
+  rows.push({ ...signal, id: 'later', updatedAt: 300 }, { ...signal, id: 'older', updatedAt: 10 })
+  const host = {
+    openOwnerSignals: () => rows,
+    readOwnerState: (_db: Database.Database, key: string) => state.get(key),
+    writeOwnerState: (_db: Database.Database, key: string, value: number) => state.set(key, value),
+    dueTaskRecoveries: () => [],
+    incidentState: () => null,
+    OWNER_TIMING: { signalCoalesceMs: 50 }
+  }
+  const schedule = createAtelierOwnerSchedule(host as unknown as Parameters<typeof createAtelierOwnerSchedule>[0])
+  const [wake] = schedule.collectAtelierDue(db, 500)
+  expect(wake.detail).toEqual(`signals: 160001 new or recurring (${Array(8).fill('item workflow/check').join(', ')}, …); 160002 open`)
+  expect(state.get('cursor:signals')).toBe(10)
+  state.set('cursor:signals', 400)
+  wake.commit('run')
+  expect(state.get('cursor:signals')).toBe(400)
+  expect(state.get('last-signals-wake')).toBe(500)
+  expect(schedule.collectAtelierDue(db, 520)).toEqual([])
+})
