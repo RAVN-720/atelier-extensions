@@ -18,3 +18,5 @@ export declare const policy: {
     attempts(error: number, previous: number, blocked: number): number
     retry(attempts: number, failed: number, asked: number, now: number): number
 }
+export declare function replyIndex(input: string): number
+export declare function replyText(input: string): string

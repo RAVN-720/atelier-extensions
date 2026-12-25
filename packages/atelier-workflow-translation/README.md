@@ -12,3 +12,5 @@ The Rust policy owns scheduler admission, wake coalescing, quotas and retry
 timing. Node owns timers, model calls and storage. Rebuild the embedded module
 with `sh rust/build.sh` (Rust 1.91.1 and `wasm32-unknown-unknown`), then run
 `npm run build` and `npm test`.
+
+Version 1.1.5 parses row IDs and normalizes multiline replies in a linear Rust scan over UTF-16. Each field is wiped after use. Fields longer than 4,096 units use a separate Wasm instance so subsequent replies keep a small working buffer.

@@ -1,8 +1,40 @@
 import { createHash } from 'node:crypto'
-import type { MissingTranslation, TranslateWithModel, TranslationAnswer, TranslationHost, TranslationTarget } from './contracts'
 import { lastJsonValue } from '../dist/model-json.js'
 
-import { policy } from '../dist/scheduler.js'
+import { policy, replyIndex, replyText } from '../dist/scheduler.js'
+
+export interface PromptRef { kind: 'workflow' | 'step' | 'skill'; id: string }
+export interface TranslationTarget extends PromptRef { locale: string }
+export interface MissingTranslation { sentence: string; text: string | null; words: string[] }
+export interface TranslationJob {
+  error: string | null
+  failed_at: number | null
+  asked_at: number
+  attempts: number
+  missing_sha: string | null
+}
+export interface TranslationAnswer {
+  sentence: string
+  text: string | null
+  words: Array<{ part: string; found: string | null }>
+}
+export type TranslateWithModel = (prompt: string) => Promise<string>
+
+/** Storage and accounting for the workflow translation tables only. */
+export interface TranslationHost<DB extends object> {
+  ask(db: DB, job: TranslationTarget, now: number): void
+  localesByRecency(db: DB, preferred: string): readonly string[]
+  removeLocale(db: DB, locale: string): void
+  recentJobs(db: DB, after: number, limit: number): readonly TranslationTarget[]
+  job(db: DB, target: TranslationTarget): TranslationJob | undefined
+  missing(db: DB, target: TranslationTarget): readonly MissingTranslation[]
+  save(db: DB, locale: string, answers: readonly TranslationAnswer[], now: number): void
+  settle(db: DB, target: TranslationTarget, result: Pick<TranslationJob, 'error' | 'failed_at' | 'attempts' | 'missing_sha'>): void
+  dailyLeft(db: DB, limit: number, now: number): boolean
+  takeDaily(db: DB, limit: number, now: number): boolean
+  returnDaily(db: DB, now: number): void
+  isBlocked(error: unknown): boolean
+}
 
 export const TRANSLATION_BATCH = policy.batch()
 export const TRANSLATION_LIMITS = { runsPerDay: policy.daily(), locales: policy.locales(), longestWaitMs: policy.cap() } as const
@@ -21,13 +53,15 @@ export function translationAnswers(rows: readonly MissingTranslation[], reply: s
   if (!Array.isArray(answers)) return []
   const saved: TranslationAnswer[] = []
   for (const answer of answers as Array<Record<string, unknown> | null>) {
-    const row = rows[Number(/^t(\d+)$/.exec(String(answer?.id))?.[1] ?? NaN)]
-    if (!row || typeof answer?.text !== 'string' || !answer.text.trim()) continue
+    const row = rows[replyIndex(String(answer?.id))]
+    if (!row || typeof answer?.text !== 'string') continue
+    const text = replyText(answer.text)
+    if (!text) continue
     const words = Array.isArray(answer.words) ? answer.words : []
     saved.push({
       sentence: row.sentence,
       // One sentence stays one line, so the translation keeps the original's shape.
-      text: row.text === null ? answer.text.trim().replace(/\s*\n\s*/g, ' ') : null,
+      text: row.text === null ? text : null,
       words: row.words.map((part, index) => ({ part, found: typeof words[index] === 'string' ? words[index] as string : null }))
     })
   }

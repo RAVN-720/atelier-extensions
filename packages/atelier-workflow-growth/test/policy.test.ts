@@ -1,6 +1,6 @@
 import { describe,expect,it } from 'vitest'
 import { evaluationScore, skillScore, workflowGrowth, type GrowthInput } from '../src/index'
-import type { SkillEvaluation } from '../src/contracts'
+import type { SkillEvaluation } from '../view/types'
 
 describe('workflow scoring', () => {
   it('averages the latest 20 scored evaluations and ignores unscored ones', () => {
@@ -51,4 +51,35 @@ it('preserves callback order, repeated visits, eligibility and partial coverage'
   workflowGrowth.syncGrowthEvidence(input)
   expect(inserted).toHaveLength(3)
   expect(input.existing).toEqual(inserted)
+})
+
+it('isolates nested backfills and stops on insert errors across page boundaries', () => {
+  const generate = (size: number, insert: GrowthInput['insert']): GrowthInput => ({
+    nodes: [{ id: 's', name: 'Stage', kind: 'stage' }], workflowTasks: [{ id: 't', title: '工作' }],
+    records: Array.from({ length: size }, (_, i) => ({
+      id: String(i), nodeId: 's', taskId: 't', createdAt: 100, visitId: 'v', attempt: 1,
+      decidedBy: null, model: null, completedAt: 200 + i, status: 'done'
+    })),
+    interactions: [], observedSince: 99, existing: [], budgetMap: new Map(), insert
+  })
+  const nested = generate(64, () => {})
+  const outer = generate(131, row => {
+    if (row.recordId === '63') workflowGrowth.syncGrowthEvidence(nested)
+    if (row.recordId === '64') throw new Error('insert failed')
+  })
+  expect(() => workflowGrowth.syncGrowthEvidence(outer)).toThrow('insert failed')
+  expect(nested.existing).toHaveLength(64)
+  expect(outer.existing).toHaveLength(64)
+  workflowGrowth.syncGrowthEvidence({ ...outer, insert: () => {} })
+  expect(outer.existing.map(r => r.recordId)).toEqual(outer.records.map(r => r.id))
+})
+
+it('proposes the latest twenty matching evaluations in chronological order', () => {
+  const evaluations = Array.from({ length: 101 }, (_, i) =>
+    ({ recordId: String(i), nodeId: i % 2 ? 'other' : 's', taskId: i % 5 ? 't' : 'skip' }) as SkillEvaluation)
+  const result = workflowGrowth.proposal({
+    source: { id: 'w', name: 'workflow' }, node: { id: 's', name: 'stage' }, targetTask: { id: 't', title: 'work' },
+    goal: 'fewer retries', evaluations
+  })
+  expect(result.notes.endsWith(JSON.stringify(evaluations.filter(e => e.nodeId === 's' && e.taskId === 't').slice(-20)))).toBe(true)
 })

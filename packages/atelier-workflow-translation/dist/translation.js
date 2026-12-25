@@ -23,14 +23,17 @@ function translationAnswers(rows, reply) {
         return [];
     const saved = [];
     for (const answer of answers) {
-        const row = rows[Number(/^t(\d+)$/.exec(String(answer?.id))?.[1] ?? NaN)];
-        if (!row || typeof answer?.text !== 'string' || !answer.text.trim())
+        const row = rows[(0, scheduler_js_1.replyIndex)(String(answer?.id))];
+        if (!row || typeof answer?.text !== 'string')
+            continue;
+        const text = (0, scheduler_js_1.replyText)(answer.text);
+        if (!text)
             continue;
         const words = Array.isArray(answer.words) ? answer.words : [];
         saved.push({
             sentence: row.sentence,
             // One sentence stays one line, so the translation keeps the original's shape.
-            text: row.text === null ? answer.text.trim().replace(/\s*\n\s*/g, ' ') : null,
+            text: row.text === null ? text : null,
             words: row.words.map((part, index) => ({ part, found: typeof words[index] === 'string' ? words[index] : null }))
         });
     }
