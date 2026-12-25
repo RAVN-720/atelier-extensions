@@ -1,6 +1,6 @@
 import type { PromptChoice, PromptDecision, PromptDestination, PromptIssue, PromptMoveTarget, PromptProposal } from './shared/contracts/workflow-prompts'
 import { lastJsonValue } from '../dist/shared/model-json.js'
-import { instructionGroups, diffText, draftSentences, pairSentences, sentenceTexts, spansOverlap, applyEdits, hiddenLines, hiddenRegions, orderEdits, promptLines, promptSentences, removalRange, type PromptLine, type PromptSentence } from './shared/prompt-text'
+import { matches, instructionGroups, diffText, draftSentences, pairSentences, sentenceTexts, spansOverlap, applyEdits, hiddenLines, hiddenRegions, orderEdits, promptLines, promptSentences, removalRange, type PromptLine, type PromptSentence } from './shared/prompt-text'
 
 /**
  * 優化, without its model: start from the draft, carry out the decisions, handle
@@ -637,7 +637,7 @@ export class PromptPlan {
 
   private locate(item: Extract<PlanItem, { kind: 'locate' }>, answer: Record<string, unknown>): void {
     const words = answer.words, { decision: owned, text: known } = this.owners.get(item.id)!, decision = owned!, cell = this.cells[item.sentence], op = byDecision(decision.id)
-    if (typeof words !== 'string' || !words || cell.text.split(words).length !== 2) throw new ItemError('找不到原文裡對應的字，請改選整句或換成原文')
+    if (typeof words !== 'string' || !words || matches(cell.text, words, 'exact') !== 1) throw new ItemError('找不到原文裡對應的字，請改選整句或換成原文')
     const from = cell.text.indexOf(words), to = from + words.length
     if (cell.parts.some(part => !this.off.has(part.op) && part.from < to && from < part.to)) throw new ItemError('兩個決定改到了同一段字，請拿掉其中一個')
     if (decision.choice.kind === 'edit') {
@@ -839,8 +839,8 @@ export class PromptPlan {
   }
 }
 
-const occurrences = (text: string, words: string): number => { const plain = (value: string) => value.replace(/\s+/g, ' ').trim(), part = plain(words); return part ? plain(text).split(part).length - 1 : 1 }
-const count = (text: string, words: string): number => { const plain = (value: string) => value.replace(/\s+/g, ' ').trim().toLowerCase(), part = plain(words); return /[\p{L}\p{N}]/u.test(part) ? plain(text).split(part).length - 1 : 1 }
+const occurrences = (text: string, words: string) => matches(text, words, 'plain')
+const count = (text: string, words: string) => matches(text, words, 'fold')
 /** What one answer has to follow; several are numbered, and name the words each is about. */
 const told = (asked: readonly PromptDecision[]): string => asked.map(({ span, choice, quote }, index) => {
   const words = choice.kind === 'instruct' ? (asked.length > 1 && span ? `「${span.quote}」：${choice.instruction}` : choice.instruction)

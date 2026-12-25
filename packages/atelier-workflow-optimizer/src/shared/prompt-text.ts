@@ -1,4 +1,4 @@
-import type { PromptDraft, PromptSpan } from './contracts/workflow-prompts'
+import type { PromptSpan } from './contracts/workflow-prompts'
 import { wasm } from './prompt-wasm.json'
 
 export interface TextRange { start: number; end: number }
@@ -30,47 +30,16 @@ export const { frontMatter, promptLines, hiddenLines, hiddenRegions, promptSente
   promptLocale(text: string): string | null
 }
 
-const squash = (text: string) => text.replace(/\s+/g, '')
 /** The sentences of a text as they read. */
 export const sentenceTexts = (text: string): string[] => promptSentences(text).map(({ start, end }) => text.slice(start, end))
-
-/** What a span selects of the given sentences, as its quote is written; null when it does not fit them. */
-export function spanQuote(sentences: ReadonlyArray<string | null>, span: Pick<PromptSpan, 'from' | 'to'>): string | null {
-  const { from, to } = span
-  if (![from.sentence, from.offset, to.sentence, to.offset].every(Number.isInteger)) return null
-  if (from.sentence < 0 || to.sentence >= sentences.length || from.sentence > to.sentence || (from.sentence === to.sentence && from.offset >= to.offset)) return null
-  const parts: string[] = []
-  for (let index = from.sentence; index <= to.sentence; index++) {
-    const sentence = sentences[index]
-    if (sentence === null) return null
-    const start = index === from.sentence ? from.offset : 0, end = index === to.sentence ? to.offset : sentence.length
-    if (start < 0 || end > sentence.length || start > end) return null
-    parts.push(sentence.slice(start, end))
-  }
-  return parts.join(' ')
-}
-export const spanMatches = (sentences: ReadonlyArray<string | null>, span: PromptSpan): boolean => {
-  const quote = spanQuote(sentences, span)
-  return quote !== null && squash(quote) !== '' && squash(quote) === squash(span.quote)
-}
 
 /** The span over whole sentences of the original. */
 export function sentenceSpan(text: string, first: number, last = first): PromptSpan | null {
   const sentences = sentenceTexts(text)
   if (first < 0 || last >= sentences.length || first > last) return null
   const span = { from: { sentence: first, offset: 0 }, to: { sentence: last, offset: sentences[last].length } }
-  return { ...span, locale: null, quote: spanQuote(sentences, span)! }
+  return { ...span, locale: null, quote: sentences.slice(first, last + 1).join(" ") }
 }
-/** Whether a span covers each of its sentences whole. */
-export const wholeSentences = (sentences: ReadonlyArray<string | null>, span: PromptSpan): boolean =>
-  span.from.offset === 0 && span.to.offset === (sentences[span.to.sentence]?.length ?? -1)
-
-/** Where an original-language span lies in the text. */
-export function spanRange(text: string, span: Pick<PromptSpan, 'from' | 'to'>): TextRange | null {
-  const sentences = promptSentences(text), first = sentences[span.from.sentence], last = sentences[span.to.sentence]
-  return first && last ? { start: first.start + span.from.offset, end: last.start + span.to.offset } : null
-}
-
 const before = (a: PromptSpan['from'], b: PromptSpan['from']) => a.sentence < b.sentence || (a.sentence === b.sentence && a.offset < b.offset)
 /** Two decisions meet when their words do; across languages, when they share a sentence. */
 export function spansOverlap(a: PromptSpan | null, b: PromptSpan | null): boolean {
@@ -86,6 +55,8 @@ interface Kernel {
   memory: WebAssembly.Memory
   reserve(words: number): number
   evaluate(mode: number): number
+  start(exact: boolean): void
+  feed(last: boolean): number
 }
 const compiled = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
 const instantiate = (equal: (i: number, j: number) => boolean) =>
@@ -163,32 +134,61 @@ export function pairSentences(base: readonly string[], next: readonly string[], 
  * several sentences stays one while the person left it as it was.
  */
 export function draftSentences(text: string, shown: ReadonlyArray<string | null>): PromptSentence[] {
-  const known = new Set(shown.flatMap(row => row ?? [])), ranges = promptSentences(text), out: PromptSentence[] = []
-  for (let at = 0; at < ranges.length; at++) {
-    let last = at
-    for (let end = at + 1; end < Math.min(ranges.length, at + 8); end++) if (known.has(text.slice(ranges[at].start, ranges[end].end))) last = end
-    out.push({ ...ranges[at], end: ranges[last].end })
-    at = last
+  const ranges = promptSentences(text)
+  if (ranges.length < 2 || !shown.length) return ranges
+  const size = shown.reduce<number>((n, row) => n + (row ? row.length + 1 : 0), 2 + ranges.length * 2 + text.length)
+  if (size > 0x1fffffff) throw new RangeError('Draft exceeds Wasm address space')
+  const engine = instantiate(() => false)
+  const start = engine.reserve(size)
+  const data = new Uint32Array(engine.memory.buffer, start, size)
+  let i = 0
+  data[i++] = ranges.length
+  data[i++] = text.length
+  for (const range of ranges) { data[i++] = range.start; data[i++] = range.end }
+  for (let j = 0; j < text.length; j++) data[i++] = text.charCodeAt(j)
+  for (const row of shown) if (row) {
+    data[i++] = row.length
+    for (let j = 0; j < row.length; j++) data[i++] = row.charCodeAt(j)
   }
-  return out
-}
-
-/** What a draft did to each sentence of its base. */
-export function draftChanges(pairing: SentencePairing): Pick<PromptDraft, 'changed' | 'added'> {
-  return {
-    changed: pairing.toNew.flatMap((to, sentence) => to?.same ? [] : [{ sentence, kind: to ? 'changed' as const : 'removed' as const }]),
-    added: pairing.added.length
-  }
-}
-
-/** The whole text in a translation: every sentence in place, untranslated ones in the original. */
-export function renderTranslation(text: string, sentences: ReadonlyArray<string | null>): string {
-  let out = '', at = 0
-  promptSentences(text).forEach((range, index) => {
-    out += text.slice(at, range.start) + (sentences[index] ?? text.slice(range.start, range.end))
-    at = range.end
+  const length = engine.evaluate(4)
+  if (!length) throw new Error('Invalid draft')
+  const ptr = engine.reserve(length)
+  let first = 0
+  return Array.from(new Uint32Array(engine.memory.buffer, ptr, length), last => {
+    const row = { ...ranges[first], end: ranges[last].end }
+    first = last + 1
+    return row
   })
-  return out + text.slice(at)
+}
+
+/** Preserve host Unicode casing. The Rust scanner carries partial matches across chunks. */
+export function matches(text: string, words: string, mode: 'exact' | 'fold' | 'plain') {
+  if (mode === 'fold') {
+    // Final sigma depends on context. FEFF is ignored by Unicode casing
+    // but converts to a word boundary under ECMAScript whitespace folding.
+    const lower = (s: string) => (s.includes('Σ') ? s.replace(/\s+/g, ' ').trim() : s).toLowerCase()
+    words = lower(words)
+    if (!/[\p{L}\p{N}]/u.test(words)) return 1
+    text = lower(text)
+  }
+  const engine = cached ?? instantiate(() => false)
+  cached = undefined
+  const write = (value: string, from: number, size: number) => {
+    const ptr = engine.reserve(size)
+    const data = new Uint32Array(engine.memory.buffer, ptr, size)
+    for (let i = 0; i < size; i++) data[i] = value.charCodeAt(from + i)
+  }
+  write(words, 0, words.length)
+  engine.start(mode === 'exact')
+  let at = 0, result = 0
+  do {
+    const size = Math.min(text.length - at, 8192)
+    write(text, at, size)
+    at += size
+    result = engine.feed(at === text.length)
+  } while (at < text.length)
+  if (engine.memory.buffer.byteLength <= 4 * 1024 * 1024) cached = engine
+  return result
 }
 
 /**
