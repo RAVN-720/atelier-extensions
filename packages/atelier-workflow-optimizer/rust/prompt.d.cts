@@ -1,0 +1,51 @@
+import type { PromptSpan } from '../view/shared/contracts/workflow-prompts'
+import type { PlanResult } from '../src/workflow-prompt-plan'
+import type { HiddenRegion, PromptLine, PromptSentence, TextEdit, TextRange } from '../view/shared/prompt-text'
+export type { PromptLine, PromptSentence } from '../view/shared/prompt-text'
+
+export interface ProposalControls {
+  breathe(): Promise<void>
+  stillRunning(): boolean
+  runModel(prompt: string): Promise<string>
+}
+
+export type ProposalGeneration = { state: 'ready'; result: PlanResult } | { state: 'failed'; error: string } | { state: 'dismissed' }
+export declare function sentenceTexts(text: string): string[]
+export declare function sentenceSpan(text: string, first: number, last?: number): PromptSpan | null
+export declare function spansOverlap(a: PromptSpan | null, b: PromptSpan | null): boolean
+export declare function layoutKernel(): { ids: Map<string,number>; intern(word: string): number; guest: {
+
+    heading(edited: boolean, header: boolean, word: number): void
+    promoted(word: number): void
+    headings(): void
+    line_home(index: number): number
+    hidden(edited: boolean, id: number): void
+    hidden_delta(): number
+    position(edited: boolean, start: number, kind: number, home: number): void
+    same_homes(): boolean
+}}
+export declare function readPositions(final: string, count: number, read: (index: number) => string[], standing?: Array<[number, number] | null>): number
+export declare function exposesHiddenText(hidden: readonly string[], next: readonly string[], lines: readonly ({ edited: string } | null)[], known: ReadonlySet<string | null>, heads: ReadonlySet<string>): boolean
+export declare function draftCells(base: readonly string[], next: readonly string[], shown: ReadonlyArray<string | null> | null): Array<{base: number | null; state:'same'|'pending'|'draft'; edited:string}>
+export declare function draftSentences(text: string, shown: ReadonlyArray<string | null>): PromptSentence[]
+export declare function matches(text: string, words: string, mode: 'exact'|'fold'|'plain'): number
+export declare function diffText(base: string, next: string): TextEdit[]
+export declare function instructionGroups<T>(rows: readonly { decision: T; sentences: number[] }[]): Array<{ asked: T[]; sentences: Set<number> }>
+export declare function proposal(phase:number, running:boolean, pending:boolean): string
+export declare function limits(): { runsPerDay:number }
+export declare function pairSentences(base: readonly string[], next: readonly string[], alias?: ReadonlyArray<string | null> | ((index: number, other: string) => boolean)): { toNew: Array<{ index: number; same: boolean } | null>; added: number[] }
+export declare function frontMatter(text: string): { end: number; body: string } | null
+export declare function promptLines(text: string): PromptLine[]
+export declare function hiddenLines(text: string): string[]
+export declare function hiddenRegions(text: string): HiddenRegion[]
+export declare function promptSentences(text: string): PromptSentence[]
+export declare function sentenceAt(sentences: readonly PromptSentence[], range: TextRange): PromptSentence | null
+export declare function removalRange(text: string, row: PromptSentence): TextRange
+export declare function orderEdits<T extends TextEdit>(text: string, edits: readonly T[]): T[]
+export declare function applyEdits(text: string, edits: readonly TextEdit[]): string
+export declare function appendSentence(text: string, sentence: string): string
+export declare function appendSentences(text: string, sentences: readonly string[]): string
+export declare function rebaseRange(before: string, after: string, range: TextRange): TextRange | null
+export declare function withoutFinalPunctuation(text: string, row: TextRange): TextRange
+export declare function skillSummary(text: string): string
+export declare function promptLocale(text: string): string | null
