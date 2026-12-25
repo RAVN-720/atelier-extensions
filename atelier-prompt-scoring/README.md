@@ -17,3 +17,5 @@ Rust keeps an inverted index, one row of overlap counts and a heap of the best c
 Rust indexes bundle membership and streams one row of co-bundled rules at a time. The index retains the memberships and one row even when every rule shares a bundle. Pending conflict questions and cached coverage remain separate and can still grow with the pair count.
 
 After changing the kernel, run `sh rust/build.sh` with the Rust `wasm32-unknown-unknown` target installed. This runs native tests and updates the embedded module and checksums. Then run `npm run build` and `npm test`.
+
+Version 1.4.3 uses the shared Rust scanner for model replies. Rebuild it from the repository root with `sh tools/model-json/build.sh` and the `wasm32-unknown-unknown` target before rebuilding the three consumers. The generated scanner is bundled into the extension.
