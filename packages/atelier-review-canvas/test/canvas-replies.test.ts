@@ -4,7 +4,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createCanvasReplyService, createCanvasImageStager } from '../src/canvas-agent'
 import type { CanvasReplyHost, CanvasRunOptions } from '../src/host'
-import type { CanvasDoc } from '../src/shared/contracts/canvas'
+import type { CanvasDoc } from '../view/src/shared/contracts/canvas'
 
 class ValidationError extends Error {}
 class AccountUnavailable extends Error {}
@@ -289,4 +289,31 @@ it('keeps simultaneous attachment staging isolated across yields and legacy line
     try { expect(readFileSync(staged.images[0]).equals(data)).toBe(true) }
     finally { staged.dispose() }
   }))
+})
+
+it('cancels stale jobs without skipping live ones during the same snapshot', async () => {
+  const f = fixture()
+  const old = f.enqueue('batch', 'old')
+  f.enqueue('batch', 'new')
+  f.db.prepare("UPDATE canvas_items SET state='closed' WHERE id=?").run(old.itemId)
+  const ids: string[] = []
+  await f.first.drainCanvasReplies(async options => {
+    ids.push(...JSON.parse(options.prompt).requests.map((r: { messageId: string }) => r.messageId))
+    return answer('done')
+  })
+  expect(ids).toEqual(['new'])
+  expect(f.jobs()).toMatchObject([{ status: 'canceled' }, { status: 'done' }])
+})
+
+it('retries failed recipients and preserves completed replies and other threads', () => {
+  const f = fixture()
+  const one = f.enqueue('batch', 'one')
+  f.enqueue('batch', 'two')
+  const done = { handle: 'first', status: 'done' }
+  f.db.prepare("UPDATE canvas_reply_jobs SET status='failed', responders=?").run(
+    JSON.stringify([done, { handle: 'agent', status: 'failed', error: 'offline' }]))
+  f.first.retryCanvasAgent({ threadId: one.threadId })
+  expect(f.jobs()).toMatchObject([{ status: 'queued' }, { status: 'failed' }])
+  const recipients = f.db.prepare('SELECT responders FROM canvas_reply_jobs WHERE thread_id=?').pluck().get(one.threadId) as string
+  expect(JSON.parse(recipients)).toEqual([done, { handle: 'agent', status: 'queued' }])
 })

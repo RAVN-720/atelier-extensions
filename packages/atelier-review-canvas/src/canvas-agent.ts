@@ -2,11 +2,13 @@ import { randomBytes, createHash } from 'node:crypto'
 import { closeSync, mkdtempSync, openSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { canvasKernel, canvasPlace } from './shared/canvas-doc'
-import type { CanvasDoc, CanvasImage, CanvasShape, CanvasThread } from './shared/contracts/canvas'
+import { canvasKernel } from './host'
+import { canvasPlace } from '../view/src/shared/canvas-doc'
+import type { CanvasDoc, CanvasImage, CanvasShape, CanvasThread } from '../view/src/shared/contracts/canvas'
 import type { CanvasResponder, ResponderJob, CanvasReplyHost, CanvasRow, CliUsage, CodexAccountId, Runner } from './host'
 
 const settlement = canvasKernel()
+const recipientStatus = { queued: 0, done: 1, failed: 2, disabled: 3 } as const
 
 // Keep the common scratch space small. A large paste gets a disposable
 // instance, whose linear memory can be collected after parsing.
@@ -44,8 +46,9 @@ function createCanvasResponders(host: CanvasReplyHost) {
   function settleCanvasResponder(job: ResponderJob, status: CanvasResponder['status'], error?: string): boolean {
     const targets = canvasResponders(job), target = targets.find(target => target.status === 'queued')!
     target.status = status; target.error = error
-    const outcome = settlement.settlement(targets.some(t => t.status === 'queued'),
-      targets.findIndex(t => t.status === 'failed'), targets.findIndex(t => t.status === 'disabled'))
+    const summary = targets.reduce((state, recipient, index) =>
+      settlement.recipient(state, recipientStatus[recipient.status] ?? recipientStatus.done, index), 1)
+    const outcome = settlement.settlement(summary)
     const state = ['queued', 'done', 'failed', 'disabled'][outcome & 3]
     const failure = targets[(outcome >>> 2) - 1]
     canvasSql().prepare('UPDATE canvas_reply_jobs SET responders=?,status=?,error=?,token_hash=NULL,completed_at=? WHERE id=?')
@@ -117,7 +120,7 @@ export function createCanvasReplyService(host: CanvasReplyHost) {
     const availability = responders[0].ownerId ? responderAvailability({ id: '', canvas_id: canvasId, responders: JSON.stringify(responders) }) : canvasAgentAvailability(canvasId)
     canvasSql().prepare(`INSERT INTO canvas_reply_jobs (id,canvas_id,thread_id,message_id,item_id,status,generation,error,created_at,responders)
       VALUES (?,?,?,?,?,?,?,?,?,?)`).run(`reply:${messageId}`, canvasId, message.thread_id, messageId, itemId,
-        availability.enabled || responders.length > 1 ? 'queued' : 'disabled', session.generation, availability.reason ?? null, Date.now(), JSON.stringify(responders))
+        settlement.start_queued(availability.enabled, responders.length) ? 'queued' : 'disabled', session.generation, availability.reason ?? null, Date.now(), JSON.stringify(responders))
     setImmediate(wakeCanvasReplies)
   }
 
@@ -125,8 +128,10 @@ export function createCanvasReplyService(host: CanvasReplyHost) {
     const thread = canvasThread(input.threadId)
     if (!thread || thread.removed_at) throw new ValidationError('這則留言已不存在。')
     canvasSql().transaction(() => {
-      const jobs = canvasSql().prepare(`SELECT * FROM canvas_reply_jobs WHERE thread_id=? AND status IN ('failed','disabled') AND item_id IN (SELECT id FROM canvas_items WHERE state='open')`).all(thread.id) as Job[]
-      for (const job of jobs) {
+      const ids = canvasSql().prepare(`SELECT id FROM canvas_reply_jobs WHERE thread_id=? AND status IN ('failed','disabled') AND item_id IN (SELECT id FROM canvas_items WHERE state='open')`).pluck().all(thread.id) as string[]
+      for (const id of ids) {
+        const job = jobOf(id)
+        if (!job || (job.status !== 'failed' && job.status !== 'disabled')) continue
         const targets = canvasResponders(job).map(target => target.status === 'done' ? target : { ...target, status: 'queued' as const, error: undefined })
         const retried = { ...job, responders: JSON.stringify(targets) }
         const allowed = nextCanvasResponder(retried).ownerId ? responderAvailability(retried) : canvasAgentAvailability(thread.canvas_id)
@@ -180,7 +185,10 @@ export function createCanvasReplyService(host: CanvasReplyHost) {
   /** Build a pass in durable order. The guest and unselected rows can be
    * released before any agent finishes. Zero is reserved for a missing host. */
   function pickBatches(running: Iterable<string>) {
-    const queued = canvasSql().prepare("SELECT * FROM canvas_reply_jobs WHERE status='queued' ORDER BY created_at,rowid").all() as Job[]
+    // Freeze order and close the cursor before cancellations or disabled recipients write back.
+    // Only admitted rows keep their responder lists for the rest of the pass.
+    const queued = canvasSql().prepare("SELECT id FROM canvas_reply_jobs WHERE status='queued' ORDER BY created_at,rowid").pluck().all() as string[]
+    const read = canvasSql().prepare("SELECT * FROM canvas_reply_jobs WHERE id=? AND status='queued'")
     const batches: Job[][] = []
     if (!queued.length) return batches
     const pass = canvasKernel()
@@ -194,7 +202,9 @@ export function createCanvasReplyService(host: CanvasReplyHost) {
       const canvas = canvasRow(key)
       pass.active(id(key), canvas ? id(canvasHostKey(canvas)) : 0)
     }
-    for (const job of queued) {
+    for (const jobId of queued) {
+      const job = read.get(jobId) as Job | undefined
+      if (!job) continue
       const canvas = canvasRow(job.canvas_id), item = canvasItem(job.item_id), thread = canvasThread(job.thread_id)
       if (!canvas || !thread || thread.removed_at || item?.state !== 'open') {
         canvasSql().prepare("UPDATE canvas_reply_jobs SET status='canceled',token_hash=NULL WHERE id=?").run(job.id)
