@@ -34,3 +34,9 @@ zstd -dc archive.tar.zst | tar -xpf - -C "$HOME" '.codex-atelier-1/sessions/YYYY
 ```
 
 Keep existing files intact when restoring. Core `docs/codex-sessions-retention.md` gives the full operator procedure. No credentials, configs, SQLite databases, memories or goals are changed.
+
+## Runtime policy
+
+The embedded Rust module checks archive counters and capacity and keeps at most 128 distinct warning digests per service. A repeated warning may appear again after eviction. Only services with active callers are held for disposal. The child protocol still enforces the cumulative 64 MiB output limit and parses the last nonblank report.
+
+After editing the kernel, run `sh rust/build.sh` with the Rust `wasm32-unknown-unknown` target installed. Run `npm run build` to verify the checksums and bundle the module.
