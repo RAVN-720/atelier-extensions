@@ -1,10 +1,14 @@
 // @vitest-environment node
 import { afterEach, expect, it } from 'vitest'
-import { deleteApp, initializeApp, type App } from 'firebase-admin/app'
+import { deleteApp, getApps, initializeApp, type App } from 'firebase-admin/app'
 import { getMessaging } from 'firebase-admin/messaging'
-import { activate, type MobilePushTransport } from '../src/index'
+import { register, type MobilePushTransport } from '../rust/transport.mjs'
 let transport: MobilePushTransport
-activate({ features: { register(id, value) { expect(id).toBe('mobile-push'); transport = value } } })
+const unexpected = (): never => { throw new Error('Unexpected SDK app or credential lookup') }
+register({ features: { register(id, value) { expect(id).toBe('mobile-push'); transport = value } } }, async () => [
+  { getApps, applicationDefault: unexpected, initializeApp: unexpected },
+  { getMessaging: selected => selected === app ? getMessaging(selected) : unexpected() }
+])
 
 type Request = { url: string; data: unknown }
 let app: App | undefined
