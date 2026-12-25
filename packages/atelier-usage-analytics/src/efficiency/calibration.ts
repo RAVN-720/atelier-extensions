@@ -1,6 +1,12 @@
 import { wasm } from '../policy-wasm.json'
 
-interface Engine {
+interface StepEngine {
+  step_usage(record: number, model: number, subagent: number, retry: number, requests: number, input: number,
+    write: number, cached: number, output: number, reasoning: number, headline: number): boolean
+  step_attempt(record: number, step: number, cell: number, visit: number, task: number,
+    redo: number, retained: number, known: number): boolean
+}
+interface Engine extends StepEngine {
   memory: WebAssembly.Memory
   reserve(length: number): number
   evaluate(method: number): number
@@ -17,6 +23,13 @@ export function evaluateRanking<T>(feed: (push: Engine['rank_run']) => void): T 
   const guest = new WebAssembly.Instance(moduleBytes).exports as unknown as Engine
   feed(guest.rank_run)
   return result<T>(guest, 0)
+}
+
+// Report data lives in one instance even if a host classifier re-enters.
+export function evaluateSteps<T>(feed: (engine: StepEngine) => void): T {
+  const guest = new WebAssembly.Instance(moduleBytes).exports as unknown as Engine
+  feed(guest)
+  return result<T>(guest, 7)
 }
 
 function result<T>(guest: Engine, method: number): T {

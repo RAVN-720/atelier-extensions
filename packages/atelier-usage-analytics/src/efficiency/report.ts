@@ -3,7 +3,7 @@
 import sampleSql from './samples.sql?raw'
 import breakdownSql from './breakdown.sql?raw'
 import deliveriesSql from './deliveries.sql?raw'
-import { evaluate, calibrate, deliveryTrend, type LiveDelivery, type Sample, type Calibration } from './calibration'
+import { evaluate, evaluateSteps, calibrate, deliveryTrend, type LiveDelivery, type Sample, type Calibration } from './calibration'
 import type { EfficiencyReportHost } from '@atelier-main/efficiency-report-host'
 import type { WorkflowTier } from '@atelier-shared/workflow-tiers'
 import type { EfficiencyDays, EfficiencyDimension, EfficiencyGroup, EfficiencyReport, EfficiencyReportInput, EfficiencyStep, EfficiencyStepCell, ModelTokens, TokenCounts, UsageKind } from '@atelier-shared/contracts/efficiency'
@@ -43,6 +43,12 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
   // SQLite parses this JSON in every statement: send only the columns the ledger reads.
   const params = { fallback: JSON.stringify(fallback, columns), from, to }
   const all = <T>(sql: string): T[] => read.all<T>(`${cte} ${sql}`, [params])
+  // Older hosts expose only all(). Defer even that call until its
+  // consumer runs, so different source arrays never have to overlap.
+  function* entries<T>(sql: string): Generator<T> {
+    const source: { iterate?<R>(query: string, args: unknown[]): Iterable<R> } & typeof read = read
+    yield* source.iterate ? source.iterate<T>(`${cte} ${sql}`, [params]) : all<T>(sql)
+  }
   const one = <T>(sql: string): T => read.one<T>(`${cte} ${sql}`, [params])!
   const tasks = all<{ id: string; assessment: string | null; points: number; projectId: string | null; projectName: string | null; workflowName: string | null; forkedFromName: string | null }>(`SELECT d.task_id AS id, t.complexity AS assessment, COALESCE(w.credited_points,0) AS points,
     t.project_id AS projectId,p.name AS projectName,wf.name AS workflowName,f.name AS forkedFromName
@@ -115,7 +121,7 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
     COALESCE(SUM(CASE WHEN attempt>1 AND (${rework})=0 THEN MAX(0,input_tokens-cached_input_tokens)+output_tokens ELSE 0 END),0) AS retry,
     COALESCE(SUM(CASE WHEN (${rework}) IS NULL THEN MAX(0,input_tokens-cached_input_tokens)+output_tokens ELSE 0 END),0) AS unclassified FROM task_ledger l`)
   type RecordRow = { taskId: string; id: string; nodeId: string; visitKey: string; rework: number | null; workflowId: string; workflowName: string; nodeName: string; runtime: string; retained: number }
-  const records = all<RecordRow>(`SELECT r.task_id AS taskId,r.id,r.node_id AS nodeId,COALESCE(r.visit_id,r.id) AS visitKey,
+  const records = entries<RecordRow>(`SELECT r.task_id AS taskId,r.id,r.node_id AS nodeId,COALESCE(r.visit_id,r.id) AS visitKey,
     COALESCE((SELECT MAX(l.is_rework) FROM task_ledger l WHERE l.stage_record_id=r.id),
       CASE WHEN v.id IS NOT NULL THEN CASE WHEN ${host.reworkVisitSql} THEN 1 ELSE 0 END END) AS rework,
     COALESCE(n.workflow_id,t.workflow_id,'') AS workflowId,COALESCE(w.name,'') AS workflowName,
@@ -130,23 +136,22 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
     WHERE l.stage_record_id IS NOT NULL AND l.node_id IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM task_stage_records r WHERE r.id=l.stage_record_id)
     GROUP BY l.stage_record_id,l.node_id,COALESCE(l.visit_id,l.stage_record_id)`)
-  const recordUsage = all<Part & { stageRecordId: string; subagent: number; retry: number }>(`SELECT stage_record_id AS stageRecordId,COALESCE(runtime,'unknown') AS runtime,
+  const recordUsage = entries<Part & { stageRecordId: string; subagent: number; retry: number }>(`SELECT stage_record_id AS stageRecordId,COALESCE(runtime,'unknown') AS runtime,
     COALESCE(model,'unknown') AS model,reasoning_effort AS effort,${TOKEN_SUM},
     SUM(CASE WHEN kind='subagent' THEN MAX(0,input_tokens-cached_input_tokens)+output_tokens ELSE 0 END) AS subagent,
     SUM(CASE WHEN attempt>1 THEN MAX(0,input_tokens-cached_input_tokens)+output_tokens ELSE 0 END) AS retry
     FROM task_ledger WHERE stage_record_id IS NOT NULL GROUP BY stage_record_id,runtime,model,reasoning_effort`)
-  const emissions = new Map(all<{ nodeId: string; rejections: number }>(`SELECT s.node_id AS nodeId,SUM(CASE WHEN EXISTS
+  const emissions = new Map<string, number>()
+  for (const row of entries<{ nodeId: string; rejections: number }>(`SELECT s.node_id AS nodeId,SUM(CASE WHEN EXISTS
     (SELECT 1 FROM task_node_visits p WHERE p.task_id=k.task_id AND p.node_id=k.to_node_id AND p.created_at<k.created_at) THEN 1 ELSE 0 END) AS rejections
     FROM workflow_tokens k JOIN workflow_edges g ON g.id=k.edge_id JOIN task_node_visits s ON s.id=k.source_visit_id
     WHERE k.task_id IN (SELECT task_id FROM delivered) AND ${host.guardedEmissionSql}
-      AND k.source_visit_id IN (SELECT visit_id FROM task_stage_records WHERE task_id IN (SELECT task_id FROM delivered)) GROUP BY s.node_id`).map(r=>[r.nodeId,r.rejections]))
-  const usageByRecord = new Map<string, typeof recordUsage>()
-  for (const p of recordUsage) { const list=usageByRecord.get(p.stageRecordId) ?? []; list.push(p); usageByRecord.set(p.stageRecordId,list) }
+      AND k.source_visit_id IN (SELECT visit_id FROM task_stage_records WHERE task_id IN (SELECT task_id FROM delivered)) GROUP BY s.node_id`)) emissions.set(row.nodeId, row.rejections)
   // Assignment vectors survive retries and deleted tasks. Read only groups for
   // delivered tasks, never join assignments onto requests (which would multiply cost).
   const routedByRecord = new Map<string,string>(), routedByVisit = new Map<string,string>(), routedByNode = new Map<string,string>()
   const vectorKey = (...parts: string[]) => JSON.stringify(parts)
-  for (const a of all<{ taskId: string; nodeId: string; recordId: string; visitId: string; cell: string }>(`SELECT task_id AS taskId,node_id AS nodeId,
+  for (const a of entries<{ taskId: string; nodeId: string; recordId: string; visitId: string; cell: string }>(`SELECT task_id AS taskId,node_id AS nodeId,
     record_id AS recordId,visit_id AS visitId,cell_json AS cell FROM model_routing_assignments
     WHERE task_id IN (SELECT task_id FROM delivered) ORDER BY created_at,id`)) {
     routedByRecord.set(vectorKey(a.taskId,a.nodeId,a.recordId),a.cell)
@@ -157,9 +162,9 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
     routedByNode.set(vectorKey(a.taskId,a.nodeId),a.cell)
   }
   // Profiles are the authoritative mirror of the immutable profile receipts.
-  const profiles = new Map(all<{ taskId: string; nodeId: string; cell: string }>(`SELECT task_id AS taskId,node_id AS nodeId,cell_json AS cell
-    FROM model_task_profiles WHERE task_id IN (SELECT task_id FROM delivered)`)
-    .map(p=>[vectorKey(p.taskId,p.nodeId),p.cell]))
+  const profiles = new Map<string, string>()
+  for (const p of entries<{ taskId: string; nodeId: string; cell: string }>(`SELECT task_id AS taskId,node_id AS nodeId,cell_json AS cell
+    FROM model_task_profiles WHERE task_id IN (SELECT task_id FROM delivered)`)) profiles.set(vectorKey(p.taskId,p.nodeId),p.cell)
   // Read each assessment once per delivered task. Keep host classification
   // results local to this report, including null for an invalid saved profile.
   const byTask = new Map(tasks.map((t, i) => [t.id, i]))
@@ -181,8 +186,14 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
     cells: Array<Totals & { tasks: number }>
     coverage: EfficiencyReport['stepCellCoverage']
   }
-  const capacity = records.reduce((n, row) => n + 8 + 10 * (usageByRecord.get(row.id)?.length ?? 0), 0)
-  const summary = evaluate<Summary>(7, capacity, put => {
+  const summary = evaluateSteps<Summary>(engine => {
+    const recordIds = new Map<string, number>()
+    for (const p of recordUsage) {
+      const model = intern(modelsSeen, modelKey(p.runtime, p.model, p.effort))
+      if (model === modelMeta.length) modelMeta.push(p)
+      if (!engine.step_usage(intern(recordIds, p.stageRecordId), model, p.subagent, p.retry, p.requests, p.uncachedInput,
+        p.cacheWrite, p.cachedInput, p.output, p.reasoning, p.headline)) throw Error('Invalid step usage')
+    }
     for (const row of records) {
       const task = byTask.get(row.taskId)!
       const node = vectorKey(row.taskId, row.nodeId)
@@ -196,16 +207,10 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
       const cell = intern(cellIds, vectorKey(String(step), String(vector?.complexity ?? null), String(vector?.workload ?? null)))
       if (step === stepMeta.length) stepMeta.push(row)
       if (cell === cellMeta.length) cellMeta.push({ row, vector })
-      const usage = usageByRecord.get(row.id) ?? []
-      put(step); put(cell); put(intern(visits, row.visitKey)); put(intern(taskIds, row.taskId))
-      put(row.rework ?? -1); put(row.retained)
-      put(Number(vector?.complexity != null && vector?.workload != null)); put(usage.length)
-      for (const part of usage) {
-        const model = intern(modelsSeen, modelKey(part.runtime, part.model, part.effort))
-        if (model === modelMeta.length) modelMeta.push(part)
-        put(model); put(part.subagent); put(part.retry)
-        for (const name of COUNTS) put(Number(part[name] ?? 0))
-      }
+      // Zero represents a record with no charges. Other handles are one-based.
+      if (!engine.step_attempt((recordIds.get(row.id) ?? -1) + 1, step, cell,
+        intern(visits, row.visitKey), intern(taskIds, row.taskId), row.rework ?? -1, row.retained,
+        Number(vector?.complexity != null && vector?.workload != null))) throw Error('Invalid step attempt')
     }
   })
   const identity = ({ workflowId, workflowName, nodeId, nodeName }: RecordRow) => ({ workflowId, workflowName, nodeId, nodeName })

@@ -117,17 +117,51 @@ struct Summary {
     cells: Vec<CellOutput>,
     coverage: Coverage,
 }
-fn summarize(mut data: &[u8]) -> Option<Summary> {
-    let limit = data.len() / 8;
-    let index = |x: f64| (x >= 0. && x.fract() == 0. && x < limit as f64).then_some(x as usize);
-    let mut steps = Vec::<Step>::new();
-    let mut cells = Vec::<Cell>::new();
-    while !data.is_empty() {
-        let (header, tail) = data.split_at_checked(64)?;
-        let [step, cell, visit, task, redo, retained, known, n] = numbers(header);
-        let (step, cell, visit, task) = (index(step)?, index(cell)?, index(visit)?, index(task)?);
-        let (parts, rest) = tail.split_at_checked(index(n)?.checked_mul(80)?)?;
-        data = rest;
+// Retain only the compact token counters linking a record to its attempts.
+// A retained record can be referenced by several visits. Linked indices keep
+// source order even when two models on the same record are not adjacent.
+struct Usage {
+    model: usize,
+    subagent: f64,
+    retry: f64,
+    counts: Counts,
+    next: usize,
+}
+#[derive(Default)]
+struct Report {
+    steps: Vec<Step>,
+    cells: Vec<Cell>,
+    records: Vec<(usize, usize)>,
+    usage: Vec<Usage>,
+}
+impl Report {
+    fn push(&mut self, id: usize, part: Usage) -> Option<()> {
+        let index = self.usage.len();
+        if id == self.records.len() {
+            self.records.push((index, index));
+        } else {
+            let (_, tail) = self.records.get_mut(id)?;
+            self.usage[*tail].next = index;
+            *tail = index;
+        }
+        self.usage.push(part);
+        Some(())
+    }
+
+    fn attempt(
+        &mut self,
+        record: Option<usize>,
+        [step, cell, visit, task]: [usize; 4],
+        redo: f64,
+        retained: f64,
+        known: f64,
+    ) -> Option<()> {
+        let Self {
+            steps,
+            cells,
+            records,
+            usage,
+        } = self;
         // IDs are assigned in insertion order, so a missing ID is malformed.
         if step == steps.len() {
             steps.push(Step::default())
@@ -147,9 +181,19 @@ fn summarize(mut data: &[u8]) -> Option<Summary> {
         if redo == 1. {
             s.redone.insert(visit);
         }
-        for row in parts.chunks_exact(80) {
-            let [model, subagent, retry] = numbers(row);
-            let part: Counts = numbers(&row[24..]);
+        let mut next = match record {
+            Some(id) => records.get(id)?.0,
+            None => usize::MAX,
+        };
+        while next != usize::MAX {
+            let Usage {
+                model,
+                subagent,
+                retry,
+                counts: part,
+                next: link,
+            } = usage[next];
+            next = link;
             s.stats.update(part, retry, redo == 1.);
             c.stats.update(part, retry, redo == 1.);
             s.subagent += subagent;
@@ -157,58 +201,161 @@ fn summarize(mut data: &[u8]) -> Option<Summary> {
                 s.unclassified += part[HEAD]
             }
             // A model's display order is its first use within this step.
-            let model = index(model)?;
             let pos = *s.model_ids.entry(model).or_insert_with(|| {
                 s.models.push((model, [0.; 7]));
                 s.models.len() - 1
             });
             add(&mut s.models[pos].1, part);
         }
+        Some(())
     }
-    let steps = steps
-        .into_iter()
-        .map(|s| {
-            let total = s.stats.tokens[HEAD];
-            StepOutput {
-                totals: s.stats.output(),
-                attempts: s.attempts,
-                retained: s.retained,
-                subagent_share: ratio(s.subagent, total),
-                unclassified_token_share: ratio(s.unclassified, total),
-                rework_share: (!s.unknown)
-                    .then(|| s.redone.len() as f64 / s.stats.visits.len() as f64),
-                models: s.models,
-            }
+
+    fn finish(self) -> Option<Summary> {
+        let Self { steps, cells, .. } = self;
+        let steps = steps
+            .into_iter()
+            .map(|s| {
+                let total = s.stats.tokens[HEAD];
+                StepOutput {
+                    totals: s.stats.output(),
+                    attempts: s.attempts,
+                    retained: s.retained,
+                    subagent_share: ratio(s.subagent, total),
+                    unclassified_token_share: ratio(s.unclassified, total),
+                    rework_share: (!s.unknown)
+                        .then(|| s.redone.len() as f64 / s.stats.visits.len() as f64),
+                    models: s.models,
+                }
+            })
+            .collect();
+        let mut coverage = Coverage::default();
+        let cells = cells
+            .into_iter()
+            .map(|c| {
+                let totals = c.stats.output();
+                coverage.visits += totals.visits;
+                coverage.tokens += c.stats.tokens[HEAD];
+                if c.known {
+                    coverage.known_visits += totals.visits;
+                    coverage.known_tokens += c.stats.tokens[HEAD];
+                }
+                CellOutput {
+                    totals,
+                    tasks: c.tasks.len(),
+                }
+            })
+            .collect();
+        coverage.visit_share =
+            (coverage.visits > 0).then(|| coverage.known_visits as f64 / coverage.visits as f64);
+        coverage.token_share =
+            (coverage.tokens > 0.).then(|| coverage.known_tokens / coverage.tokens);
+        Some(Summary {
+            steps,
+            cells,
+            coverage,
         })
-        .collect();
-    let mut coverage = Coverage::default();
-    let cells = cells
-        .into_iter()
-        .map(|c| {
-            let totals = c.stats.output();
-            coverage.visits += totals.visits;
-            coverage.tokens += c.stats.tokens[HEAD];
-            if c.known {
-                coverage.known_visits += totals.visits;
-                coverage.known_tokens += c.stats.tokens[HEAD];
-            }
-            CellOutput {
-                totals,
-                tasks: c.tasks.len(),
-            }
-        })
-        .collect();
-    coverage.visit_share =
-        (coverage.visits > 0).then(|| coverage.known_visits as f64 / coverage.visits as f64);
-    coverage.token_share = (coverage.tokens > 0.).then(|| coverage.known_tokens / coverage.tokens);
-    Some(Summary {
-        steps,
-        cells,
-        coverage,
+    }
+}
+
+thread_local! {
+    static REPORT: std::cell::RefCell<Report> = std::cell::RefCell::new(Report::default());
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn step_usage(
+    record: usize,
+    model: usize,
+    subagent: f64,
+    retry: f64,
+    requests: f64,
+    input: f64,
+    write: f64,
+    cached: f64,
+    output: f64,
+    reasoning: f64,
+    headline: f64,
+) -> bool {
+    REPORT.with_borrow_mut(|report| {
+        report
+            .push(
+                record,
+                Usage {
+                    model,
+                    subagent,
+                    retry,
+                    counts: [requests, input, write, cached, output, reasoning, headline],
+                    next: usize::MAX,
+                },
+            )
+            .is_some()
     })
 }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn step_attempt(
+    record: usize,
+    step: usize,
+    cell: usize,
+    visit: usize,
+    task: usize,
+    redo: f64,
+    retained: f64,
+    known: f64,
+) -> bool {
+    REPORT.with_borrow_mut(|report| {
+        report
+            .attempt(
+                record.checked_sub(1),
+                [step, cell, visit, task],
+                redo,
+                retained,
+                known,
+            )
+            .is_some()
+    })
+}
+
+fn summarize(mut data: &[u8]) -> Option<Summary> {
+    let limit = data.len() / 8;
+    let index = |x: f64| (x >= 0. && x.fract() == 0. && x < limit as f64).then_some(x as usize);
+    let mut report = Report::default();
+    while !data.is_empty() {
+        let (header, tail) = data.split_at_checked(64)?;
+        let [step, cell, visit, task, redo, retained, known, n] = numbers(header);
+        let (step, cell, visit, task) = (index(step)?, index(cell)?, index(visit)?, index(task)?);
+        let (parts, rest) = tail.split_at_checked(index(n)?.checked_mul(80)?)?;
+        data = rest;
+        let record = report.records.len();
+        for row in parts.chunks_exact(80) {
+            let [model, subagent, retry] = numbers(row);
+            report.push(
+                record,
+                Usage {
+                    model: index(model)?,
+                    subagent,
+                    retry,
+                    counts: numbers(&row[24..]),
+                    next: usize::MAX,
+                },
+            )?;
+        }
+        report.attempt(
+            (!parts.is_empty()).then_some(record),
+            [step, cell, visit, task],
+            redo,
+            retained,
+            known,
+        )?;
+    }
+    report.finish()
+}
 pub fn run(data: &[u8]) -> Option<Vec<u8>> {
-    serde_json::to_vec(&summarize(data)?).ok()
+    let summary = if data.is_empty() {
+        REPORT.with_borrow_mut(|report| std::mem::take(report).finish())?
+    } else {
+        summarize(data)?
+    };
+    serde_json::to_vec(&summary).ok()
 }
 
 #[cfg(test)]
@@ -248,5 +395,34 @@ mod tests {
         assert!(run(&packet(&[0.; 7])).is_none());
         assert!(run(&packet(&[0., 1., 0., 0., 0., 0., 0., 0.])).is_none());
         assert!(run(&packet(&[0., 0., 0., 0., 0., 0., 0., 1.])).is_none());
+    }
+
+    #[test]
+    fn streaming_parts_support_nonadjacent_and_repeated_records() {
+        assert!(!step_usage(2, 0, 0., 0., 0., 0., 0., 0., 0., 0., 0.));
+        for (record, model, count) in [(0, 1, 4.), (1, 2, 3.), (0, 0, 6.)] {
+            assert!(step_usage(
+                record, model, 0., 0., 1., 0., 0., 0., 0., 0., count
+            ));
+        }
+        for (visit, record) in [(0, 1), (1, 1), (2, 0), (3, 2)] {
+            assert!(step_attempt(record, 0, 0, visit, 0, 0., 0., 1.));
+        }
+        let mut packet_data = vec![];
+        for visit in [0., 1.] {
+            packet_data.extend([
+                0., 0., visit, 0., 0., 0., 1., 2., 1., 0., 0., 1., 0., 0., 0., 0., 0., 4., 0., 0.,
+                0., 1., 0., 0., 0., 0., 0., 6.,
+            ]);
+        }
+        packet_data.extend([
+            0., 0., 2., 0., 0., 0., 1., 0., 0., 0., 3., 0., 0., 0., 1., 1., 2., 0., 0., 1., 0., 0.,
+            0., 0., 0., 3.,
+        ]);
+        assert_eq!(run(&[]).unwrap(), run(&packet(&packet_data)).unwrap());
+        assert_eq!(
+            run(&[]).unwrap(),
+            serde_json::to_vec(&Report::default().finish().unwrap()).unwrap()
+        );
     }
 }
