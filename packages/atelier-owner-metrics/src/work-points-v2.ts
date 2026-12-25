@@ -65,14 +65,14 @@ const workPointsVersion = () => `v2/${workPointAnchors().version}/${host.policyI
 
 const WORK_POINT_RULES = {
   /** Tasks delivered this long before v2 was installed are backfilled. */
-  backfillMs: 28 * 86_400_000,
-  batch: 3, maxAttempts: 5, backoffMs: 10 * 60_000, timeoutMs: 180_000,
+  backfillMs: pointsPolicy().point_rule(0),
+  batch: pointsPolicy().point_rule(1), maxAttempts: pointsPolicy().point_rule(2), backoffMs: pointsPolicy().point_rule(3), timeoutMs: pointsPolicy().point_rule(4),
   /** Re-judge this many credited tasks once a day; the drift is reported, never applied. */
-  checksPerDay: 2, checkEveryMs: 86_400_000, driftWindowMs: 30 * 86_400_000,
+  checksPerDay: pointsPolicy().point_rule(5), checkEveryMs: pointsPolicy().point_rule(6), driftWindowMs: pointsPolicy().point_rule(7),
   /** After maxAttempts the row is `failed` (shown on the KPI view) and tried again this often. */
-  failedRetryMs: 86_400_000,
+  failedRetryMs: pointsPolicy().point_rule(8),
   /** An unverified code task is looked up on its default branch this often, for this long after it was done. */
-  mainlineEveryMs: 6 * 3_600_000, mainlineWindowMs: 28 * 86_400_000, mainlineBatch: 10
+  mainlineEveryMs: pointsPolicy().point_rule(9), mainlineWindowMs: pointsPolicy().point_rule(10), mainlineBatch: pointsPolicy().point_rule(11)
 } as const
 
 
@@ -269,7 +269,7 @@ const ORIGIN_SQL = `CASE WHEN t.id IN (SELECT task_id FROM (${OWNER_TASK_IDS_SQL
 
 interface TaskRow {
   id: string; status: string; created_at: number; completed_at: number | null; project_id: string | null; parent_task_id: string | null
-  complexity: string | null; directory: string | null; origin: WorkOrigin; v1: number | null; row: string | null; judged_key: string | null; points: number | null; state: WorkPointState | null
+  complexity: string | null; directory: string | null; v1: number | null; judged_key: string | null; points: number | null; state: WorkPointState | null
   evidence_key: string | null; mainline_sha: string | null
 }
 
@@ -288,10 +288,15 @@ function installedAt(db: Database.Database, now: number): number {
  */
 function syncWorkPoints(db: Database.Database, now: number): void {
   const horizon = installedAt(db, now) - WORK_POINT_RULES.backfillMs
-  const rows = db.prepare(`SELECT t.id, t.status, t.created_at, t.completed_at, t.project_id, t.parent_task_id, t.complexity, p.directory,
-      ${ORIGIN_SQL} AS origin, u.points AS v1, w.task_id AS row, w.judged_key, w.points, w.state, w.evidence_key, w.mainline_sha
+  // Writes change eligibility. Finish the compact identity snapshot first, then
+  // read each task's potentially large complexity payload inside the transaction.
+  const eligible = db.prepare(`SELECT t.id, ${ORIGIN_SQL} AS origin
+    FROM tasks t LEFT JOIN work_points_v2 w ON w.task_id = t.id
+    WHERE (w.task_id IS NULL AND t.status = 'done' AND t.completed_at >= ?) OR (w.task_id IS NOT NULL AND t.updated_at >= w.updated_at)`)
+  const detail = db.prepare(`SELECT t.id, t.status, t.created_at, t.completed_at, t.project_id, t.parent_task_id, t.complexity, p.directory,
+      u.points AS v1, w.judged_key, w.points, w.state, w.evidence_key, w.mainline_sha
     FROM tasks t LEFT JOIN projects p ON p.id = t.project_id LEFT JOIN work_units u ON u.task_id = t.id LEFT JOIN work_points_v2 w ON w.task_id = t.id
-    WHERE (w.task_id IS NULL AND t.status = 'done' AND t.completed_at >= ?) OR (w.task_id IS NOT NULL AND t.updated_at >= w.updated_at)`).all(horizon) as TaskRow[]
+    WHERE t.id=?`)
   const upsert = db.prepare(`INSERT INTO work_points_v2 (task_id, version, state, estimate, live_kind, live_at, evidence_key, requested_at, origin_kind, project_id, parent_task_id, attempts, created_at, updated_at)
     VALUES (@id, @version, @state, @estimate, @liveKind, @liveAt, @key, @requestedAt, @origin, @projectId, @parentId, 0, @now, @now)
     ON CONFLICT(task_id) DO UPDATE SET state=@state, estimate=@estimate, live_kind=@liveKind, live_at=@liveAt, evidence_key=@key, origin_kind=@origin,
@@ -302,14 +307,16 @@ function syncWorkPoints(db: Database.Database, now: number): void {
       credited_points=CASE WHEN state IN ('pending', 'failed', 'credited', 'covered') THEN credited_points END, updated_at=@now`)
   db.transaction(() => {
     const deleted = db.prepare("UPDATE work_points_v2 SET state='excluded', updated_at=? WHERE state <> 'excluded' AND task_id NOT IN (SELECT id FROM tasks)").run(now).changes
-    for (const task of rows) {
+    const rows = eligible.all(horizon) as Array<{ id: string; origin: WorkOrigin }>
+    for (const { id, origin } of rows) {
+      const task = detail.get(id) as TaskRow
       const live = task.status === 'done' ? liveEvidence(db, task, task.mainline_sha) : null
-      const judged = live && task.points !== null && task.judged_key === live.key
-      // Covered rows are settled by attributeWorkPoints; a failed judgment stays failed for the same delivery.
-      const state: WorkPointState = task.status === 'canceled' ? 'excluded' : task.status !== 'done' ? 'waiting' : !live ? 'unverified'
-        : judged ? 'credited' : task.state === 'failed' && task.evidence_key === live.key ? 'failed' : 'pending'
+      const state: WorkPointState = (['excluded', 'waiting', 'unverified', 'credited', 'failed', 'pending'] as const)[
+        pointsPolicy().delivery_state(task.status === 'canceled', task.status === 'done', !!live,
+          !!live && task.points !== null && task.judged_key === live.key,
+          !!live && task.state === 'failed' && task.evidence_key === live.key)]
       upsert.run({ id: task.id, version: workPointsVersion(), state, estimate: JSON.stringify({ v1Points: task.v1, complexity: task.complexity }),
-        liveKind: live?.kind ?? null, liveAt: live?.at ?? null, key: live?.key ?? null, requestedAt: task.created_at, origin: task.origin,
+        liveKind: live?.kind ?? null, liveAt: live?.at ?? null, key: live?.key ?? null, requestedAt: task.created_at, origin,
         projectId: task.project_id, parentId: task.parent_task_id, now })
       // An unverified row with a recorded commit was redelivered with a new head:
       // the upsert clears the commit so checkMainline looks the new one up next pass.
@@ -558,9 +565,9 @@ async function judgeBatch(db: Database.Database, now: number, deps: WorkPointDep
       })()
     } catch (error) {
       if (!host.isCurrent()) return
-      const attempts = row.attempts + 1, failed = attempts >= WORK_POINT_RULES.maxAttempts
+      const attempts = row.attempts + 1, failed = pointsPolicy().delivery_failed(attempts)
       db.prepare(`UPDATE work_points_v2 SET attempts=?, state=?, next_assess_at=?, updated_at=? WHERE task_id=? AND state IN ('pending', 'failed') AND evidence_key IS ?`)
-        .run(attempts, failed ? 'failed' : 'pending', now + (failed ? WORK_POINT_RULES.failedRetryMs : WORK_POINT_RULES.backoffMs * attempts), now, row.taskId, row.key)
+        .run(attempts, failed ? 'failed' : 'pending', now + pointsPolicy().delivery_retry(attempts), now, row.taskId, row.key)
       console.error(`[work-points] judging ${row.taskId} failed:`, error instanceof Error ? error.message : error)
     }
   }
@@ -598,10 +605,16 @@ interface WorkPointsDrift { checks: number; same: number; withinOneStep: number;
 /** Re-judge agreement over the last 30 days at the current version. */
 function workPointsDrift(db: Database.Database, now: number): WorkPointsDrift {
   const rows = db.prepare('SELECT points, rejudged FROM work_points_v2_checks WHERE version=? AND checked_at>=?')
-    .all(workPointsVersion(), now - WORK_POINT_RULES.driftWindowMs) as Array<{ points: number; rejudged: number }>
-  const steps = rows.map(row => pointSteps(row.points, row.rejudged))
-  return { checks: rows.length, same: steps.filter(s => s === 0).length, withinOneStep: steps.filter(s => s <= 1).length,
-    meanSteps: steps.length ? steps.reduce((a, b) => a + b, 0) / steps.length : null }
+    .iterate(workPointsVersion(), now - WORK_POINT_RULES.driftWindowMs) as Iterable<{ points: number; rejudged: number }>
+  let checks = 0, same = 0, withinOneStep = 0, total = 0
+  for (const row of rows) {
+    const steps = pointSteps(row.points, row.rejudged)
+    checks++
+    total += steps
+    if (steps === 0) same++
+    if (steps <= 1) withinOneStep++
+  }
+  return { checks, same, withinOneStep, meanSteps: checks ? total / checks : null }
 }
 
 

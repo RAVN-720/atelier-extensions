@@ -48,3 +48,8 @@ Version 1.5.1 evaluates wake intervals, linked task changes, score drops, remind
 Version 1.5.2 computes the signal count, cursor, limited examples, coalescing and coverage timing in Rust without copying the entire backlog. The host still loads open incidents and advances the cursor only on commit.
 
 Version 1.5.3 uses the optional bounded signal reader for scheduled wakes and both owner ledgers. Earlier hosts keep their full reader and use Rust to select the same samples, timestamps and counts.
+
+Rust checks project ambiguity, host timeout bounds, review times and wake
+backoff. Owner sweeps check only the first row beyond the rotation threshold
+and count distinct automatic wakes only up to the daily allowance. The host
+retains opt-in checks, owner creation, admission and wake settlement.

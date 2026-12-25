@@ -86,3 +86,79 @@ mod tests {
         assert_eq!(delivery_time(0, f64::NAN, false, 42.), 42.);
     }
 }
+
+const DAY: f64 = 86_400_000.;
+#[no_mangle]
+pub extern "C" fn point_rule(index: usize) -> f64 {
+    [
+        28. * DAY,
+        3.,
+        5.,
+        600_000.,
+        180_000.,
+        2.,
+        DAY,
+        30. * DAY,
+        DAY,
+        DAY / 4.,
+        28. * DAY,
+        10.,
+    ]
+    .get(index)
+    .copied()
+    .unwrap_or(f64::NAN)
+}
+
+/// A failed assessment remains failed only for the same delivery. A fresh
+/// judgment wins before checking a previous failure on the same key.
+#[no_mangle]
+pub extern "C" fn delivery_state(
+    canceled: bool,
+    done: bool,
+    live: bool,
+    judged: bool,
+    failed: bool,
+) -> u32 {
+    if canceled {
+        0
+    } else if !done {
+        1
+    } else if !live {
+        2
+    } else if judged {
+        3
+    } else if failed {
+        4
+    } else {
+        5
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn delivery_failed(attempts: f64) -> bool {
+    attempts >= point_rule(2)
+}
+
+#[no_mangle]
+pub extern "C" fn delivery_retry(attempts: f64) -> f64 {
+    if delivery_failed(attempts) {
+        point_rule(8)
+    } else {
+        point_rule(3) * attempts
+    }
+}
+
+#[test]
+fn sync_precedence_and_retry_schedule() {
+    assert_eq!(delivery_state(true, false, false, false, false), 0);
+    assert_eq!(delivery_state(false, false, false, false, false), 1);
+    assert_eq!(delivery_state(false, true, false, true, true), 2);
+    assert_eq!(delivery_state(false, true, true, true, true), 3);
+    assert_eq!(delivery_state(false, true, true, false, true), 4);
+    assert_eq!(delivery_state(false, true, true, false, false), 5);
+    assert_eq!(delivery_retry(4.), 40. * 60_000.);
+    assert!(!delivery_failed(4.));
+    assert_eq!(delivery_retry(5.), DAY);
+    assert!(delivery_failed(5.));
+    assert_eq!(delivery_retry(6.), DAY);
+}
