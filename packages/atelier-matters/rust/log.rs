@@ -106,36 +106,44 @@ fn legacy(line: Text, name: Text) -> usize {
     0
 }
 type Emit<'a> = &'a mut dyn FnMut([usize; 7]);
-fn log(t: Text, name: Text, emit: Emit) {
-    let (mut offset, mut active, mut first) = (0, false, false);
-    for raw in t.split(|&c| c == 10) {
-        let (a, b) = trim(raw);
-        let line = &raw[a..b];
-        if let Some(([y, m, d, h, min], marker)) = heading(line) {
-            emit([0, y, m, d, h, min, marker]);
-            active = true;
-            first = marker == 0;
-        } else if matches!(line,[35,c,..]|[35,35,c,..] if ws(*c)) {
-            active = false;
-        } else if active && !line.is_empty() {
-            let bullet = matches!(line,[45|42|43,c,..] if ws(*c));
-            let start = if bullet { skip(line, 1) } else { 0 };
-            emit([
-                1,
-                offset + a + start,
-                offset + b,
-                if first {
-                    legacy(&line[start..], name)
-                } else {
-                    0
-                },
-                0,
-                0,
-                0,
-            ]);
-            first = false;
+#[derive(Default)]
+struct Log {
+    active: bool,
+    first: bool,
+}
+
+impl Log {
+    fn lines(&mut self, t: Text, name: Text, emit: Emit) {
+        let mut offset = 0;
+        for raw in t.split(|&c| c == 10) {
+            let (a, b) = trim(raw);
+            let line = &raw[a..b];
+            if let Some(([y, m, d, h, min], marker)) = heading(line) {
+                emit([0, y, m, d, h, min, marker]);
+                self.active = true;
+                self.first = marker == 0;
+            } else if matches!(line,[35,c,..]|[35,35,c,..] if ws(*c)) {
+                self.active = false;
+            } else if self.active && !line.is_empty() {
+                let bullet = matches!(line,[45|42|43,c,..] if ws(*c));
+                let start = if bullet { skip(line, 1) } else { 0 };
+                emit([
+                    1,
+                    offset + a + start,
+                    offset + b,
+                    if self.first {
+                        legacy(&line[start..], name)
+                    } else {
+                        0
+                    },
+                    0,
+                    0,
+                    0,
+                ]);
+                self.first = false;
+            }
+            offset += raw.len() + 1;
         }
-        offset += raw.len() + 1;
     }
 }
 
@@ -228,6 +236,8 @@ fn agents(t: Text, emit: Emit) {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+thread_local! { static LOG:RefCell<Log>=RefCell::new(Log::default()); }
 thread_local! {static SOURCE:RefCell<Vec<u16>>=const{RefCell::new(vec![])};}
 #[no_mangle]
 pub extern "C" fn reserve(size: usize) -> *mut u16 {
@@ -249,7 +259,7 @@ pub extern "C" fn parse(size: usize, brief: bool) {
         if brief {
             agents(t, &mut emit)
         } else {
-            log(t, name, &mut emit)
+            LOG.with_borrow_mut(|log| log.lines(t, name, &mut emit))
         }
     })
 }
@@ -257,12 +267,35 @@ pub extern "C" fn parse(size: usize, brief: bool) {
 mod tests {
     use super::*;
     #[test]
+    fn first_line_and_end_survive_chunk_boundaries() {
+        let mut parser = Log::default();
+        let name = "Ada".encode_utf16().collect::<Vec<_>>();
+        let mut rows = vec![];
+        for part in [
+            "## 2026-01-01T8:05\r\n",
+            "\n",
+            "- Ada 確認結案\n",
+            "- Ada 確認結案\n# End\n",
+            "ignored",
+        ] {
+            parser.lines(
+                &part.encode_utf16().collect::<Vec<_>>(),
+                &name,
+                &mut |row| rows.push(row),
+            );
+        }
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[1][3], 4);
+        assert_eq!(rows[2][3], 0);
+    }
+
+    #[test]
     fn log_boundaries() {
         let t: Vec<_> = "## 2026-01-01T8:05\r\n- Ada 確認結案\n# End\nignored"
             .encode_utf16()
             .collect();
         let mut out = vec![];
-        log(&t, &"Ada".encode_utf16().collect::<Vec<_>>(), &mut |row| {
+        Log::default().lines(&t, &"Ada".encode_utf16().collect::<Vec<_>>(), &mut |row| {
             out.push(row)
         });
         assert_eq!(out[0], [0, 2026, 1, 1, 8, 5, 0]);

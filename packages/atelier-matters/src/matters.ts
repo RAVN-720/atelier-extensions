@@ -2,10 +2,10 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { MATTER_CLOSE_KEY, MATTER_COLUMNS, appendMatterLog, createMatterStore, lastMatterLogLine, matterTimestamp, type MatterRow } from './matter-store'
-const { buildMatterTimeline, matterLogMarker, parseMatterAgents, parseMatterLog } = require('../dist/matter-log.js') as {
+const { buildMatterTimeline, matterLogMarker, parseMatterAgents, readMatterLog } = require('../dist/matter-log.js') as {
   matterLogMarker(kind: 'start'): string
   parseMatterAgents(text: string): Pick<MatterDetail, 'summary' | 'doneCondition' | 'identifiers'>
-  parseMatterLog(text: string): unknown[]
+  readMatterLog(path: string): unknown[]
   buildMatterTimeline(log: unknown[], input: {
     notices: { at: number; title: string; message: string }[]
     closeQuestions: { at: number; reason: string | null }[]
@@ -349,7 +349,7 @@ export function createMatterService({
     const closeQuestions = sql.prepare(`SELECT i.created_at AS at, i.description AS reason FROM agent_interactions i
       JOIN conversations c ON c.id = i.conversation_id WHERE c.project_id = ? AND i.request_key LIKE ? ORDER BY i.created_at`)
       .all(matter.id, `%:${MATTER_CLOSE_KEY}`) as Array<{ at: number; reason: string | null }>
-    const timeline = buildMatterTimeline(parseMatterLog(readText(matter.directory, 'log.md')),
+    const timeline = buildMatterTimeline(matter.directory ? readMatterLog(join(matter.directory, 'log.md')) : [],
       { notices, closeQuestions, seenAt: matter.seenAt, active: matter.status === 'active' })
     const row = summary(matter)
     return { ...row, attention: row.attention ?? 'none', summary: brief.summary || matter.description || '', doneCondition: brief.doneCondition,
