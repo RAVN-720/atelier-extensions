@@ -1,4 +1,4 @@
-import { getDb, assertStageAttemptCapability, isReleaseRole, RELEASE_ROLE_KEYS, releaseRoleNames, releaseRoleForVisit, ValidationError, deploymentActor, hasPendingAgentInteraction } from './host'
+import { getDb, assertStageAttemptCapability, isReleaseRole, RELEASE_ROLE_KEYS, releaseRoleNames, releaseRoleForVisit, ValidationError, deploymentActor, hasPendingAgentInteraction, releaseReportProse } from './host'
 import type { StageAttemptCapability } from '@atelier-main/stage-capability'
 import {
   releaseStore,
@@ -13,7 +13,6 @@ import { registerReleaseEvidence, recheckReleaseEvidence } from './release-evide
 import { enrollRelease, freshReleaseVersion, adoptReleaseEvidence, verifyRoundImages } from './release-provider-proof'
 import { recordReleaseMergeHandoff } from './release-merge-handoff'
 import { executeReleaseEffect } from './release-effects'
-import { releaseReportProse } from './release-report-body'
 import type { ObservationDecision, ReleaseRoundSubmission } from '@atelier-shared/release-lifecycle'
 
 type Input = StageAttemptCapability & { expectedGeneration: number }

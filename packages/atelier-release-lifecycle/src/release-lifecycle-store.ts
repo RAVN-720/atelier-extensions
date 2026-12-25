@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { ValidationError, isDeploymentProviderId, ReleaseInvariantError, ReleaseWait } from './host'
+import { getDb, text, key, repo, commit, timestamp, ValidationError, isDeploymentProviderId, ReleaseInvariantError, ReleaseWait } from './host'
 import type Database from 'better-sqlite3'
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
@@ -322,9 +322,6 @@ export function latchReleaseFailure(store: ReleaseLifecycleStore, error: unknown
 const fail = (message: string): never => {
   throw new ValidationError(message)
 }
-const text = (v: unknown, max = 4000): v is string =>
-  typeof v === 'string' && v.trim().length > 0 && v.length <= max && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(v)
-const key = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_.:-]{1,160}$/.test(v)
 const hash = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex')
 const bounded = (v: unknown, max = 262144) => {
   let s: string
@@ -370,32 +367,10 @@ function passingCriteriaCovered(resultJson: string | null, criteria: unknown): b
     return false
   return criteria.every((criterion) => result.checks.some((check) => check.name === criterion))
 }
-const timestamp = (v: unknown): number => {
-  if (
-    typeof v !== 'string' ||
-    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(v) ||
-    !Number.isFinite(Date.parse(v))
-  )
-    return fail('觀察時間須為有效的絕對 UTC 時間。')
-  const parsed = Date.parse(v)
-  const canonical = v.replace(
-    /(?:\.(\d{1,3}))?Z$/,
-    (_, fraction: string | undefined) => `.${(fraction ?? '').padEnd(3, '0')}Z`,
-  )
-  if (new Date(parsed).toISOString() !== canonical) return fail('觀察日期不存在。')
-  return parsed
-}
 const versions = (v: unknown): v is ReleaseVersionPart[] =>
   Array.isArray(v) &&
   v.length > 0 &&
-  v.every(
-    (p) =>
-      p &&
-      typeof p.canonicalRepo === 'string' &&
-      /^github\.com\/[a-z0-9_.-]+\/[a-z0-9_.-]+$/.test(p.canonicalRepo) &&
-      typeof p.commit === 'string' &&
-      /^[a-f0-9]{40}$/.test(p.commit),
-  ) &&
+  v.every((p) => p && repo(p.canonicalRepo) && commit(p.commit)) &&
   new Set(v.map((p) => p.canonicalRepo)).size === v.length
 const sameVersions = (a: ReleaseVersionPart[], b: ReleaseVersionPart[]) =>
   hash([...a].sort((x, y) => x.canonicalRepo.localeCompare(y.canonicalRepo))) ===
@@ -1138,14 +1113,16 @@ export class ReleaseLifecycleStore {
             .prepare(
               "SELECT result FROM release_rounds WHERE lifecycle_id=? AND slot_id<>? AND status='pass' AND (slot_id='initial' OR plan_revision=?)",
             )
-            .all(l.id, r.slot_id, l.plan_revision) as Array<{ result: string }>
+            .iterate(l.id, r.slot_id, l.plan_revision) as Iterable<{ result: string }>
           const sampleKey = (sample: ReleaseRoundSubmission) =>
             hash({
               evidenceIds: [...sample.evidenceIds].sort(),
               windowEvidence: sample.windowEvidence.normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase(),
             })
-          if (accepted.some((row) => sampleKey(JSON.parse(row.result)) === sampleKey(result)))
-            fail('相同樣本不能重複計為不同觀察時段；請提供各時段的獨立查驗證據。')
+          const submitted = sampleKey(result)
+          for (const row of accepted)
+            if (sampleKey(JSON.parse(row.result)) === submitted)
+              fail('相同樣本不能重複計為不同觀察時段；請提供各時段的獨立查驗證據。')
         }
         const proof = this.db
           .prepare("SELECT payload FROM release_proofs WHERE id=? AND lifecycle_id=? AND kind='version'")
@@ -1347,9 +1324,9 @@ export class ReleaseLifecycleStore {
     if (!this.confirmed(l.id, 'merged_notice')) return '修正通知尚未回讀確認。'
     const rounds = this.db
       .prepare(
-        "SELECT * FROM release_rounds WHERE lifecycle_id=? AND (slot_id='initial' OR plan_revision=?) AND status<>'superseded'",
+        "SELECT slot_id,status,result FROM release_rounds WHERE lifecycle_id=? AND (slot_id='initial' OR plan_revision=?) AND status<>'superseded'",
       )
-      .all(l.id, l.plan_revision) as Round[]
+      .iterate(l.id, l.plan_revision) as Iterable<Pick<Round, 'slot_id' | 'status' | 'result'>>
     const decision = JSON.parse(
       (
         this.db
@@ -1359,16 +1336,18 @@ export class ReleaseLifecycleStore {
         }
       ).decision,
     ) as ObservationDecision
-    if (rounds.length !== decision.slots.length + 1 || rounds.some((r) => r.status !== 'pass' || !r.result))
-      return '必要查驗尚未全部通過。'
+    // Preserve blocker priority even if an earlier pass has stale criteria.
+    const slots: string[] = []
+    let covered = true
     for (const round of rounds) {
-      const criteria =
-        round.slot_id === 'initial'
-          ? decision.criteria
-          : decision.slots.find((slot) => slot.slotId === round.slot_id)?.passCriteria
-      if (!passingCriteriaCovered(round.result, criteria))
-        return '已保存的查驗結果未涵蓋目前計畫的必要條件，需重新確認。'
+      if (round.status !== 'pass' || !round.result) return '必要查驗尚未全部通過。'
+      slots.push(round.slot_id)
+      const criteria = round.slot_id === 'initial' ? decision.criteria :
+        decision.slots.find(slot => slot.slotId === round.slot_id)?.passCriteria
+      if (covered && !passingCriteriaCovered(round.result, criteria)) covered = false
     }
+    if (slots.length !== decision.slots.length + 1) return '必要查驗尚未全部通過。'
+    if (!covered) return '已保存的查驗結果未涵蓋目前計畫的必要條件，需重新確認。'
 
     if (
       this.db
@@ -1378,8 +1357,8 @@ export class ReleaseLifecycleStore {
         .get(l.id)
     )
       return '仍有外部操作未確認。'
-    for (const r of rounds)
-      if (!this.confirmed(l.id, 'round_report', this.roundReportKey(taskId, r.slot_id))) return '查驗回報尚未確認。'
+    for (const slot of slots)
+      if (!this.confirmed(l.id, 'round_report', this.roundReportKey(taskId, slot))) return '查驗回報尚未確認。'
     return null
   }
   completionBlocker(taskId: string): string | null {
@@ -1535,8 +1514,16 @@ export class ReleaseLifecycleStore {
       .prepare(
         "SELECT slot_id,result,status FROM release_rounds WHERE lifecycle_id=? AND (slot_id='initial' OR plan_revision=?) ORDER BY slot_id",
       )
-      .all(l.id, l.plan_revision)
-    return hash(rows)
+      .iterate(l.id, l.plan_revision)
+    // Stream exactly JSON.stringify(rows), preserving column order and UTF-8 bytes.
+    const digest = createHash('sha256').update('[')
+    let first = true
+    for (const row of rows) {
+      if (!first) digest.update(',')
+      digest.update(JSON.stringify(row))
+      first = false
+    }
+    return digest.update(']').digest('hex')
   }
   private assertPlanMutable(l: Lifecycle): void {
     if (this.db.prepare("SELECT id FROM release_effects WHERE lifecycle_id=? AND state<>'confirmed'").get(l.id))
@@ -1552,13 +1539,19 @@ export class ReleaseLifecycleStore {
     if (e.kind === 'final_report') {
       const proofs = this.db
         .prepare("SELECT payload FROM release_proofs WHERE lifecycle_id=? AND kind='independent_review'")
-        .all(l.id) as Array<{ payload: string }>
-      if (
-        !proofs.some((row) => {
-          const proof = JSON.parse(row.payload)
-          return proof.planRevision === l.plan_revision && proof.roundDigest === this.roundDigest(l)
-        })
-      )
+        .iterate(l.id) as Iterable<{ payload: string }>
+      let digest: string | undefined
+      let reviewed = false
+      for (const row of proofs) {
+        const proof = JSON.parse(row.payload)
+        if (proof.planRevision !== l.plan_revision) continue
+        digest ??= this.roundDigest(l)
+        if (proof.roundDigest === digest) {
+          reviewed = true
+          break
+        }
+      }
+      if (!reviewed)
         return '尚未完成本次計畫與結果的獨立收尾驗證。'
     }
     if (e.kind === 'final_report' || e.kind === 'complete_issue') {
@@ -1587,8 +1580,14 @@ export class ReleaseLifecycleStore {
         .prepare(
           "SELECT slot_id,status,result FROM release_rounds WHERE lifecycle_id=? AND (slot_id='initial' OR plan_revision=?)",
         )
-        .all(l.id, l.plan_revision) as Array<{ slot_id: string; status: string; result: string | null }>
-      const r = rounds.find((round) => round.result && this.roundReportKey(l.task_id, round.slot_id) === e.logical_key)
+        .iterate(l.id, l.plan_revision) as Iterable<{ slot_id: string; status: string; result: string | null }>
+      let r: { status: string } | undefined
+      for (const round of rounds) {
+        if (round.result && this.roundReportKey(l.task_id, round.slot_id) === e.logical_key) {
+          r = round
+          break
+        }
+      }
       if (!r || !['pass', 'fail', 'blocked'].includes(r.status) || !this.confirmed(l.id, 'merged_notice'))
         return '查驗結果或修正通知尚未確認。'
     }
@@ -1813,4 +1812,8 @@ export class ReleaseLifecycleStore {
       observation: this.readyForRound(taskId, 'observation'),
     }
   }
+}
+
+export function getReleaseLifecycleStore(): ReleaseLifecycleStore {
+  return new ReleaseLifecycleStore(getDb().$client)
 }

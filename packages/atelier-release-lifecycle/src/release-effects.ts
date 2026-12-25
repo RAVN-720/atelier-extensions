@@ -1,11 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { getDb, releaseTrackerProvider, loadProjectEnvironment, ReleaseRemoteError, ReleaseTrackerUnavailable, ValidationError } from './host'
+import { getDb, releaseTrackerProvider, loadProjectEnvironment, ReleaseRemoteError, ReleaseTrackerUnavailable, ValidationError, releaseEvidenceEmbed, releaseIssueLinks, releaseTrackerId, releaseTrackerKey } from './host'
 import { readFileSync } from 'node:fs'
 import type { ReleaseTrackerClient, ReleaseTrackerScope } from '@atelier/extension-sdk'
 import { recheckReleaseEvidence } from './release-evidence'
 import { ReleaseInvariantError, ReleaseLifecycleStore, ReleaseWait, latchReleaseFailure } from './release-lifecycle-store'
-import { releaseEvidenceEmbed } from './release-report-body'
-import { releaseIssueLinks, releaseTrackerId, releaseTrackerKey } from './release-tracker-source'
 import type { ReleaseEffectKind, ReleaseSubject } from '@atelier-shared/release-lifecycle'
 
 interface EffectInput {

@@ -3,8 +3,7 @@ import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { getDb, agentDir, ValidationError, ReleaseInvariantError, deploymentActor, decodeImageBytes, decodeImageFormat,
   readVerifiedEvidence, evidenceText as text, retainedEvidenceBytes as retainedBytes, failEvidence as fail, EVIDENCE_MAX_BYTES as MAX_BYTES } from './host'
-import { latchReleaseFailure } from './release-lifecycle-store'
-import { getReleaseLifecycleStore } from './release-lifecycle'
+import { getReleaseLifecycleStore, latchReleaseFailure } from './release-lifecycle-store'
 import type { ReleaseEvidenceReceipt, ReleaseEvidenceView } from '@atelier-shared/release-evidence'
 
 let activeDecodes = 0

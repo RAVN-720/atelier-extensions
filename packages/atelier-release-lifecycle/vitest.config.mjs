@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -10,6 +11,12 @@ export default {
   root: extensionRoot,
   resolve: {
     alias: [
+      // Newer core checkouts expose these migrations from the Rust schema bridge.
+      ...['release-evidence', 'release-lifecycle', 'release-runtime'].map(name => {
+        const legacy = resolve(coreRoot, 'src/main/db/' + name + '.ts')
+        return { find: '@atelier-main/db/' + name,
+          replacement: existsSync(legacy) ? legacy : resolve(coreRoot, 'src/main/db/rust-schema.ts') }
+      }),
       { find: '@atelier-main', replacement: resolve(coreRoot, 'src/main') },
       { find: '@atelier-shared', replacement: resolve(coreRoot, 'src/shared') },
       { find: '@atelier-test', replacement: resolve(coreRoot, 'src/test') },
