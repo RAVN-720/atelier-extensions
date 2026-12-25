@@ -53,3 +53,5 @@ Rust checks project ambiguity, host timeout bounds, review times and wake
 backoff. Owner sweeps check only the first row beyond the rotation threshold
 and count distinct automatic wakes only up to the daily allowance. The host
 retains opt-in checks, owner creation, admission and wake settlement.
+
+Run sh rust/panel.sh after editing rust/panel.rs to regenerate the browser labels, active status rules and rate display plans. Run the usual catalog generator for translated text.
