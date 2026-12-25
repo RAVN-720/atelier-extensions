@@ -3,8 +3,8 @@
  * estimates and due windows, and estimate learning. Pure and shared by
  * the daemon and clients. Reference: docs/timeboxing.md.
  */
-import type { ClassSource, FragmentDue, WorkClass, RepeatRule, Weekday } from './contracts/timebox'
-import { addDays, isTimeboxDate, weekdayName } from './timebox-time'
+import type { NewItem, ClassSource, FragmentDue, WorkClass, RepeatRule, Weekday } from './contracts/timebox'
+import { addDays, isTimeboxDate, weekdayName, weekdayOf } from './timebox-time'
 
 import { wasm } from './timebox-wasm.json'
 
@@ -343,4 +343,95 @@ export function parseTimeboxReport(text: string): TimeboxReport | null {
   if (value === 2) return { kind: 'insert', minutes: engine.minutes(), title: output() || null }
   if (value === 3 || value === 4) return { kind: value === 3 ? 'delay' : 'extend', minutes: engine.minutes() }
   return null
+}
+
+export type GuessField = 'title' | 'estimateMinutes' | 'priority' | 'deadline' | 'complexity' | 'fixedStart' | 'repeat'
+
+export interface ItemGuess {
+  item: NewItem
+  /** Fields the sentence set; the rest are defaults. */
+  read: GuessField[]
+}
+
+/** 60 分、中、今天內、中、自動排、不重複. */
+export const NEW_ITEM_DEFAULTS: Readonly<Omit<NewItem, 'title'>> = Object.freeze({
+  estimateMinutes: 60, priority: 'normal', deadline: { kind: 'today' as const }, complexity: 'medium', fixedStart: null, repeat: null
+})
+
+export const GUESS_TEXT_MAX = 200
+export const ITEM_TITLE_MAX = 120
+export const ITEM_MINUTES_MIN = 5
+export const ITEM_MINUTES_MAX = 600
+
+const NUM = '(\\d{1,2}|[一二兩两三四五六七八九十]{1,3})'
+const PERIOD = '(?:(上午|早上|中午|下午|晚上|傍晚)\\s*)?'
+/** 「5 點」「5點半」「9 點 15 分」「17:00」, with an optional period word before it. */
+const CLOCK = `${PERIOD}${NUM}\\s*(?::(\\d{2})|點(?!點|兒)\\s*(?:(半)|(\\d{1,2}|[一二三四五六七八九十]{1,3})\\s*分(?!鐘)|(\\d{1,2})(?!\\s*(?:分鐘|小時|鐘頭|h|m)))?(?:鐘)?)`
+/** Duration phrases, for trimming them off a title's edges once parseDuration has read them. */
+const DURATION_NUMBER = '(?:\\d+(?:\\.\\d+)?|[零〇一二兩两三四五六七八九十]{1,3})'
+const DURATION_PHRASE = new RegExp(`${DURATION_NUMBER}\\s*個?半?\\s*(?:小時|鐘頭)半?|半\\s*個?\\s*(?:小時|鐘頭)|${DURATION_NUMBER}\\s*(?:hours?|hrs?|h|分鐘|分|minutes?|mins?|m)(?![a-z])`, 'gi')
+const BEFORE = '\\s*(?:之|以)?前'
+const WEEKDAY_CHARS = '一二三四五六日天'
+
+// Keep the host regex grammar, including its negative lookaheads. Rust owns
+// span precedence, capture interpretation, duration masking and title bounds.
+const composerPatterns = [
+  new RegExp(`每\\s*${NUM}?\\s*個?\\s*月\\s*(?:${NUM}\\s*[號日])?`, 'g'),
+  new RegExp(`每\\s*${NUM}?\\s*個?\\s*(?:週|周|星期|禮拜)\\s*([${WEEKDAY_CHARS}](?:\\s*[、,和跟及]?\\s*[${WEEKDAY_CHARS}])*)?`, 'g'),
+  /(?:每\s*個?\s*)?(?:工作日|平日)/g,
+  new RegExp(`每\\s*${NUM}?\\s*個?\\s*[天日]`, 'g'),
+  /(?:上午|中午)(?:之|以)?前/g,
+  new RegExp(`${CLOCK}${BEFORE}`, 'g'),
+  /今天(?:之?內|以?前)?|今日/g,
+  /明天|明日/g,
+  new RegExp(CLOCK, 'g'),
+  DURATION_PHRASE,
+  /不急|不趕|有空再|有空的時候|不重要|慢慢來/g,
+  /緊急|急件|很急|急|重要|優先/g
+].map(pattern => new RegExp(pattern.source, pattern.flags + 'd'))
+
+export function guessNewItem(input: string, options: { date?: string } = {}): ItemGuess {
+  const display = input.replace(/\s+/g, ' ').trim()
+  const text = normalizeReport(display)
+  const rows: number[] = []
+  for (const [kind, pattern] of composerPatterns.entries()) {
+    for (const match of text.matchAll(pattern)) {
+      rows.push(kind)
+      for (let i = 0; i <= 6; i++) {
+        const span = match.indices![i]
+        rows.push(span?.[0] ?? 0, span?.[1] ?? 0)
+      }
+    }
+  }
+  const date = options.date
+  const [from, to, minutes, priority, due, minute, fixed, freq, interval, monthDay, mask] =
+    schedule(10, 3 + text.length + rows.length, data => {
+      data[0] = text.length
+      data[1] = date ? Number(date.slice(8)) : 0
+      data[2] = date ? 1 : 0
+      for (let i = 0; i < text.length; i++) data[i + 3] = text.charCodeAt(i)
+      data.set(rows, 3 + text.length)
+    })
+  const read: GuessField[] = []
+  const item: NewItem = {
+    title: to ? display.slice(from, to) : display.slice(0, ITEM_TITLE_MAX),
+    ...NEW_ITEM_DEFAULTS, deadline: { ...NEW_ITEM_DEFAULTS.deadline },
+  }
+  if (to) read.push('title')
+  if (minutes) { item.estimateMinutes = minutes; read.push('estimateMinutes') }
+  if (priority) { item.priority = priority === 1 ? 'low' : 'high'; read.push('priority') }
+  if (due) {
+    item.deadline = due === 1 ? { kind: 'time', minute } : { kind: due === 2 ? 'today' : 'tomorrow' }
+    read.push('deadline')
+  }
+  if (fixed >= 0) { item.fixedStart = fixed; read.push('fixedStart') }
+  if (freq) {
+    const ends = { kind: 'never' } as const
+    const days: Weekday[] = [0,1,2,3,4,5,6]
+    item.repeat = freq === 1 ? { freq: 'monthly', interval, monthDay, ends }
+      : freq === 2 ? { freq: 'weekly', interval, weekdays: mask < 0 ? [weekdayOf(date!)] : days.filter(d => mask & (1 << d)), ends }
+      : { freq: 'daily', interval, ends }
+    read.push('repeat')
+  }
+  return { item, read }
 }

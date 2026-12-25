@@ -7,8 +7,8 @@ import type {
 import { computeTimeboxNow, activeBlock, blockStartedAt, earlyGap, isWorkBlock, newPlanBlock, placeDay, type FocusLabels, type PlanBlock } from '../shared/timebox-placement'
 import { buildReplan, displayTitle, ReplanError } from '../../rust/replan.mjs'
 import { EditError, planEdit, RESIZE_MIN_MINUTES, RESIZE_STEP } from '../../rust/edit.mjs'
-import { GUESS_TEXT_MAX, guessNewItem, ITEM_MINUTES_MAX, ITEM_MINUTES_MIN, ITEM_TITLE_MAX } from '../shared/timebox-guess'
 import {
+  GUESS_TEXT_MAX, guessNewItem, ITEM_MINUTES_MAX, ITEM_MINUTES_MIN, ITEM_TITLE_MAX,
   parseTimeboxReport, REPORT_MAX_MINUTES, type TimeboxReport,
   checkRepeatRule, nextOccurrence, occursOn, remainingRule, repeatLabel,
   askAgain, KIND_OVERRIDE_MIN, classifyWork, CLASS_REASONS, defaultFocusEstimate, FRAGMENT_ESTIMATES, fragmentKindKey,
