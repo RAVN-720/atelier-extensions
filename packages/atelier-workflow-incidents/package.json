@@ -3,7 +3,7 @@
   "displayName": "Workflow Incident Detection",
   "displayNames": {"zh-TW": "流程異常偵測", "en": "Workflow Incident Detection"},
   "tags": ["workflow", "incidents"],
-  "version": "1.2.2",
+  "version": "1.2.3",
   "private": true,
   "description": "Optional workflow incident detector for Atelier: native rollout discovery, evidence decoding and Jev assessment into Owner signals.",
   "main": "./index.cjs",
@@ -21,7 +21,7 @@
     "scripts"
   ],
   "scripts": {
-    "build": "esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=index.cjs",
+    "build": "shasum -a 256 -c rust/judge.sha256 && esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=index.cjs",
     "prepack": "npm run build",
     "test:integration": "vitest run --config vitest.integration.config.mts"
   },

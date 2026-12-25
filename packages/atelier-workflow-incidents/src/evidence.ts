@@ -1,3 +1,4 @@
+import { appendEvidence } from './assessment'
 import type { WorkflowIncidentHost } from '@atelier-main/workflow-incident-host'
 import type { IncidentEnd } from '@atelier-main/workflow-incident-types'
 import { NATIVE_INCIDENT_SCOPE_VERSION, type createNativeScope } from './scope'
@@ -27,9 +28,10 @@ export function createIncidentDecoder(host: WorkflowIncidentHost, scope: ReturnT
   const text = (v: unknown) => typeof v === 'string' ? v : ''
 
   function append(cursor: IncidentCursor, value: string) {
-    const joined = cursor.current + '\n' + redactIncidentText(value)
-    if (joined.length > 24000) cursor.incomplete = true
-    cursor.current = joined.slice(-24000)
+    const updated = appendEvidence(cursor.current, redactIncidentText(value))
+    if (updated.clipped) cursor.incomplete = true
+    cursor.current = updated.value
+
   }
 
   /** Explicit terminal records only. No "idle for N minutes" inference. */
@@ -77,7 +79,7 @@ export function createIncidentDecoder(host: WorkflowIncidentHost, scope: ReturnT
     const evidence = `${cursor.history ? `Earlier session context (bounded):\n${cursor.history}\n` : ''}Current execution:\n${cursor.current}`
     const end: IncidentEnd = { id: `codex:${context.host}:${cursor.sessionId}:${turnId}`, host: context.host, source: 'codex', sessionId: cursor.sessionId,
       turnId, endedAt, outcome: text(p.type), locator: context.path, evidence, incomplete: cursor.incomplete, providerRateLimited: cursor.providerRateLimited }
-    cursor.history = (cursor.history + '\n' + cursor.current).slice(-8000)
+    cursor.history = appendEvidence(cursor.history, cursor.current, true).value
     cursor.current = ''; cursor.turnId = null
     return !cursor.excluded && endedAt >= context.since ? end : null
   }
