@@ -8,6 +8,13 @@ macro_rules! attention_columns { () => { r#"
     AND (p.seen_at IS NULL OR n.created_at > p.seen_at)) AS noticeUnread,
   p.status = 'active' AND EXISTS (SELECT 1 FROM (SELECT i.created_at, i.status FROM agent_interactions i JOIN conversations c ON c.id = i.conversation_id
   WHERE c.project_id = p.id AND i.request_key LIKE '%:matter-close') q WHERE p.seen_at IS NULL OR q.created_at > p.seen_at) AS questionUnread"# }; }
+macro_rules! summary { () => { concat!(r#"SELECT p.id AS projectId, p.name AS title, p.directory, p.status,
+    p.closed_at AS closedAt, p.created_at AS createdAt, s.id AS scheduleId, s.enabled,
+    s.last_conversation_id AS conversationId, s.next_run_at AS nextCheckAt, s.next_reason AS nextReason,
+    "#, attention_columns!(), r#"
+    FROM projects p LEFT JOIN agent_schedules s ON s.id = (
+      SELECT id FROM agent_schedules WHERE project_id = p.id AND workflow_id IS NULL ORDER BY created_at LIMIT 1
+    ) WHERE p.kind = 'matter'"#) }; }
 const TEXT: &[&str] = &[
     columns!(),
     attention_columns!(),
@@ -43,6 +50,14 @@ Reply in 1–2 Traditional Chinese sentences: what you checked and when the next
     r#"fallback: the monitor run ended without matter.scheduleNext; re-armed at +24 h"#,
     r#"matter-close"#,
     r#"matters-off"#,
+    r#"CREATE TABLE IF NOT EXISTS matter_notices (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, conversation_id TEXT NOT NULL, turn_id TEXT NOT NULL,
+    title TEXT NOT NULL, message TEXT NOT NULL, created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_matter_notices_turn ON matter_notices(turn_id, created_at)"#,
+    concat!(summary!(), " AND p.id = ?"),
+    concat!(summary!(), "  ORDER BY p.created_at DESC"),
+    concat!(summary!(), " AND p.status = ? ORDER BY p.created_at DESC"),
 ];
 #[no_mangle]
 pub extern "C" fn text_ptr(index: usize) -> *const u8 {

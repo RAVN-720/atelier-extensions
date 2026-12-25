@@ -99,7 +99,8 @@ export interface MatterStore {
 export interface StoreBinding {
   createMatterStore(host: MatterReadHost): MatterStore
   MATTER_CLOSE_KEY: 'matter-close'
-  ATTENTION_COLUMNS: string
+  summarySql(mode: 0 | 1 | 2): string
+  matterSlug(title: string): string
   matterTimestamp(at: number, zone?: string): string
   appendMatterLog(directory: string | null, at: number, lines: string[], marker?: Exclude<import('./contracts').MatterTimelineKind, 'check' | 'notified'>): void
   lastMatterLogLine(directory: string | null): string | null

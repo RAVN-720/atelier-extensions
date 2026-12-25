@@ -11,4 +11,5 @@ sed "s|__WASM__|$(base64 < "$tmp/policy.wasm" | tr -d '\n')|" rust/rules.cjs > d
 cp rust/log.cjs dist/matter-log.js
 cp rust/store.cjs dist/matter-store.js
 cp rust/settings.cjs dist/settings.js
-shasum -a 256 rust/store.rs rust/store.cjs rust/settings.cjs dist/matter-store.js dist/settings.js rust/log.cjs dist/matter-log.js rust/build.sh rust/policy.rs rust/log.rs rust/timeline.rs rust/rules.cjs dist/rules.js > rust/policy.sha256
+cp rust/service.cjs dist/index.js
+shasum -a 256 rust/service.cjs dist/index.js rust/store.rs rust/store.cjs rust/settings.cjs dist/matter-store.js dist/settings.js rust/log.cjs dist/matter-log.js rust/build.sh rust/policy.rs rust/log.rs rust/timeline.rs rust/rules.cjs dist/rules.js > rust/policy.sha256

@@ -368,3 +368,33 @@ test('store projections consume cursors synchronously and close on row errors', 
   assert.deepEqual(oldHost.matterNextChecks(), new Map([['p', 0]]))
   assert.deepEqual(oldHost.matterAttention(), new Map([['p', { closeOpen: false, unread: true }]]))
 })
+
+test('summary cursors close before log reads and on projection failure', t => {
+  let open = false, fail = false, closed = 0, openedDuringQuery = false
+  const fs = require('node:fs')
+  const probe = t.mock.method(fs, 'openSync', () => {
+    openedDuringQuery ||= open
+    throw new Error('fixture log missing')
+  })
+  const service = createMatterService({
+    database: () => ({ prepare: () => ({
+      *iterate(...values) {
+        assert.deepEqual(values, ['active'])
+        open = true
+        try {
+          yield { projectId: 'a', directory: 'fixture', status: 'active' }
+          if (fail) yield { get status() { throw new Error('projection failed') } }
+        } finally { open = false; closed++ }
+      },
+      all() { throw new Error('unexpected materialization') }
+    }) })
+  })
+  assert.equal(service.listMatters({ status: 'active' })[0].lastLogLine, null)
+  assert.equal(closed, 1)
+  assert.equal(probe.mock.callCount(), 1)
+  assert.equal(openedDuringQuery, false)
+  fail = true
+  assert.throws(() => service.listMatters({ status: 'active' }), /projection failed/)
+  assert.equal(closed, 2)
+  assert.equal(probe.mock.callCount(), 1)
+})
