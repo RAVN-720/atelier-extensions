@@ -145,7 +145,7 @@ ${task.slice(0, 8e3)}` : "");
 }
 
 // src/judge-wasm.json
-var wasm = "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";
+var wasm = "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IQkgC0EBaiELDAILIAdBH3EhCCAJQYGAhIAAai0AAEE/cUEGdCAJQYKAhIAAai0AAEE/cXIhBQJAAkAgB0FwTw0AIAUgCEEMdHIhByAJQQNqIQkMAQsgBUEGdCAJQYOAhIAAai0AAEE/cXIgCEESdEGAgPAAcXIhByAJQQRqIQkLIAdBgIAESQ0AIAdB/wdxQYC4f3IhCgsgC0EBaiELDAALCyACQYDAAGokgICAgAAgAAsGAEHQjAELNABBAEF/IABBAWoiAEF/IAAbIgAgAWoiASABIABJGyIAQcA+QcC7ASACG2siAiACIABLGwsIAEG0g4SAAAsFAEHqAQtDAQF/QQAgA71C////////////AINC//////////f/AFUgAEEBc3IiAGsiBSAFQQFBAkEBIAMgBGYbIAIbIAAbIAEbC3YBAn9BACEBAkACQCAAQRRLDQAgAEEDdCIAKAKMgoSAACECAkACQCAAKAKQgoSAAEF8ag4IAAICAgICAQMCCyACKAAAQfTK4aMHRg8LIAJB9IGEgABBChCLgICAAEUhAQsgAQ8LIAJB/oGEgABBCxCLgICAAEULSgEDf0EAIQMCQCACRQ0AAkADQCAALQAAIgQgAS0AACIFRw0BIABBAWohACABQQFqIQEgAkF/aiICRQ0CDAALCyAEIAVrIQMLIAMLC6cFAQBBgIAEC54FCuKApltldmlkZW5jZSBjbGlwcGVkIHRvIGZpdCB0aGUganVkZ2UgcmVxdWVzdF3igKYKc2Vzc2lvbl9tZXRhZXZlbnRfbXNncmVzcG9uc2VfaXRlbWVycm9ydGFza19zdGFydGVkdHVybl9mYWlsZWR0YXNrX2NvbXBsZXRldHVybl9hYm9ydGVkbWVzc2FnZWl0ZW1fY29tcGxldGVkdXNlcmFzc2lzdGFudGFuYWx5c2lzQ29tbWFuZEV4ZWN1dGlvbmNvbW1hbmRFeGVjdXRpb25NY3BUb29sQ2FsbG1jcFRvb2xDYWxsZmFpbGVkdGV4dGlucHV0X3RleHRvdXRwdXRfdGV4dAAAADMAAQAMAAAAPwABAAkAAABIAAEADQAAAFUAAQAFAAAAWgABAAwAAABmAAEACwAAAHEAAQANAAAAfgABAAwAAACKAAEABwAAAJEAAQAOAAAAnwABAAQAAACjAAEACQAAAKwAAQAIAAAAtAABABAAAADEAAEAEAAAANQAAQALAAAA3wABAAsAAADqAAEABgAAAPAAAQAEAAAA9AABAAoAAAD+AAEACwAAAHNlc3Npb25fbWV0YSBldmVudF9tc2cgcmVzcG9uc2VfaXRlbSBlcnJvciB0YXNrX3N0YXJ0ZWQgdHVybl9mYWlsZWQgdGFza19jb21wbGV0ZSB0dXJuX2Fib3J0ZWQgbWVzc2FnZSBpdGVtX2NvbXBsZXRlZCB1c2VyIGFzc2lzdGFudCBhbmFseXNpcyBDb21tYW5kRXhlY3V0aW9uIGNvbW1hbmRFeGVjdXRpb24gTWNwVG9vbENhbGwgbWNwVG9vbENhbGwgZmFpbGVkIHRleHQgaW5wdXRfdGV4dCBvdXRwdXRfdGV4dA==";
 
 // src/assessment.ts
 var import_node_crypto = require("node:crypto");
@@ -310,6 +310,13 @@ var kernel = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, "
     }
   }
 }).exports;
+var tags = Buffer.from(kernel.memory.buffer, kernel.tags(), kernel.tags_len()).toString("ascii").split(" ");
+var incidentPolicy = {
+  tag: (value) => typeof value === "string" ? tags.indexOf(value) : -1,
+  action: kernel.event_action,
+  visible: kernel.visible_tag,
+  terminal: kernel.terminal
+};
 var JUDGE_TOKEN_BUDGET = kernel.request_budget();
 var CANDIDATE_FIELD_CHARS = 600;
 function measure(text, budget) {
@@ -392,6 +399,11 @@ function appendEvidence(previous, incoming, history = false) {
   return { value: Buffer.from(tail, "utf16le").toString("utf16le"), clipped: true };
 }
 
+// src/native.ts
+var import_node_fs2 = require("node:fs");
+var import_promises = require("node:fs/promises");
+var import_node_path2 = require("node:path");
+
 // src/scope.ts
 var import_node_fs = require("node:fs");
 var import_node_path = require("node:path");
@@ -448,12 +460,13 @@ function createNativeScope(dataPath) {
   return { nativeMetadataScope, readNativeIncidentScope, nativeIncidentExclusion };
 }
 
-// src/evidence.ts
+// src/native.ts
 var newIncidentCursor = (identity) => ({ offset: 0, identity, sessionId: null, turnId: null, history: "", current: "", incomplete: false });
 function createIncidentDecoder(host, scope) {
   const { redactIncidentText } = host.provenance;
   const { isProviderRateLimit } = host.policy;
   const { nativeMetadataScope } = scope;
+  const { tag, action, visible, terminal } = incidentPolicy;
   const record = (v) => v !== null && typeof v === "object" && !Array.isArray(v) ? v : {};
   const text = (v) => typeof v === "string" ? v : "";
   function append(cursor, value) {
@@ -463,7 +476,9 @@ function createIncidentDecoder(host, scope) {
   }
   function consumeIncidentEvent(cursor, event, context) {
     const e = record(event), p = record(e.payload);
-    if (e.type === "session_meta") {
+    const item = record(p.item), code = item.exit_code ?? item.exitCode;
+    const flags = action(tag(e.type), tag(p.type), tag(p.role), tag(p.channel), tag(item.type), tag(item.status), typeof code === "number" && code !== 0);
+    if (flags & 1 /* Metadata */) {
       const scope2 = nativeMetadataScope(p);
       cursor.sessionId = scope2.sessionId;
       cursor.sourceCwd = scope2.cwd;
@@ -471,36 +486,35 @@ function createIncidentDecoder(host, scope) {
       cursor.excluded = scope2.excluded;
       return null;
     }
-    if (e.type === "event_msg" && p.type === "task_started") {
+    if (flags & 2 /* Start */) {
       cursor.turnId = text(p.turn_id) || null;
       cursor.current = "";
       cursor.incomplete = false;
       cursor.providerRateLimited = false;
     }
-    if (e.type === "event_msg" && ["error", "turn_failed"].includes(text(p.type)) || e.type === "error") {
+    if (flags & 4 /* Failure */) {
       const envelope = e.type === "error" ? e : p, failure = record(envelope.error);
       if (isProviderRateLimit(text(failure.message) || text(envelope.message) || text(envelope.error))) cursor.providerRateLimited = true;
     }
-    if (e.type === "response_item" && p.type === "message" && ["user", "assistant"].includes(text(p.role)) && p.channel !== "analysis") {
-      const body = (Array.isArray(p.content) ? p.content : []).map(record).filter((b) => ["text", "input_text", "output_text"].includes(text(b.type))).map((b) => text(b.text)).join("\n");
+    if (flags & 8 /* Message */) {
+      let body = "", separator = "";
+      if (Array.isArray(p.content)) for (const raw of p.content) {
+        const part = record(raw);
+        if (visible(tag(part.type))) {
+          body += separator + text(part.text);
+          separator = "\n";
+        }
+      }
       if (body && !body.startsWith("# AGENTS.md instructions") && !body.startsWith("<environment_context>")) append(cursor, `${p.role}: ${body}`);
     }
-    if (e.type === "event_msg" && p.type === "item_completed") {
-      const item = record(p.item);
-      if (["CommandExecution", "commandExecution"].includes(text(item.type))) {
-        const code = item.exit_code ?? item.exitCode;
-        if (typeof code === "number" && code !== 0) append(cursor, `Tool outcome: command exit=${code}; status=${text(item.status)}. Inspect source locator for details; arguments/output intentionally omitted.`);
-      }
-      if (["McpToolCall", "mcpToolCall"].includes(text(item.type)) && ["failed", "error"].includes(text(item.status))) append(cursor, "Tool outcome: MCP call failed; inspect source locator.");
-    }
-    if (e.type !== "event_msg" || !["task_complete", "turn_aborted", "turn_failed"].includes(text(p.type))) return null;
+    if (flags & 16 /* Command */) append(cursor, `Tool outcome: command exit=${code}; status=${text(item.status)}. Inspect source locator for details; arguments/output intentionally omitted.`);
+    if (flags & 32 /* Mcp */) append(cursor, "Tool outcome: MCP call failed; inspect source locator.");
+    if (!(flags & 64 /* End */)) return null;
     const turnId = text(p.turn_id) || cursor.turnId;
     const endedAt = Date.parse(text(e.timestamp));
-    if (!turnId || !cursor.sessionId || !Number.isFinite(endedAt)) {
-      cursor.incomplete = true;
-      return null;
-    }
-    if (cursor.turnId && cursor.turnId !== turnId) return null;
+    const result = terminal(!!(turnId && cursor.sessionId), !!cursor.turnId && cursor.turnId !== turnId, !!cursor.excluded, endedAt, context.since);
+    if (result < 0) cursor.incomplete = true;
+    if (result <= 0 || !turnId || !cursor.sessionId) return null;
     const final = text(p.last_agent_message);
     if (final && !cursor.current.includes(final)) append(cursor, `final: ${final}`);
     const evidence = `${cursor.history ? `Earlier session context (bounded):
@@ -523,15 +537,10 @@ ${cursor.current}`;
     cursor.history = appendEvidence(cursor.history, cursor.current, true).value;
     cursor.current = "";
     cursor.turnId = null;
-    return !cursor.excluded && endedAt >= context.since ? end : null;
+    return result === 2 ? end : null;
   }
   return consumeIncidentEvent;
 }
-
-// src/native.ts
-var import_node_fs2 = require("node:fs");
-var import_promises = require("node:fs/promises");
-var import_node_path2 = require("node:path");
 function createNativeDiscovery(host, scope, consumeIncidentEvent) {
   const { enqueueIncidentEnd, incidentState, saveIncidentState, isIncidentSession } = host.store;
   const { workflowSettings, workflowMayRun } = host.policy;
@@ -541,6 +550,9 @@ function createNativeDiscovery(host, scope, consumeIncidentEvent) {
     const generation = workflowSettings(db, host2).generation;
     const active2 = () => workflowMayRun(db, host2, generation);
     const paths = [], issues = [], seen = /* @__PURE__ */ new Set();
+    const issue = (reason) => {
+      if (issues.length < 30) issues.push(reason);
+    };
     async function walk(path) {
       for (const entry of await (0, import_promises.readdir)(path, { withFileTypes: true })) {
         if (!active2()) return;
@@ -557,7 +569,7 @@ function createNativeDiscovery(host, scope, consumeIncidentEvent) {
           await walk(path);
         }
       } catch {
-        issues.push(`Source unavailable: ${root}`);
+        issue(`Source unavailable: ${root}`);
       }
     }
     let processed = 0, pending = 0;
@@ -583,7 +595,7 @@ function createNativeDiscovery(host, scope, consumeIncidentEvent) {
             cursor.sourceCwd = scope2.cwd;
             cursor.scopeVersion = NATIVE_INCIDENT_SCOPE_VERSION;
             saveIncidentState(db, key, cursor);
-          } else issues.push(`Source scope metadata unavailable: ${path}`);
+          } else issue(`Source scope metadata unavailable: ${path}`);
           processed++;
           saveIncidentState(db, `native-position:${host2}`, path);
         }
@@ -597,7 +609,7 @@ function createNativeDiscovery(host, scope, consumeIncidentEvent) {
         try {
           const opened = await file.stat();
           if (`${opened.dev}:${opened.ino}` !== identity) {
-            issues.push("Source changed while opening");
+            issue("Source changed while opening");
             continue;
           }
           bytes = Buffer.alloc(Math.min(READ_BYTES, info.size - cursor.offset));
@@ -607,51 +619,54 @@ function createNativeDiscovery(host, scope, consumeIncidentEvent) {
           await file.close();
         }
         if (!active2()) break;
-        const ends = [];
-        let consumed = 0, start = 0;
-        for (; ; ) {
-          const newline = bytes.indexOf(10, start);
-          if (newline < 0) break;
-          const line = bytes.subarray(start, newline).toString("utf8");
-          if (cursor.droppingLine) {
-            cursor.droppingLine = false;
-            cursor.incomplete = true;
-          } else {
+        let consumed = 0;
+        const nextEnd = () => {
+          for (; ; ) {
+            const newline = bytes.indexOf(10, consumed);
+            if (newline < 0) return null;
+            const start = consumed;
+            consumed = newline + 1;
+            if (cursor.droppingLine) {
+              cursor.droppingLine = false;
+              cursor.incomplete = true;
+              continue;
+            }
+            let end;
             try {
-              const end = consumeIncidentEvent(cursor, JSON.parse(line), { host: host2, path, since });
-              if (end) ends.push(end);
+              end = consumeIncidentEvent(cursor, JSON.parse(bytes.toString("utf8", start, newline)), { host: host2, path, since });
             } catch {
               cursor.incomplete = true;
+              continue;
             }
+            if (end) return end;
           }
-          consumed = newline + 1;
-          start = consumed;
-        }
-        if (!consumed && bytes.length === READ_BYTES) {
-          consumed = bytes.length;
-          cursor.droppingLine = true;
-          cursor.incomplete = true;
-          issues.push("Oversize source line omitted");
-        }
-        cursor.offset += consumed;
+        };
+        const first = nextEnd();
         db.transaction(() => {
           if (!active2()) return;
-          for (const end of ends) {
+          for (let end = first; end; end = nextEnd()) {
             if (end.sessionId && workflowSettings(db, host2).excludedSessionIds.includes(end.sessionId)) continue;
             if (isIncidentSession(db, end.sessionId)) continue;
             if (db.prepare("SELECT 1 FROM chat_turns WHERE session_id=? LIMIT 1").get(end.sessionId)) continue;
             if (db.prepare("SELECT 1 FROM task_stage_records WHERE session_id=? LIMIT 1").get(end.sessionId)) continue;
             enqueueIncidentEnd(db, end);
           }
+          if (!consumed && bytes.length === READ_BYTES) {
+            consumed = bytes.length;
+            cursor.droppingLine = true;
+            cursor.incomplete = true;
+            issue("Oversize source line omitted");
+          }
+          cursor.offset += consumed;
           saveIncidentState(db, key, cursor);
           saveIncidentState(db, `native-position:${host2}`, path);
         })();
         processed++;
       } catch {
-        issues.push(`Could not inspect source: ${path}`);
+        issue(`Could not inspect source: ${path}`);
       }
     }
-    return { processed, pending, issues: issues.slice(0, 30), checkedAt: Date.now() };
+    return { processed, pending, issues, checkedAt: Date.now() };
   }
   return discoverNativeIncidentEnds;
 }

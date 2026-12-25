@@ -9,7 +9,7 @@ exports.createMatterStore = createMatterStore;
 const node_fs_1 = require("node:fs");
 const node_path_1 = require("node:path");
 const { MATTER_FALLBACK_DELAY_MS } = require('../dist/rules.js');
-const matter_log_1 = require("./matter-log");
+const { matterLogMarker } = require('../dist/matter-log.js');
 const settings_1 = require("./settings");
 /**
  * Matter storage and projections used by the host scheduler and its chat rail.
@@ -28,7 +28,7 @@ function appendMatterLog(directory, at, lines, marker) {
     try {
         if (!(0, node_fs_1.statSync)(directory).isDirectory())
             return;
-        (0, node_fs_1.appendFileSync)((0, node_path_1.join)(directory, 'log.md'), `\n## ${matterTimestamp(at)}${marker ? ` ${(0, matter_log_1.matterLogMarker)(marker)}` : ''}\n${lines.map(line => `- ${line}`).join('\n')}\n`);
+        (0, node_fs_1.appendFileSync)((0, node_path_1.join)(directory, 'log.md'), `\n## ${matterTimestamp(at)}${marker ? ` ${matterLogMarker(marker)}` : ''}\n${lines.map(line => `- ${line}`).join('\n')}\n`);
     }
     catch (error) {
         console.warn('[matters] Could not append to log.md:', error instanceof Error ? error.message : error);
