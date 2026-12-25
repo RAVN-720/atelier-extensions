@@ -1,6 +1,6 @@
 // Typed host bridge for rust/pace.rs. The SDK supplies the gain algorithm.
-import { automationCapPercent } from './shared/quota'
-import type { BudgetProvider } from './shared/contracts/system'
+import { automationCapPercent, providerCap } from './shared/quota'
+import type { BudgetProvider, BudgetSnapshot, QuotaSettings, QuotaNotice } from './shared/contracts/system'
 import type { QuotaSample, QuotaReading, PaceReading } from './contracts'
 import { wasm } from './pace-wasm.json'
 
@@ -14,8 +14,14 @@ let frame: Frame | undefined
 const compiled = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
 type Event = { at: number; delta: number }
 type Hour = { hour: number; peak: number }
-const instantiate = (events?: Event[], hours?: Hour[]) => new WebAssembly.Instance(compiled, {
+// Only observation instances may read the poll's providers and history.
+const unavailable = () => { throw new Error('No quota poll in progress') }
+const noPoll = { select: unavailable, sample_time: unavailable, sample_usage: unavailable, same_account: unavailable,
+  weekly_usage: unavailable, weekly_reset: unavailable, cap_percent: unavailable, has_account: unavailable,
+  sprint: unavailable, report_account: unavailable, report_pool: unavailable }
+const instantiate = (events?: Event[], hours?: Hour[], poll: WebAssembly.ModuleImports = noPoll) => new WebAssembly.Instance(compiled, {
   env: {
+    ...poll,
     event_time: (i: number) => events![i].at,
     delta: (i: number) => events![i].delta,
     publish: (hour: number, peak: number) => hours!.push({ hour, peak }),
@@ -31,6 +37,7 @@ const instantiate = (events?: Event[], hours?: Hour[]) => new WebAssembly.Instan
     }
   }
 }).exports as {
+  observe(now: number, checked: number, providers: number, samples: number, lowUsage: number, lowRemaining: number, surplus: number, lead: number, enabled: boolean): void
   peaks(from: number, count: number): void
   window(): number; minimum(): number; fire(): number; clear(): number
   accept(matches: boolean, connected: boolean, used: number, at: number, now: number): number
@@ -50,10 +57,11 @@ export function hourlyPeaks(from: number, events: Event[]) {
 }
 
 export function createPacePolicy(usedGains: Gains) {
-  function evaluate(history: QuotaSample[], accountKey: string, now: number, cap: number, latched: boolean, exact: boolean): Verdict | undefined {
+  function evaluate(history: QuotaSample[], accountKey: string, now: number, cap: number, latched: boolean, exact: boolean, provider?: BudgetProvider['id']): Verdict | undefined {
     const samples = history.filter((s): s is QuotaSample & QuotaReading =>
-      !!pace.accept(s.accountKey === accountKey, s.connected, typeof s.usedPercent === 'number' ? s.usedPercent : NaN, s.at, now)
-    ).sort((a, b) => a.at - b.at)
+      (provider == null || s.providerId === provider) && !!pace.accept(s.accountKey === accountKey, s.connected, typeof s.usedPercent === 'number' ? s.usedPercent : NaN, s.at, now)
+    )
+    if (provider == null) samples.sort((a, b) => a.at - b.at)
     const previous = frame
     // Reentrant callbacks must not share the suspended caller's linear stack.
     const instance = previous ? instantiate() : pace
@@ -75,8 +83,8 @@ export function createPacePolicy(usedGains: Gains) {
     return evaluate(samples, accountKey, at, cap, false, true)?.reading ?? null
   }
 
-  function paceVerdict(samples: QuotaSample[], providerId: BudgetProvider['id'], accountKey: string, now: number, latched: boolean, cap = automationCapPercent(providerId)) {
-    return evaluate(samples, accountKey, now, cap, latched, false)
+  function paceVerdict(samples: QuotaSample[], providerId: BudgetProvider['id'], accountKey: string, now: number, latched: boolean, cap = automationCapPercent(providerId), orderedPoll = false) {
+    return evaluate(samples, accountKey, now, cap, latched, false, orderedPoll ? providerId : undefined)
   }
 
   const paceKey = (providerId: string, accountKey: string) => `${providerId}:${accountKey}:pace`
@@ -85,4 +93,89 @@ export function createPacePolicy(usedGains: Gains) {
     return `近 3 小時每小時用掉 ${rate(reading.recentPerHour)}%，是可持續速度（每小時 ${rate(reading.sustainablePerHour)}%）的 ${rate(reading.ratio)} 倍。新的自動工作先暫停，執行中的不受影響。`
   }
   return { paceKey, paceAt, paceVerdict, paceMessage }
+}
+
+type QuotaObservation = QuotaNotice & { active: boolean; episodeAtMs?: number }
+const timeLabel = (at: number) => new Date(at).toLocaleString('zh-TW', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
+
+function unreadableMessage(error: string | null, minutes: number): string {
+  // Keep native notifications compact; the budget view retains the complete probe error.
+  const reason = /憑證已過期|token_expired/i.test(error ?? '') ? '登入憑證已過期'
+    : /信任|trust this folder|Quick safety check/i.test(error ?? '') ? '資料夾未完成信任'
+    : /尚未登入|not logged in|\/login/i.test(error ?? '') ? '帳號尚未登入' : '未取得用量'
+  return `已連續 ${minutes} 分鐘讀不到額度：${reason}。打開額度查看處理方式。`
+}
+
+// Sorted histories need no scratch array. Keep ties stable when a host supplies
+// out-of-order samples, without ever sorting the caller's array in place.
+function chronological(history: QuotaSample[]) {
+  let previous = -Infinity
+  for (const sample of history) {
+    if (sample.at < previous) return history.filter(s => !Number.isNaN(s.at)).sort((a, b) => a.at - b.at)
+    if (!Number.isNaN(sample.at)) previous = sample.at
+  }
+  return history
+}
+
+export function createObservationPolicy(usedGains: Gains) {
+  const { paceKey, paceMessage, paceVerdict } = createPacePolicy(usedGains)
+  function quotaObservations(snapshot: BudgetSnapshot, settings: QuotaSettings, now = Date.now(), history: QuotaSample[] = [],
+    latched: ReadonlySet<string> = new Set()): QuotaObservation[] {
+    const out: QuotaObservation[] = []
+    let provider: BudgetProvider
+    let samples: QuotaSample[]
+    const usage = (connected: boolean, used?: number | null) => connected && typeof used === 'number' ? used : NaN
+    const instance = instantiate(undefined, undefined, {
+      select(i: number) { provider = snapshot.providers[i]; samples ??= chronological(history); return !provider.closing },
+      sample_time: (i: number) => samples[i].providerId === provider.id ? samples[i].at : NaN,
+      sample_usage: (i: number) => usage(samples[i].connected, samples[i].usedPercent),
+      same_account: (i: number) => !!samples[i].accountKey && samples[i].accountKey === provider.accountKey,
+      weekly_usage: () => usage(provider.connected, provider.weekly?.usedPercent),
+      weekly_reset: () => typeof provider.weekly?.resetAtMs === 'number' ? provider.weekly.resetAtMs : NaN,
+      cap_percent: () => providerCap(provider),
+      has_account: () => !!provider.accountKey,
+      sprint: () => !!provider.sprint?.active,
+      report_account(since: number, unreadable: number, releaseAll: number, releaseOther: number, eligible: number, pace: number, lowUsage: number, lowRemaining: number, surplus: number) {
+        const { id, name: accountName, accountKey, error } = provider
+        const episodeAtMs = Number.isNaN(since) ? undefined : since
+        const empty = { accountName, usedPercent: null, remainingPercent: null, resetAtMs: null }
+        out.push({ ...empty, key: id + ':unreadable', rule: 'unreadable', active: !!unreadable, episodeAtMs,
+          message: unreadableMessage(error, Math.floor((now - (episodeAtMs ?? now)) / 60_000)) })
+        const key = paceKey(id, accountKey!)
+        for (const latch of latched) {
+          if (latch.startsWith(id + ':') && latch.endsWith(':pace') && (releaseAll || (releaseOther && latch !== key)))
+            out.push({ ...empty, key: latch, rule: 'pace', active: false })
+        }
+        if (!eligible) return
+        const { usedPercent, resetAtMs } = provider.weekly!
+        const details = { accountName, usedPercent, remainingPercent: 100 - usedPercent, resetAtMs: resetAtMs! }
+        if (pace) {
+          const verdict = paceVerdict(samples, id, accountKey!, now, latched.has(key), providerCap(provider), true)
+          if (verdict) out.push({ ...details, key, rule: 'pace', active: verdict.active, episodeAtMs: now,
+            ...(verdict.reading ? { message: paceMessage(verdict.reading) } : {}) })
+        }
+        const flags = { lowUsage, lowRemaining, surplus }
+        for (const rule of Object.keys(flags) as (keyof typeof flags)[])
+          out.push({ ...details, key: id + ':' + accountKey + ':' + rule, rule, active: !!flags[rule] })
+      },
+      report_pool(percent: number, reset: number, exhaust: number, coverageMs: number, active: number) {
+        const nextReset = Number.isNaN(reset) ? null : reset
+        const exhaustAt = Number.isNaN(exhaust) ? null : exhaust
+        out.push({ key: 'pool:poolLow', accountName: '所有帳號', rule: 'poolLow', active: !!active,
+          usedPercent: null, remainingPercent: percent, resetAtMs: nextReset, exhaustAtMs: exhaustAt, episodeAtMs: nextReset ?? now,
+          message: `可用自動化額度剩 ${Math.round(percent)}%` + (exhaustAt == null ? '。' : `；照近 ${Math.round(coverageMs / 3_600_000 * 10) / 10} 小時的用量，約 ${timeLabel(exhaustAt)} 用完。`) + (nextReset == null ? '' : `最早 ${timeLabel(nextReset)} 重設。`) })
+
+      }
+    })
+    instance.observe(now, snapshot.checkedAt, snapshot.providers.length, history.length,
+      settings.lowUsageEnabled ? settings.lowUsagePercent : NaN, settings.lowRemainingEnabled ? settings.lowRemainingPercent : NaN,
+      settings.surplusEnabled ? settings.surplusPercent : NaN, settings.leadHours, settings.lowRemainingEnabled)
+    return out
+  }
+  function quotaNotices(snapshot: BudgetSnapshot, settings: QuotaSettings, now = Date.now(), history: QuotaSample[] = []): QuotaNotice[] {
+    return quotaObservations(snapshot, settings, now, history).filter(item => item.active).map(({ active: _, episodeAtMs: __, ...notice }) => notice)
+  }
+
+
+  return { quotaObservations, quotaNotices }
 }

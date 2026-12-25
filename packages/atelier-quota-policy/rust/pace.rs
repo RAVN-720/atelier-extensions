@@ -2,6 +2,7 @@
 //! the high-water gains so every policy uses the same reset/flicker semantics.
 #![cfg_attr(target_arch = "wasm32", no_std)]
 
+mod observations;
 const HOUR: f64 = 3_600_000.0;
 const WINDOW: f64 = 3.0 * HOUR;
 const MIN_COVERAGE: f64 = 2.0 * HOUR;
