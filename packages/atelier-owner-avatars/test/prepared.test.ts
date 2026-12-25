@@ -114,7 +114,7 @@ it('records a safe failure and continues installing other entries', async () => 
 
 it('rejects malformed, oversized and non-PNG images before exposing a replacement', async () => {
   add()
-  for (const invalid of ['', 'invalid base64!', 'A'.repeat(Math.ceil(20 * 1024 * 1024 / 3) * 4 + 1)]) {
+  for (const invalid of ['', 'invalid base64!', 'AB==', 'AAB=', 'ŁAAA', 'AA==AAAA', 'AAAA'.repeat(2047) + 'AA==AAAA', 'A'.repeat(Math.ceil(20 * 1024 * 1024 / 3) * 4 + 1)]) {
     await expect(installPreparedOwnerAvatar({ ...target(), pngBase64: invalid })).rejects.toThrow()
   }
   expect(decodeImageFormat).not.toHaveBeenCalled()

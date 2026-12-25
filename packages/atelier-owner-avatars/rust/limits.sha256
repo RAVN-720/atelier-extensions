@@ -1,0 +1,3 @@
+21619b1af00752e82d5f67759d7e324c6bab4aba0bbe737a27cccfcc1ae500da  rust/build.sh
+98a312ca2d687916cd80a8dc29c86cf9ef43ac38f134b534d4a7b9c1db9c4a3f  rust/limits.rs
+1d350bb01c0cc9db887cbc901abd58a0d9099f59bd73defd170fefab13475a2e  src/limits-wasm.json

@@ -24,3 +24,5 @@ The server reads prompt structure and language with the shared Rust scanner in
 `tools/prompt-read`. Rebuild with `sh tools/prompt-read/build.sh` from the
 repository root (Rust 1.91.1, `wasm32-unknown-unknown`), then rebuild both
 prompt scoring and workflow optimizer. The browser view uses its own reader.
+
+Corpus paragraph boundaries and source lines are read in one Rust scan. Scoring thresholds, fixtures and evidence are unchanged. Rebuild with `sh rust/build.sh` after editing the paragraph reader.

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { CALIBRATION_FIXTURES, calibrationCorpus, calibrationExpectations, runCalibration } from '../src/prompt-calibration'
-import { hashText, sectionHash, normalizeUnit, runBundles, splitUnits, unitsOf, type Corpus, type CorpusBlock, type StageNodeRun } from '../src/prompt-corpus'
+import { hashText, sectionHash, normalizeUnit, runBundles, splitSections, splitUnits, unitsOf, type Corpus, type CorpusBlock, type StageNodeRun } from '../src/prompt-corpus'
 import {
   bundleMates, sourceKey, originOf, heldRules, brokenPointers, pointerPaths, buildRequest, clarityQuestion, clarityQuestions, roleOnly, ROUTING_CLARITY, routingClarityQuestion, candidatePairs, CURRENT_PLACEMENT, estimateTokens, layerCriteria, memoryTokenLimit, pairQuestion, parseConfirmReply, PROMPT_SCORE_LIMITS, QUESTIONS, repoPointerChecks, rulesLost, snapshotRules, scoreCorpus, unitClarity,
   type ConfirmJudge, type JudgementCache, type PointerChecks, type QuestionKind, type ScoreInput
@@ -1036,4 +1036,11 @@ it('bounds tied candidate lists and isolates interrupted and nested scorers', ()
     expect(candidatePairs(units, 1, () => true)).toEqual(all.slice(0, 1))
     return true
   })).toEqual(all.slice(0, 3))
+})
+
+it('preserves paragraph line numbers across blank runs, indentation and repeated text', () => {
+  const line = 'Check the ordered output before proceeding.'
+  const [piece] = splitSections('\n\n# Heading\n\n' + line + '\n \n\uFEFF\n  ' + line + '\n\n' + line)
+  expect(piece.line).toBe(5)
+  expect(piece.rules.map(rule => rule.line)).toEqual([5, 8, 10])
 })

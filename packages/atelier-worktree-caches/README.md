@@ -304,3 +304,5 @@ The offline rebuild tests also need npm, python3, uv and uvx with Python 3.12 an
 Rust checks the ownership timestamp, pressure counters, volume delta and preview consistency. The host still owns the filesystem, process groups, live ownership checks and final reporting. Completion reports retain the first 20 distinct blocked task IDs while counting every blocked worktree. The disposal registry tracks services only while calls are pending.
 
 After changing the kernel, run `sh rust/build.sh` with the Rust `wasm32-unknown-unknown` target installed. Run `npm run build` and the isolated integration suite above before publication.
+
+The Rust report reader keeps only the latest nonblank line and an unfinished fragment. The original byte ceiling still includes diagnostics. The independent ownership relay sees the original bytes. Rebuild with `sh rust/build.sh` and `npm run build`.

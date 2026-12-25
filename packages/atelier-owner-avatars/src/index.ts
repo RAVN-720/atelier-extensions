@@ -2,12 +2,33 @@ import { existsSync, linkSync, mkdirSync, renameSync, statSync, unlinkSync, writ
 import { readFile, realpath, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { AvatarColor, OwnedProject, OwnerAvatar, OwnerAvatarHost, PreparedOwnerAvatar } from './host'
+import { wasm } from './limits-wasm.json'
 import emblemReference from './emblem-reference.json'
 
 export type { OwnerAvatarHost, PreparedOwnerAvatar } from './host'
 
 const TIMEOUT = 10 * 60_000
-const MAX_BYTES = 20 * 1024 * 1024
+const limits = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, 'base64'))).exports as {
+  memory: WebAssembly.Memory; scratch(): number; capacity(): number
+  limit(): number; encoded_limit(): number; check(n: number, total: number, last: boolean): number
+}
+const MAX_BYTES = limits.limit()
+
+// Validate in place without re-encoding the entire decoded image to a second
+// base64 string. UTF-16 preserves non-ASCII code units for strict rejection.
+function preparedBytes(text: string): Buffer {
+  if (!text || text.length > limits.encoded_limit()) throw new Error('Prepared avatar exceeds the image limit or is empty')
+  const capacity = limits.capacity()
+  const block = Buffer.from(limits.memory.buffer, limits.scratch(), capacity * 2)
+  try {
+    for (let i = 0; i < text.length; i += capacity) {
+      const part = text.slice(i, i + capacity)
+      block.write(part, 'utf16le')
+      if (!limits.check(part.length, text.length, i + part.length === text.length)) throw new Error('Prepared avatar has invalid image encoding')
+    }
+  } finally { block.fill(0) }
+  return Buffer.from(text, 'base64')
+}
 const PROMPT_DATA_CHARS = 1500
 interface Job { id: string; status: 'generating' | 'ready' | 'failed'; owner: number; startedAt: number; error?: string }
 
@@ -48,9 +69,7 @@ export function createOwnerAvatarService(host: OwnerAvatarHost, options: OwnerAv
       return row?.status === 'active' && row.handle === entry.handle && row.avatarId === entry.expectedAvatarId
     }
     if (!matches()) return false
-    if (!entry.pngBase64 || entry.pngBase64.length > Math.ceil(MAX_BYTES / 3) * 4) throw new Error('Prepared avatar exceeds the image limit or is empty')
-    const bytes = Buffer.from(entry.pngBase64, 'base64')
-    if (bytes.length > MAX_BYTES || bytes.toString('base64') !== entry.pngBase64) throw new Error('Prepared avatar has invalid image encoding')
+    const bytes = preparedBytes(entry.pngBase64)
     if (await host.decodeImage(bytes, { extension: '.png' }) !== 'png') throw new Error('Prepared avatar is not a valid PNG')
     if (!matches()) return false
     const id = crypto.randomUUID(), dir = createDirectory(id)

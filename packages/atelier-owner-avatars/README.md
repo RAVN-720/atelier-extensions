@@ -21,3 +21,5 @@ Build with `npm run build`; the package ships `index.cjs` and this README. The r
 ```sh
 ATELIER_CORE_ROOT=<core checkout> npx vitest run --config vitest.config.mjs
 ```
+
+Rust validates prepared avatar encoding and padding in 8192-code-unit blocks before decoding. The host still verifies the PNG and checks the owner and current avatar before installation. Rebuild with Rust 1.91.1 and wasm32-unknown-unknown using `sh rust/build.sh`, then `npm run build`.

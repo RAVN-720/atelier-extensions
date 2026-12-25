@@ -6,6 +6,7 @@ exports.splitSections = splitSections;
 exports.unitsOf = unitsOf;
 exports.sameRun = sameRun;
 exports.runBundles = runBundles;
+const scorer_wasm_json_1 = require("./scorer-wasm.json");
 const node_crypto_1 = require("node:crypto");
 const node_fs_1 = require("node:fs");
 const node_path_1 = require("node:path");
@@ -193,17 +194,34 @@ function lineGroups(body, firstLine) {
     });
     return out;
 }
+let compiled;
+let reader;
+function paragraphRanges(text) {
+    if (!text.includes('\n'))
+        return [0, text.length, 0];
+    compiled ??= new WebAssembly.Module(Buffer.from(scorer_wasm_json_1.wasm, 'base64'));
+    const unused = () => { throw new Error('Unexpected score callback during paragraph scan'); };
+    const guest = reader ?? new WebAssembly.Instance(compiled, { env: { idf: unused, compare: unused, together: unused } }).exports;
+    reader = undefined;
+    const ptr = guest.section_text(text.length);
+    Buffer.from(guest.memory.buffer, ptr, text.length * 2).write(text, 'utf16le');
+    const size = guest.paragraphs();
+    const spans = new Uint32Array(guest.memory.buffer, guest.spans(), size);
+    if (guest.memory.buffer.byteLength <= 1024 * 1024)
+        reader = guest;
+    return spans;
+}
 /** Heading-delimited sections; oversized sections pack paragraphs, then lines, then whitespace/codepoints. */
 function splitSections(text) {
     const out = [];
     const headings = [], occurrences = new Map();
     let section = '', start = 1, lines = [], fence = null;
     const flush = () => {
-        while (lines.length && !lines[0].trim()) {
-            lines.shift();
-            start++;
-        }
-        const body = lines.join('\n');
+        let leading = 0;
+        while (leading < lines.length && !lines[leading].trim())
+            leading++;
+        start += leading;
+        const body = (leading ? lines.slice(leading) : lines).join('\n');
         // Keep local rules before chunking: a budget boundary must not hide a long sentence.
         const rules = splitUnits(body).map(rule => ({ ...rule, line: start + rule.line - 1 }));
         const groups = lineGroups(body, start);
@@ -251,10 +269,9 @@ function splitSections(text) {
             }
             append(rest, restLine, '', judged ? itemOf(rest, restLine) : []);
         };
-        let offset = 0;
-        for (const paragraph of body.split(/\n\s*\n/)) {
-            const at = body.indexOf(paragraph, offset), line = start + body.slice(0, at).split('\n').length - 1;
-            offset = at + paragraph.length;
+        const spans = paragraphRanges(body);
+        for (let p = 0; p < spans.length; p += 3) {
+            const paragraph = body.slice(spans[p], spans[p + 1]), line = start + spans[p + 2];
             const rows = paragraph.split('\n');
             if (paragraph.length <= exports.SECTION_CHAR_BUDGET) {
                 const items = rows.flatMap((_, index) => {
@@ -278,9 +295,17 @@ function splitSections(text) {
             emit();
         }
         emit();
+        // Both sequences are ordered by source line. An equal boundary
+        // belongs to the later piece, including repeated starts on long rows.
+        let nextRule = 0;
         for (let i = 0; i < pieces.length; i++) {
             const piece = pieces[i];
-            const local = rules.filter(rule => rule.line >= piece.line && (i + 1 === pieces.length || rule.line < pieces[i + 1].line));
+            while (nextRule < rules.length && rules[nextRule].line < piece.line)
+                nextRule++;
+            const first = nextRule, stop = pieces[i + 1]?.line ?? Infinity;
+            while (nextRule < rules.length && rules[nextRule].line < stop)
+                nextRule++;
+            const local = rules.slice(first, nextRule);
             // A single rule keeps its normalized text; multiple items retain Markdown boundaries for the judge.
             const single = pieces.length === 1 && local.length === 1 && (0, exports.normalizeUnit)(body.replace(BULLET, '')) === local[0].text;
             out.push({ text: single ? local[0].text : piece.text, line: piece.line, section, context: headings.filter(Boolean).map(heading => ({ ...heading })), ...(i === 0 ? { original: body } : {}), rules: local,

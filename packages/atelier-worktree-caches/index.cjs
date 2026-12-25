@@ -26,7 +26,7 @@ __export(index_exports, {
 module.exports = __toCommonJS(index_exports);
 
 // src/report-wasm.json
-var wasm = "AGFzbQEAAAABMQVgCX9/f3x8f398fAF/YAJ8fAF/YAABfGAOf39/f3x8fHx8fHx8fHwBf2ADfHx8AX8DBwYAAQECAwQFAwEAAQYWA38BQYCABAt/AEGAgAQLfwBBgIAECwdiCQZtZW1vcnkCAApjb25zaXN0ZW50AAAFY291bnQAAQVmcmVzaAACCW93bmVyX2FnZQADCHByZXNzdXJlAAQGdm9sdW1lAAUKX19kYXRhX2VuZAMBC19faGVhcF9iYXNlAwIKtgYGbgACQCAARQ0AIAEgAnNFDQBBAA8LAkACQAJAIAENACAFDQFBAQ8LIANEAAAAAAAAAABhIAREAAAAAAAAAABhcSEBIAVFDQEgAUUNAQsgBiAHRAAAAAAAAAAAYXEgCEQAAAAAAAAAAGFxIQELIAELLgEBf0EAIQICQCAAmUT///////8/Q2VFDQAgACAA/Aa5Yg0AIAAgAWYhAgsgAgtAAQF/QQAhAgJAIACZRP///////z9DZUUNACAAIAFlRQ0AIAAgAPwGuWINACABIAChRAAAAACATyJBYyECCyACCwsARAAAAACATyJBC8MDAQF/QQAhDgJAIABBAksNAAJAAkAgAA0AIAWZRP///////z9DZQ0BDAILIAFFDQEgAEEBRyACc0UNASAFmUT///////8/Q2VFDQELIAaZRP///////z9DZUUNACAFRAAAAAAAAAAAZkUNACAFIAX8BrliDQAgB5lE////////P0NlRQ0AIAZEAAAAAAAAAABmRQ0AIAYgBvwGuWINACAImUT///////8/Q2VFDQAgB0QAAAAAAAAAAGZFDQAgByAH/Aa5Yg0AIAmZRP///////z9DZUUNACAIRAAAAAAAAAAAZkUNACAIIAj8BrliDQAgCplE////////P0NlRQ0AIAlEAAAAAAAAAABmRQ0AIAkgCfwGuWINACAKRAAAAAAAAAAAZkUNACAKIAr8BrliDQAgBSAEZUUNACAGIAVlRQ0AIAcgBmVFDQAgCiALZUUNACAHIAigIAVlRQ0AIAcgDGVFDQACQAJAAkAgAA4DAAECAQsgA0UNAiAFRAAAAAAAAAAAYg0CIAlEAAAAAAAAAABiDQILIAdEAAAAAAAAAABiDQEgCkQAAAAAAAAAAGINAQsgBiANZSACQQFzciEOCyAOC4MBAQF/QQAhAwJAIACZRP///////z9DZUUNACABmUT///////8/Q2VFDQAgAEQAAAAAAAAAAGZFDQAgACAA/Aa5Yg0AIAEgAfwGuWINACABRAAAAAAAAAAAZkUNACACmUT///////8/Q2VFDQAgAiAC/Aa5Yg0AIAEgAKEgAmEhAwsgAws=";
+var wasm = "AGFzbQEAAAABRAlgAX8AYAl/f398fH9/fHwBf2ACfHwBf2AAAX9gAAF8YA5/f39/fHx8fHx8fHx8fAF/YAN8fHwBf2ACf38AYAN/f38AAw0MAAABAgMCBAUDBgcIBAUBcAEBAQUDAQACBhYDfwFBgIAEC38AQbyABQt/AEHAgAULB4IBDAZtZW1vcnkCAApib3VuZGFyaWVzAAEKY29uc2lzdGVudAACBWNvdW50AAMIZnJhZ21lbnQABAVmcmVzaAAFCW93bmVyX2FnZQAGCHByZXNzdXJlAAcFdW5pdHMACAZ2b2x1bWUACQpfX2RhdGFfZW5kAwELX19oZWFwX2Jhc2UDAgqxCgwDAAAL4AIBBX8CQAJAIABBgcAATw0AQQAhAUEAIQJBACEDIABFDQEgAEEBdEF+aiEAQQAhA0EAIQQDQCAEIQIgAEEBdkEBaiEBAkACQCAAQbyAhIAAai8BACIFQQpHDQAgAyABIAMbIQNBACEEIAJFDQEMBAsCQCACRQ0AIAIhBAwBC0EAIQQgBUF3akH//wNxQQVJDQACQAJAIAVBp8AASg0AIAVBIEYNAiAFQaABRg0CIAVBgC1GDQIMAQsCQCAFQd7AAEoNACAFQdi/f2oiAkEHSw0BQQEgAnRBgwFxDQIMAQsgBUHfwABGDQEgBUGA4ABGDQEgBUH//QNGDQELQQAgASAFQYBAakH//wNxQQtJGyEECyAAQX5qIgBBfkcNAAtBACEBIAQhAgwBC0GAgISAAEEbQayAhIAAEIuAgIAAAAtBACADNgLEgISAAEEAIAI2AsCAhIAAQQAgATYCvICEgAALbgACQCAARQ0AIAEgAnNFDQBBAA8LAkACQAJAIAENACAFDQFBAQ8LIANEAAAAAAAAAABhIAREAAAAAAAAAABhcSEBIAVFDQEgAUUNAQsgBiAHRAAAAAAAAAAAYXEgCEQAAAAAAAAAAGFxIQELIAELLgEBf0EAIQICQCAAmUT///////8/Q2VFDQAgACAA/Aa5Yg0AIAAgAWYhAgsgAgsIAEG8gISAAAtAAQF/QQAhAgJAIACZRP///////z9DZUUNACAAIAFlRQ0AIAAgAPwGuWINACABIAChRAAAAACATyJBYyECCyACCwsARAAAAACATyJBC8MDAQF/QQAhDgJAIABBAksNAAJAAkAgAA0AIAWZRP///////z9DZQ0BDAILIAFFDQEgAEEBRyACc0UNASAFmUT///////8/Q2VFDQELIAaZRP///////z9DZUUNACAFRAAAAAAAAAAAZkUNACAFIAX8BrliDQAgB5lE////////P0NlRQ0AIAZEAAAAAAAAAABmRQ0AIAYgBvwGuWINACAImUT///////8/Q2VFDQAgB0QAAAAAAAAAAGZFDQAgByAH/Aa5Yg0AIAmZRP///////z9DZUUNACAIRAAAAAAAAAAAZkUNACAIIAj8BrliDQAgCplE////////P0NlRQ0AIAlEAAAAAAAAAABmRQ0AIAkgCfwGuWINACAKRAAAAAAAAAAAZkUNACAKIAr8BrliDQAgBSAEZUUNACAGIAVlRQ0AIAcgBmVFDQAgCiALZUUNACAHIAigIAVlRQ0AIAcgDGVFDQACQAJAAkAgAA4DAAECAQsgA0UNAiAFRAAAAAAAAAAAYg0CIAlEAAAAAAAAAABiDQILIAdEAAAAAAAAAABiDQEgCkQAAAAAAAAAAGINAQsgBiANZSACQQFzciEOCyAOCwYAQYDAAAuDAQEBf0EAIQMCQCAAmUT///////8/Q2VFDQAgAZlE////////P0NlRQ0AIABEAAAAAAAAAABmRQ0AIAAgAPwGuWINACABIAH8BrliDQAgAUQAAAAAAAAAAGZFDQAgAplE////////P0NlRQ0AIAIgAvwGuWINACABIAChIAJhIQMLIAMLNgEBfyOAgICAAEEQayICJICAgIAAIAJBATsBDCACIAE2AgggAiAANgIEIAJBBGoQgICAgAAAC00BAX8jgICAgABBIGsiAySAgICAACADQQA2AhAgA0EBNgIEIANCBDcCCCADIAE2AhwgAyAANgIYIAMgA0EYajYCACADIAIQioCAgAAACwtEAQBBgIAECzxhc3NlcnRpb24gZmFpbGVkOiBuIDw9IFNJWkVydXN0L3JlcG9ydC5ycwAAABsAAQAOAAAAoAAAAAkAAAA=";
 
 // src/index.ts
 var import_node_fs = require("node:fs");
@@ -35,10 +35,51 @@ var import_node_path2 = require("node:path");
 
 // src/child.ts
 var import_node_child_process = require("node:child_process");
+var import_node_string_decoder = require("node:string_decoder");
+var compiled = new WebAssembly.Module(Buffer.from(wasm, "base64"));
+function reportStream(maxBuffer) {
+  const kernel = new WebAssembly.Instance(compiled).exports;
+  const ptr = kernel.fragment(), units = kernel.units();
+  const scratch = Buffer.from(kernel.memory.buffer, ptr, units * 2);
+  const decoder = new import_node_string_decoder.StringDecoder("utf8");
+  let partial = "", last = "", remaining = maxBuffer;
+  function feed(value) {
+    for (let at = 0; at < value.length; at += units) {
+      const piece = value.slice(at, at + units);
+      scratch.write(piece, "utf16le");
+      kernel.boundaries(piece.length);
+      const from = scratch.readUInt32LE(), end = scratch.readUInt32LE(4), next = scratch.readUInt32LE(8);
+      if (end) last = (from ? "" : partial) + piece.slice(from, end);
+      partial = next ? piece.slice(next) : partial + piece;
+    }
+  }
+  function discard() {
+    partial = last = "";
+    remaining = -1;
+  }
+  return {
+    discard,
+    write(chunk) {
+      if (remaining < chunk.length) {
+        discard();
+        return false;
+      }
+      remaining -= chunk.length;
+      feed(decoder.write(chunk));
+      return true;
+    },
+    finish() {
+      if (remaining < 0) return null;
+      feed(decoder.end());
+      const report = last;
+      discard();
+      return report;
+    }
+  };
+}
 function runChild(command, args, options) {
   const child = (0, import_node_child_process.spawn)(command, args, { env: options.env, detached: true, stdio: ["pipe", "pipe", "ignore"] });
-  const chunks = [];
-  let bytes = 0;
+  const stream = reportStream(options.maxBuffer);
   let terminated = false;
   let grace;
   function signal(name) {
@@ -57,16 +98,16 @@ function runChild(command, args, options) {
   const timeout = setTimeout(() => terminate(3e4), options.timeout);
   const output = new Promise((resolve3, reject) => {
     child.stdout.on("data", (chunk) => {
-      bytes += chunk.length;
-      if (bytes <= options.maxBuffer) chunks.push(chunk);
-      else if (!terminated) terminate(3e3);
+      if (!stream.write(chunk) && !terminated) terminate(3e3);
     });
     child.once("error", reject);
     child.once("close", (code) => {
-      if (code === 0 && bytes <= options.maxBuffer) resolve3(Buffer.concat(chunks).toString("utf8"));
+      const report = code === 0 ? stream.finish() : null;
+      if (report !== null) resolve3(report);
       else reject(new Error("Worktree cache child failed"));
     });
   }).finally(() => {
+    stream.discard();
     clearTimeout(timeout);
     clearTimeout(grace);
   });

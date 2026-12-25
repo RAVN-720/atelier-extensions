@@ -1,3 +1,4 @@
+import { wasm } from './scorer-wasm.json'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -188,14 +189,40 @@ function lineGroups(body: string, firstLine: number): Map<number, LineGroup> {
   return out
 }
 
+// The section reader uses no scoring callbacks. Keep the compiled module
+// but release any expanded memory once a large document has been read.
+interface Reader {
+  memory: WebAssembly.Memory
+  section_text(length: number): number
+  paragraphs(): number
+  spans(): number
+}
+let compiled: WebAssembly.Module | undefined
+let reader: Reader | undefined
+function paragraphRanges(text: string) {
+  if (!text.includes('\n')) return [0, text.length, 0]
+  compiled ??= new WebAssembly.Module(Buffer.from(wasm, 'base64'))
+  const unused = () => { throw new Error('Unexpected score callback during paragraph scan') }
+  const guest = reader ?? new WebAssembly.Instance(compiled, { env: { idf: unused, compare: unused, together: unused } }).exports as unknown as Reader
+  reader = undefined
+  const ptr = guest.section_text(text.length)
+  Buffer.from(guest.memory.buffer, ptr, text.length * 2).write(text, 'utf16le')
+  const size = guest.paragraphs()
+  const spans = new Uint32Array(guest.memory.buffer, guest.spans(), size)
+  if (guest.memory.buffer.byteLength <= 1024 * 1024) reader = guest
+  return spans
+}
+
 /** Heading-delimited sections; oversized sections pack paragraphs, then lines, then whitespace/codepoints. */
 export function splitSections(text: string): SectionPiece[] {
   const out: SectionPiece[] = []
   const headings: Array<{ text: string; line: number }> = [], occurrences = new Map<string, number>()
   let section = '', start = 1, lines: string[] = [], fence: string | null = null
   const flush = () => {
-    while (lines.length && !lines[0].trim()) { lines.shift(); start++ }
-    const body = lines.join('\n')
+    let leading = 0
+    while (leading < lines.length && !lines[leading].trim()) leading++
+    start += leading
+    const body = (leading ? lines.slice(leading) : lines).join('\n')
     // Keep local rules before chunking: a budget boundary must not hide a long sentence.
     const rules = splitUnits(body).map(rule => ({ ...rule, line: start + rule.line - 1 }))
     const groups = lineGroups(body, start)
@@ -233,10 +260,9 @@ export function splitSections(text: string): SectionPiece[] {
       }
       append(rest, restLine, '', judged ? itemOf(rest, restLine) : [])
     }
-    let offset = 0
-    for (const paragraph of body.split(/\n\s*\n/)) {
-      const at = body.indexOf(paragraph, offset), line = start + body.slice(0, at).split('\n').length - 1
-      offset = at + paragraph.length
+    const spans = paragraphRanges(body)
+    for (let p = 0; p < spans.length; p += 3) {
+      const paragraph = body.slice(spans[p], spans[p + 1]), line = start + spans[p + 2]
       const rows = paragraph.split('\n')
       if (paragraph.length <= SECTION_CHAR_BUDGET) {
         const items = rows.flatMap((_, index) => {
@@ -257,9 +283,15 @@ export function splitSections(text: string): SectionPiece[] {
       emit()
     }
     emit()
+    // Both sequences are ordered by source line. An equal boundary
+    // belongs to the later piece, including repeated starts on long rows.
+    let nextRule = 0
     for (let i = 0; i < pieces.length; i++) {
       const piece = pieces[i]
-      const local = rules.filter(rule => rule.line >= piece.line && (i + 1 === pieces.length || rule.line < pieces[i + 1].line))
+      while (nextRule < rules.length && rules[nextRule].line < piece.line) nextRule++
+      const first = nextRule, stop = pieces[i + 1]?.line ?? Infinity
+      while (nextRule < rules.length && rules[nextRule].line < stop) nextRule++
+      const local = rules.slice(first, nextRule)
       // A single rule keeps its normalized text; multiple items retain Markdown boundaries for the judge.
       const single = pieces.length === 1 && local.length === 1 && normalizeUnit(body.replace(BULLET, '')) === local[0].text
       out.push({ text: single ? local[0].text : piece.text, line: piece.line, section, context: headings.filter(Boolean).map(heading => ({ ...heading })), ...(i === 0 ? { original: body } : {}), rules: local,
