@@ -1,4 +1,4 @@
-import { type BlockKind, type Corpus, type CorpusUnit, type Placement, type UnavailableSource } from './prompt-corpus';
+import { type BlockKind, type Corpus, type CorpusUnit, type RunKind, type Placement, type UnavailableSource } from './prompt-corpus';
 import type { Decide } from './contracts';
 /**
  * Scores the instruction corpus (docs/prompts-owner.md). Candidate ranking runs in Rust; the contradiction search within each run bundle, pair confirmation, clarity and
@@ -318,6 +318,8 @@ export declare function buildRequest(batch: Question[]): {
     request: Parameters<Decide>[0];
     size: number;
 };
+/** Calibration preserves corpus order and counts distinct input rows, even with equal hashes. */
+export declare function largestBundleUnits(live: Corpus, kind: RunKind): CorpusUnit[];
 /** Compatibility snapshot for callers that need a materialized map. */
 export declare function bundleMates(corpus: Corpus): Map<string, Set<string>>;
 /** The search question for `rule` against `remainder`: `none`, or the one of them (`c0`…) it cannot be followed with. */

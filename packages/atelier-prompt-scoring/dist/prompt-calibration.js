@@ -171,8 +171,8 @@ function fixtureBlocks(texts) {
  * the shared Review texts and gets the review-delta note, as a live Review stage does.
  */
 function calibrationCorpus(extra = [], fixtures = exports.CALIBRATION_FIXTURES) {
-    const blocks = fixtureBlocks(fixtureTexts(fixtures));
-    const review = fixtureTexts(fixtures).filter(fixture => fixture.block === 'shared:REVIEW').map(fixture => `## Fixture ${(0, prompt_corpus_1.hashText)(fixture.text)}\n- ${fixture.text}`).join('\n');
+    const texts = fixtureTexts(fixtures), blocks = fixtureBlocks(texts);
+    const review = texts.filter(fixture => fixture.block === 'shared:REVIEW').map(fixture => `## Fixture ${(0, prompt_corpus_1.hashText)(fixture.text)}\n- ${fixture.text}`).join('\n');
     blocks.set(`node:${REVIEW_NODE.node}:goal`, { id: `node:${REVIEW_NODE.node}:goal`, kind: 'node_goal', label: `${REVIEW_NODE.workflow} / Review goal`, source: 'calibration', file: null, text: review, placement: 'stage_family', reaches: ['stage'], scope: { ...REVIEW_NODE } });
     const all = [...blocks.values(), ...extra];
     return { blocks: all, units: (0, prompt_corpus_1.unitsOf)(all), globalHashes: {}, bundles: (0, prompt_corpus_1.runBundles)(all, [{ ...REVIEW_NODE, notes: ['system:review-delta'] }], []) };
@@ -198,19 +198,6 @@ function calibrationExpectations(fixtures = exports.CALIBRATION_FIXTURES) {
         ],
         precision: fixtures.precision.map(pair => ({ id: pair.id, key: (0, prompt_scorer_1.pairKey)(unit(pair.a.text), unit(pair.b.text)), a: pair.a.text, b: pair.b.text, expected: pair.expected }))
     };
-}
-/** The judged units of the largest live bundle of one run kind: real distractors for a search. */
-function largestBundleUnits(live, kind) {
-    let best = [];
-    for (const bundle of live.bundles) {
-        if (bundle.kind !== kind)
-            continue;
-        const ids = new Set(bundle.blocks);
-        const units = live.units.filter(unit => unit.placement !== 'doc' && unit.blocks.some(id => ids.has(id)));
-        if (units.length > best.length)
-            best = units;
-    }
-    return best;
 }
 /**
  * Asks Jev every fixture question once, uncached and outside the daily budget, one question per request, then
@@ -327,7 +314,7 @@ async function runCalibration(decide, now = Date.now(), live, tokens = (0, promp
     let contradictions = 0, recall = 0;
     for (const { pair, a, b } of recallPairs.filter(counted)) {
         contradictions++;
-        const distractors = live ? largestBundleUnits(live, pair.run).filter(unit => unit.hash !== a.hash && unit.hash !== b.hash) : [];
+        const distractors = live ? (0, prompt_scorer_1.largestBundleUnits)(live, pair.run).filter(unit => unit.hash !== a.hash && unit.hash !== b.hash) : [];
         const candidates = [b, ...distractors].sort((x, y) => x.hash.localeCompare(y.hash));
         if ((await search(a, candidates)).has(b.hash))
             recall++;
