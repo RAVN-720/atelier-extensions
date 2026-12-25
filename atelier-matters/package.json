@@ -5,7 +5,7 @@
     "zh-TW": "臨時事項追蹤",
     "en": "Matter Tracking"
   },
-  "version": "1.2.12",
+  "version": "1.2.13",
   "description": "Temporary monitored projects, notices, and matter timelines for Atelier",
   "type": "commonjs",
   "main": "./index.cjs",
