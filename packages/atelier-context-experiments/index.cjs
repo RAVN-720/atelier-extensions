@@ -23,21 +23,25 @@ __export(index_exports, {
 });
 module.exports = __toCommonJS(index_exports);
 
+// src/verdict-wasm.json
+var verdict_wasm_default = "AGFzbQEAAAABJwZgB3x8fHx8fHwAYAABfGACf3wBf2AEfHx8fAF/YAAAYAN8fHwBfAMMCwABAQIBAwEBBAUBBAUBcAEBAQUDAQACBhYDfwFBgIAEC38AQaCABAt/AEGggAQLB5wBDwZtZW1vcnkCAANhZGQAAAVhZnRlcgABBmJlZm9yZQACCGRlY2lzaW9uAAMFZXJyb3IABAVqdWRnZQAFCm1pbl9ldmVudHMABgtyZWFkeV9zaGFyZQAHBXJlc2V0AAgCc2QACQ9zdGFuZGFyZF9lcnJvcnMACghtaW5fcnVucwAGCl9fZGF0YV9lbmQDAQtfX2hlYXBfYmFzZQMCCssJC5MDAQZ8AkACQEEAKAKAgISAAEEBRw0AQQArA5iAhIAAIQdBACsDkICEgAAhCEEAKwOIgISAACEJDAELQQBCATcDgICEgABEAAAAAAAAAAAhB0QAAAAAAAAAACEIRAAAAAAAAAAAIQkLRAAAAAAAAAAAIQpEAAAAAAAAAAAhCwJAIAFEAAAAAAAA8D9lDQBEAAAAAAAAAAAhCyADIAIgAaMiDCABIAyioqEgAUQAAAAAAADwv6CjIgNEAAAAAAAAAABjDQAgA58hCwsgBSAEoyEDAkAgBEQAAAAAAADwP2UNAEQAAAAAAAAAACEKIAYgAyAEIAOioqEgBEQAAAAAAADwv6CjIgVEAAAAAAAAAABjDQAgBZ8hCgtBACABIASgIACjIgVEAAAAAAAAAAAgAyAERAAAAAAAAAAAYRuiIAigOQOQgISAAEEARAAAAAAAAAAAIAIgAaMgAUQAAAAAAAAAAGEbIAWiIAmgOQOIgISAAEEAIAcgBSAFoiALIAuiIAGjIAogCqIgBKOgoqA5A5iAhIAAC1IAAkBBACgCgICEgABBAUcNAEEAKwOQgISAAA8LQQBCADcDiICEgABBAEIBNwOAgISAAEEAQgA3A5CAhIAAQQBCADcDmICEgABEAAAAAAAAAAALUgACQEEAKAKAgISAAEEBRw0AQQArA4iAhIAADwtBAEIANwOIgISAAEEAQgE3A4CAhIAAQQBCADcDkICEgABBAEIANwOYgISAAEQAAAAAAAAAAAu8AQIBfwN8AkBBACgCgICEgAANAEEAQgA3A4iAhIAAQQBCATcDgICEgABBAEIANwOQgISAAEEAQgA3A5iAhIAAQQAPC0EAIQICQEEAKwOIgISAACIDRAAAAAAAAAAAYQ0AQQArA5CAhIAAIAOhIgREAAAAAAAAAABhDQBBACECIASZQQArA5iAhIAAnyIFIAWgZkUNACAEIAOjmSABZkUNAEF/QQEgBEQAAAAAAAAAAGMgAEEAR3MbIQILIAILXwEBfAJAAkBBACgCgICEgABBAUcNAEEAKwOYgISAACEADAELQQBCADcDiICEgABBAEIBNwOAgISAAEEAQgA3A5CAhIAAQQBCADcDmICEgABEAAAAAAAAAAAhAAsgAJ8LsAECAX8CfEEAIQQCQCACIAOgRAAAAAAAADRAZkUNACAAIAGgRAAAAAAAADRAZkUNACABRAAAAAAAAAAAZEUNACADRAAAAAAAAAAAZEUNAEEBIQQgAiADoyIFIAAgAaMiBmRFDQBBAkEBIAUgBqEiBSAAIAEgAaKjIAIgAyADoqOgnyIDIAOgZhsiBEEBIAUgBqNEMzMzMzMz0z9mGyAEIAZEAAAAAAAAAABiGyEECyAECwsARAAAAAAAADRACwsARM3MzMzMzOw/CzwAAkBBACgCgICEgAANAEEAQgE3A4CAhIAAC0EAQgA3A5iAhIAAQQBCADcDkICEgABBAEIANwOIgISAAAtdAQF8RAAAAAAAAAAAIQMCQCAARAAAAAAAAPA/ZQ0ARAAAAAAAAAAAIQMgAiABIACjIgEgACABoqKhIABEAAAAAAAA8L+goyIARAAAAAAAAAAAYw0AIACfIQMLIAMLCwBEAAAAAAAAAEAL";
+
 // src/verdict.ts
-var VERDICT_RULES = { standardErrors: 2, minEvents: 20, relativeChange: 0.3 };
+var compiled = new WebAssembly.Module(Buffer.from(verdict_wasm_default, "base64"));
 function createVerdict(host) {
   const { dayEnd, dayStart, ownerCounterDays, ownerDateOf, shiftDate } = host;
+  const policy = new WebAssembly.Instance(compiled).exports;
   const DAY = 864e5;
   const EXPERIMENT_RULES = {
     /** Runs per side a runtime×kind group needs before it enters the primary comparison. */
-    minRuns: 20,
+    minRuns: policy.min_runs(),
     /** The primary settles once ready groups hold this share of the after-window runs, so a rare group cannot hold the decision. */
-    readyShare: 0.9,
+    readyShare: policy.ready_share(),
     /** Default smallest relative primary change that counts as an improvement. */
     minRelativeChange: 0.05,
-    standardErrors: VERDICT_RULES.standardErrors,
+    standardErrors: policy.standard_errors(),
     /** Guardrail events (numerator + denominator) per side. */
-    minEvents: VERDICT_RULES.minEvents,
+    minEvents: policy.min_events(),
     /** Farthest a baseline reaches back before the start when it is short since the last switch change. */
     baselineMaxDays: 30,
     /** Longest a kept experiment's guardrails are watched before it is kept with what it has. */
@@ -75,9 +79,7 @@ function createVerdict(host) {
   };
   const side = (m) => {
     if (!m || !m.n) return { n: 0, mean: null, sd: null };
-    const mean = m.sum / m.n;
-    const variance = m.n > 1 ? Math.max(0, (m.squares - m.n * mean * mean) / (m.n - 1)) : 0;
-    return { n: m.n, mean, sd: Math.sqrt(variance) };
+    return { n: m.n, mean: m.sum / m.n, sd: policy.sd(m.n, m.sum, m.squares) };
   };
   const momentsOf = (values) => ({ n: values.length, sum: values.reduce((a, b) => a + b, 0), squares: values.reduce((a, b) => a + b * b, 0) });
   function valuesSql(scope, filter, metric, from, to) {
@@ -113,24 +115,29 @@ function createVerdict(host) {
     return db.prepare(`SELECT value FROM (${q.sql}) WHERE stratum = ? ORDER BY at DESC LIMIT ?`).all(...q.params, stratum, limit).map((row) => row.value);
   }
   function compareGroups(before, after, direction, minRelativeChange) {
-    const keys = [...before.keys()].filter((key) => after.has(key));
-    const none = { before: null, after: null, relativeChange: null, standardError: null, improved: false, worsened: false };
-    if (!keys.length) return none;
-    const total = keys.reduce((sum2, key) => sum2 + before.get(key).n + after.get(key).n, 0);
-    let base = 0, treated = 0, variance = 0;
-    for (const key of keys) {
-      const b = side(before.get(key)), a = side(after.get(key));
-      const w = (b.n + a.n) / total;
-      base += w * b.mean;
-      treated += w * a.mean;
-      variance += w * w * (b.sd ** 2 / b.n + a.sd ** 2 / a.n);
+    let total = 0, matched = false;
+    for (const [key, b] of before) {
+      const a = after.get(key);
+      if (!a) continue;
+      total += b.n + a.n;
+      matched = true;
     }
-    const diff = treated - base, se = Math.sqrt(variance);
-    const relative = base ? diff / base : null;
-    const significant = Math.abs(diff) >= EXPERIMENT_RULES.standardErrors * se && diff !== 0;
-    const better = direction === "down" ? diff < 0 : diff > 0;
-    const large = relative !== null && Math.abs(relative) >= minRelativeChange;
-    return { before: base, after: treated, relativeChange: relative, standardError: se, improved: better && large && significant, worsened: !better && large && significant };
+    if (!matched) return { before: null, after: null, relativeChange: null, standardError: null, improved: false, worsened: false };
+    policy.reset();
+    for (const [key, b] of before) {
+      const a = after.get(key);
+      if (a) policy.add(total, b.n, b.sum, b.squares, a.n, a.sum, a.squares);
+    }
+    const base = policy.before(), treated = policy.after();
+    const decision = policy.decision(Number(direction === "down"), minRelativeChange);
+    return {
+      before: base,
+      after: treated,
+      relativeChange: base ? (treated - base) / base : null,
+      standardError: policy.error(),
+      improved: decision === 1,
+      worsened: decision === -1
+    };
   }
   function primaryResult(db, exp, metric, baselineFrom, now) {
     const start = exp.startedAt;
@@ -199,7 +206,7 @@ function createVerdict(host) {
     const start = dayStart(from), end = dayEnd(to);
     if (keys.some((key) => key === "stage_failures" || key === "stage_retries" || key === "asks" || key === "task_reworks")) {
       const counters = ownerCounterDays(db, from, to);
-      for (const day of [...counters.user, ...counters.owner]) {
+      for (const days of [counters.user, counters.owner]) for (const day of days) {
         add("stage_failures", day.date, day.stageFailures, day.stageRecords);
         add("stage_retries", day.date, day.stageRetries, day.stageRecords);
         add("asks", day.date, day.asks, day.stageRecords);
@@ -207,23 +214,19 @@ function createVerdict(host) {
       }
     }
     if (out.has("review_rounds")) {
-      for (const row of db.prepare("SELECT credited_at, rework_rounds FROM work_units WHERE status = 'credited' AND credited_at >= ? AND credited_at < ?").all(start, end)) {
+      for (const row of db.prepare("SELECT credited_at, rework_rounds FROM work_units WHERE status = 'credited' AND credited_at >= ? AND credited_at < ?").iterate(start, end)) {
         add("review_rounds", ownerDateOf(row.credited_at), row.rework_rounds, 1);
       }
     }
     if (out.has("chat_asks")) {
-      for (const row of db.prepare("SELECT created_at FROM agent_interactions WHERE scope_kind = 'chat-turn' AND created_at >= ? AND created_at < ?").all(start, end)) add("chat_asks", ownerDateOf(row.created_at), 1, 0);
-      for (const row of db.prepare(`SELECT MIN(at) AS at FROM model_requests WHERE depth = 0 AND kind IN ('user_chat','task_chat') AND chat_turn_id IS NOT NULL AND at >= ? AND at < ? GROUP BY chat_turn_id`).all(start, end)) add("chat_asks", ownerDateOf(row.at), 0, 1);
+      for (const row of db.prepare("SELECT created_at FROM agent_interactions WHERE scope_kind = 'chat-turn' AND created_at >= ? AND created_at < ?").iterate(start, end)) add("chat_asks", ownerDateOf(row.created_at), 1, 0);
+      for (const row of db.prepare(`SELECT MIN(at) AS at FROM model_requests WHERE depth = 0 AND kind IN ('user_chat','task_chat') AND chat_turn_id IS NOT NULL AND at >= ? AND at < ? GROUP BY chat_turn_id`).iterate(start, end)) add("chat_asks", ownerDateOf(row.at), 0, 1);
     }
     return out;
   }
   function judgeRate(before, after) {
-    const sufficient = before.denominator > 0 && after.denominator > 0 && before.numerator + before.denominator >= VERDICT_RULES.minEvents && after.numerator + after.denominator >= VERDICT_RULES.minEvents;
-    if (!sufficient) return { sufficient, regressed: false };
-    const r1 = before.numerator / before.denominator, r2 = after.numerator / after.denominator;
-    const se = Math.sqrt(before.numerator / before.denominator ** 2 + after.numerator / after.denominator ** 2);
-    const significant = r1 !== r2 && Math.abs(r1 - r2) >= VERDICT_RULES.standardErrors * se;
-    return { sufficient, regressed: r2 > r1 && (r1 === 0 || (r2 - r1) / r1 >= VERDICT_RULES.relativeChange) && significant };
+    const result = policy.judge(before.numerator, before.denominator, after.numerator, after.denominator);
+    return { sufficient: result !== 0, regressed: result === 2 };
   }
   const sum = (days, from, to) => {
     let numerator = 0, denominator = 0;

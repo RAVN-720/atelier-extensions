@@ -132,3 +132,29 @@ describe('guardrails while watching', () => {
     expect(evaluateGuardrails(db, subject(), null, at('2026-11-19', 3), now).after).toEqual({ from: '2026-11-20', to: '2026-11-19' })
   })
 })
+
+describe('guardrail cursors', () => {
+  it('streams all review and chat rows and closes each cursor before opening the next', () => {
+    let busy = false, consumed = 0
+    const cursorDb = {
+      prepare(sql: string) {
+        expect(busy).toBe(false)
+        return {
+          *iterate(start: number) {
+            busy = true
+            try {
+              const date = start + HOUR
+              if (sql.includes('work_units')) yield { credited_at: date, rework_rounds: 2 }
+              else if (sql.includes('agent_interactions')) yield { created_at: date }
+              else { yield { at: date }; yield { at: date } }
+              consumed++
+            } finally { busy = false }
+          }
+        }
+      }
+    } as unknown as Database.Database
+    const result = evaluateGuardrails(cursorDb, subject({ guardrails: ['review_rounds', 'chat_asks'] }), null, START, at('2026-11-20'))
+    expect(consumed).toBe(6)
+    expect(result.guardrails.map(g => [g.before.rate, g.after.rate])).toEqual([[2, 2], [0.5, 0.5]])
+  })
+})

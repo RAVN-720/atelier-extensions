@@ -1,3 +1,4 @@
+import wasm from './verdict-wasm.json'
 import type Database from 'better-sqlite3'
 import type { ExperimentVerdictHost } from '@atelier-main/context-experiment-feature'
 import type {
@@ -11,21 +12,36 @@ import type {
  * volume, never on elapsed time. Every number comes from raw tables (model_requests depth 0,
  * the owner counters, work_units). Docs: docs/experiments.md. */
 
-const VERDICT_RULES = { standardErrors: 2, minEvents: 20, relativeChange: 0.3 } as const
+type VerdictKernel = {
+  standard_errors(): number
+  min_events(): number
+  min_runs(): number
+  ready_share(): number
+  sd(n: number, sum: number, squares: number): number
+  reset(): void
+  add(total: number, n: number, sum: number, squares: number, m: number, treated: number, treatedSquares: number): void
+  before(): number
+  after(): number
+  error(): number
+  decision(down: number, minimum: number): number
+  judge(n: number, d: number, m: number, e: number): number
+}
+const compiled = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
 export function createVerdict(host: ExperimentVerdictHost) {
 const { dayEnd, dayStart, ownerCounterDays, ownerDateOf, shiftDate } = host
+const policy = new WebAssembly.Instance(compiled).exports as unknown as VerdictKernel
 const DAY = 86_400_000
 
 const EXPERIMENT_RULES = {
   /** Runs per side a runtime×kind group needs before it enters the primary comparison. */
-  minRuns: 20,
+  minRuns: policy.min_runs(),
   /** The primary settles once ready groups hold this share of the after-window runs, so a rare group cannot hold the decision. */
-  readyShare: 0.9,
+  readyShare: policy.ready_share(),
   /** Default smallest relative primary change that counts as an improvement. */
   minRelativeChange: 0.05,
-  standardErrors: VERDICT_RULES.standardErrors,
+  standardErrors: policy.standard_errors(),
   /** Guardrail events (numerator + denominator) per side. */
-  minEvents: VERDICT_RULES.minEvents,
+  minEvents: policy.min_events(),
   /** Farthest a baseline reaches back before the start when it is short since the last switch change. */
   baselineMaxDays: 30,
   /** Longest a kept experiment's guardrails are watched before it is kept with what it has. */
@@ -68,9 +84,7 @@ type ExperimentSubject = Pick<ContextExperiment, 'scope' | 'filter' | 'primaryMe
 interface Moments { n: number; sum: number; squares: number }
 const side = (m: Moments | undefined): ExperimentMeanSide => {
   if (!m || !m.n) return { n: 0, mean: null, sd: null }
-  const mean = m.sum / m.n
-  const variance = m.n > 1 ? Math.max(0, (m.squares - m.n * mean * mean) / (m.n - 1)) : 0
-  return { n: m.n, mean, sd: Math.sqrt(variance) }
+  return { n: m.n, mean: m.sum / m.n, sd: policy.sd(m.n, m.sum, m.squares) }
 }
 const momentsOf = (values: number[]): Moments => ({ n: values.length, sum: values.reduce((a, b) => a + b, 0), squares: values.reduce((a, b) => a + b * b, 0) })
 
@@ -113,23 +127,26 @@ function latestValues(db: Database.Database, exp: ExperimentSubject, metric: Exp
 /** Stratified comparison of the given groups, means standardized to their pooled run mix so a
  * shift between runtimes or kinds does not read as an effect. */
 function compareGroups(before: Map<string, Moments>, after: Map<string, Moments>, direction: 'down' | 'up', minRelativeChange: number) {
-  const keys = [...before.keys()].filter(key => after.has(key))
-  const none = { before: null, after: null, relativeChange: null, standardError: null, improved: false, worsened: false }
-  if (!keys.length) return none
-  const total = keys.reduce((sum, key) => sum + before.get(key)!.n + after.get(key)!.n, 0)
-  let base = 0, treated = 0, variance = 0
-  for (const key of keys) {
-    const b = side(before.get(key)), a = side(after.get(key))
-    const w = (b.n + a.n) / total
-    base += w * b.mean!; treated += w * a.mean!
-    variance += w * w * (b.sd! ** 2 / b.n + a.sd! ** 2 / a.n)
+  let total = 0, matched = false
+  for (const [key, b] of before) {
+    const a = after.get(key)
+    if (!a) continue
+    total += b.n + a.n
+    matched = true
   }
-  const diff = treated - base, se = Math.sqrt(variance)
-  const relative = base ? diff / base : null
-  const significant = Math.abs(diff) >= EXPERIMENT_RULES.standardErrors * se && diff !== 0
-  const better = direction === 'down' ? diff < 0 : diff > 0
-  const large = relative !== null && Math.abs(relative) >= minRelativeChange
-  return { before: base, after: treated, relativeChange: relative, standardError: se, improved: better && large && significant, worsened: !better && large && significant }
+  if (!matched) return { before: null, after: null, relativeChange: null, standardError: null, improved: false, worsened: false }
+  // This synchronous pass calls no host hooks. A controller owns its accumulator.
+  policy.reset()
+  for (const [key, b] of before) {
+    const a = after.get(key)
+    if (a) policy.add(total, b.n, b.sum, b.squares, a.n, a.sum, a.squares)
+  }
+  const base = policy.before(), treated = policy.after()
+  const decision = policy.decision(Number(direction === 'down'), minRelativeChange)
+  return {
+    before: base, after: treated, relativeChange: base ? (treated - base) / base : null,
+    standardError: policy.error(), improved: decision === 1, worsened: decision === -1
+  }
 }
 
 /** One metric, counted by runs. Baseline = [baselineFrom, start); a group short there takes its
@@ -203,7 +220,7 @@ function dailyCounts(db: Database.Database, keys: ExperimentGuardrail[], from: s
   const start = dayStart(from), end = dayEnd(to)
   if (keys.some(key => key === 'stage_failures' || key === 'stage_retries' || key === 'asks' || key === 'task_reworks')) {
     const counters = ownerCounterDays(db, from, to)
-    for (const day of [...counters.user, ...counters.owner]) {
+    for (const days of [counters.user, counters.owner]) for (const day of days) {
       add('stage_failures', day.date, day.stageFailures, day.stageRecords)
       add('stage_retries', day.date, day.stageRetries, day.stageRecords)
       add('asks', day.date, day.asks, day.stageRecords)
@@ -211,27 +228,22 @@ function dailyCounts(db: Database.Database, keys: ExperimentGuardrail[], from: s
     }
   }
   if (out.has('review_rounds')) {
-    for (const row of db.prepare("SELECT credited_at, rework_rounds FROM work_units WHERE status = 'credited' AND credited_at >= ? AND credited_at < ?").all(start, end) as Array<{ credited_at: number; rework_rounds: number }>) {
+    for (const row of db.prepare("SELECT credited_at, rework_rounds FROM work_units WHERE status = 'credited' AND credited_at >= ? AND credited_at < ?").iterate(start, end) as Iterable<{ credited_at: number; rework_rounds: number }>) {
       add('review_rounds', ownerDateOf(row.credited_at), row.rework_rounds, 1)
     }
   }
   if (out.has('chat_asks')) {
-    for (const row of db.prepare("SELECT created_at FROM agent_interactions WHERE scope_kind = 'chat-turn' AND created_at >= ? AND created_at < ?").all(start, end) as Array<{ created_at: number }>) add('chat_asks', ownerDateOf(row.created_at), 1, 0)
-    for (const row of db.prepare(`SELECT MIN(at) AS at FROM model_requests WHERE depth = 0 AND kind IN ('user_chat','task_chat') AND chat_turn_id IS NOT NULL AND at >= ? AND at < ? GROUP BY chat_turn_id`).all(start, end) as Array<{ at: number }>) add('chat_asks', ownerDateOf(row.at), 0, 1)
+    for (const row of db.prepare("SELECT created_at FROM agent_interactions WHERE scope_kind = 'chat-turn' AND created_at >= ? AND created_at < ?").iterate(start, end) as Iterable<{ created_at: number }>) add('chat_asks', ownerDateOf(row.created_at), 1, 0)
+    for (const row of db.prepare(`SELECT MIN(at) AS at FROM model_requests WHERE depth = 0 AND kind IN ('user_chat','task_chat') AND chat_turn_id IS NOT NULL AND at >= ? AND at < ? GROUP BY chat_turn_id`).iterate(start, end) as Iterable<{ at: number }>) add('chat_asks', ownerDateOf(row.at), 0, 1)
   }
   return out
 }
 
-/** The owner bets' bar (VERDICT_RULES): >= 20 events (numerator + denominator) and a non-zero
+/** The owner bets' bar (Rust policy): >= 20 events (numerator + denominator) and a non-zero
  * denominator per side; regressed = >= 30% relatively worse and >= 2 Poisson standard errors. */
 function judgeRate(before: ExperimentRateSide, after: ExperimentRateSide): { sufficient: boolean; regressed: boolean } {
-  const sufficient = before.denominator > 0 && after.denominator > 0
-    && before.numerator + before.denominator >= VERDICT_RULES.minEvents && after.numerator + after.denominator >= VERDICT_RULES.minEvents
-  if (!sufficient) return { sufficient, regressed: false }
-  const r1 = before.numerator / before.denominator, r2 = after.numerator / after.denominator
-  const se = Math.sqrt(before.numerator / before.denominator ** 2 + after.numerator / after.denominator ** 2)
-  const significant = r1 !== r2 && Math.abs(r1 - r2) >= VERDICT_RULES.standardErrors * se
-  return { sufficient, regressed: r2 > r1 && (r1 === 0 || (r2 - r1) / r1 >= VERDICT_RULES.relativeChange) && significant }
+  const result = policy.judge(before.numerator, before.denominator, after.numerator, after.denominator)
+  return { sufficient: result !== 0, regressed: result === 2 }
 }
 
 const sum = (days: Map<string, Counts>, from: string, to: string) => {
