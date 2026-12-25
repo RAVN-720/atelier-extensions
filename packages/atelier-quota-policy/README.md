@@ -19,3 +19,5 @@ writes them. The bridge preserves host date and decimal formatting and keeps
 task titles in UTF-16. Hosts with only `all()` still use their original arrays.
 Cursor errors end the snapshot without replaying a partial read. Run `npm test`
 for the built package and `npm run test:integration` for host integration.
+
+Run `sh rust/build.sh` to compile the sprint state table, quota preference defaults and ordered validation rules together with the pacing kernel. The desktop and mobile control render the selected status with the live locale and system date formatter.

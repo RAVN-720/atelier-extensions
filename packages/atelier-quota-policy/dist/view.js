@@ -21822,11 +21822,11 @@
       const key = source.trim();
       return Object.hasOwn(catalog, key) ? source.replace(key, () => catalog[key]) : source;
     }
-    function msg6(parts, ...values) {
+    function msg5(parts, ...values) {
       const key = parts.reduce((text, part, i) => text + "{" + (i - 1) + "}" + part);
       return t2(key).replace(/\{(\d+)\}/g, (_, index) => String(values[Number(index)]));
     }
-    return { t: t2, msg: msg6 };
+    return { t: t2, msg: msg5 };
   }
 
   // ../../view-ui/catalog.ts
@@ -21844,7 +21844,7 @@
       if (entry === void 0) return source;
       return source.replace(key, () => typeof entry === "string" ? entry : entry[0]);
     }
-    function msg6(parts, ...values) {
+    function msg5(parts, ...values) {
       const source = parts.reduce((text2, part, i) => text2 + "{" + (i - 1) + "}" + part);
       const key = source.trim();
       const entry = lookup(key);
@@ -21860,7 +21860,7 @@
       }
       return source.replace(key, () => result + text.slice(cursor));
     }
-    const bound = { t: t2, msg: msg6 };
+    const bound = { t: t2, msg: msg5 };
     cache.set(data, bound);
     return bound;
   }
@@ -27681,12 +27681,12 @@
   function $081058010ef8962e$export$2317d149ed6f78c4(props) {
     let { onDismiss, ...otherProps } = props;
     let stringFormatter = (0, $cf2482eff2eeeec2$export$f12b703ca79dfbb1)((0, $parcel$interopDefault($8ad4f9eb0c0f6434$exports)), "@react-aria/overlays");
-    let labels = (0, $e8ac3c3f5d4bae7f$export$d6875122194c7b44)(otherProps, stringFormatter.format("dismiss"));
+    let labels2 = (0, $e8ac3c3f5d4bae7f$export$d6875122194c7b44)(otherProps, stringFormatter.format("dismiss"));
     let onClick = () => {
       if (onDismiss) onDismiss();
     };
     return /* @__PURE__ */ (0, import_react43.default).createElement((0, $ea3928288112382f$export$439d29a4e110a164), null, /* @__PURE__ */ (0, import_react43.default).createElement("button", {
-      ...labels,
+      ...labels2,
       tabIndex: -1,
       onClick,
       style: {
@@ -28468,29 +28468,22 @@
     ] });
   }
 
+  // src/shared/settings.json
+  var defaults = { sprintAutoEnabled: true, sprintAutoCodexEnabled: true, sprintAutoClaudeEnabled: true, primaryHome: "~/.codex-atelier-1", secondaryHome: "~/.codex-atelier-2", lowUsageEnabled: false, lowUsagePercent: 20, lowRemainingEnabled: true, lowRemainingPercent: 20, surplusEnabled: false, surplusPercent: 20, leadHours: 24 };
+  var switches = ["lowUsageEnabled", "lowRemainingEnabled", "surplusEnabled"];
+  var ranges = [{ key: "lowUsagePercent", max: 100, error: "Percentages must be between 0 and 100." }, { key: "lowRemainingPercent", max: 100, error: "Percentages must be between 0 and 100." }, { key: "surplusPercent", max: 100, error: "Percentages must be between 0 and 100." }, { key: "leadHours", max: 168, error: "Lead time must be between 0 and 168 hours." }];
+  var blockers = ["unreadable", "exhausted", "no_reset"];
+  var labels = ["idle", "auto", "idle", "manual", "idle", "autoUntil", "idle", "manualUntil", "scheduled", "auto", "scheduled", "manual", "scheduled", "autoUntil", "scheduled", "manualUntil", "unreadable", "auto", "unreadable", "manual", "unreadable", "autoUntil", "unreadable", "manualUntil", "unreadable", "auto", "unreadable", "manual", "unreadable", "autoUntil", "unreadable", "manualUntil", "exhausted", "auto", "exhausted", "manual", "exhausted", "autoUntil", "exhausted", "manualUntil", "exhausted", "auto", "exhausted", "manual", "exhausted", "autoUntil", "exhausted", "manualUntil", "no_reset", "auto", "no_reset", "manual", "no_reset", "autoUntil", "no_reset", "manualUntil", "no_reset", "auto", "no_reset", "manual", "no_reset", "autoUntil", "no_reset", "manualUntil"];
+
   // src/shared/quota.ts
   var quotaSprintProvider = (id) => id.startsWith("claude") ? "claude" : "codex";
   var QUOTA_SPRINT_AUTO_KEYS = ["sprintAutoCodexEnabled", "sprintAutoClaudeEnabled"];
-  var QUOTA_SPRINT_LEAD_MS = 4 * 36e5;
   var CODEX_DAY_MS = 864e5;
   var CODEX_WEEK_MS = 7 * CODEX_DAY_MS;
   function quotaSettingsPatch(snapshot, keys) {
     return { ...snapshot, patchKeys: [...keys] };
   }
-  var DEFAULT_QUOTA_SETTINGS = {
-    sprintAutoEnabled: true,
-    sprintAutoCodexEnabled: true,
-    sprintAutoClaudeEnabled: true,
-    primaryHome: "~/.codex-atelier-1",
-    secondaryHome: "~/.codex-atelier-2",
-    lowUsageEnabled: false,
-    lowUsagePercent: 20,
-    lowRemainingEnabled: true,
-    lowRemainingPercent: 20,
-    surplusEnabled: false,
-    surplusPercent: 20,
-    leadHours: 24
-  };
+  var DEFAULT_QUOTA_SETTINGS = defaults;
   var isHomePath = (value) => typeof value === "string" && (value === "" || value.startsWith("/") || value.startsWith("~/"));
   function validateQuotaSettings(input) {
     if (!input || !isHomePath(input.secondaryHome)) {
@@ -28505,13 +28498,12 @@
     if (!isHomePath(input.primaryHome) || input.primaryHome === "") {
       throw new Error("Account 1 home must be an absolute path or start with ~/ (on the daemon host).");
     }
-    for (const key of ["lowUsageEnabled", "lowRemainingEnabled", "surplusEnabled"]) {
+    for (const key of switches) {
       if (typeof input[key] !== "boolean") throw new Error(`Invalid ${key}`);
     }
-    for (const key of ["lowUsagePercent", "lowRemainingPercent", "surplusPercent", "leadHours"]) {
-      if (!Number.isFinite(input[key]) || input[key] < 0 || input[key] > (key === "leadHours" ? 168 : 100)) {
-        throw new Error(key === "leadHours" ? "Lead time must be between 0 and 168 hours." : "Percentages must be between 0 and 100.");
-      }
+    for (const { key, max, error } of ranges) {
+      const value = input[key];
+      if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > max) throw new Error(error);
     }
     return Object.fromEntries(Object.keys(DEFAULT_QUOTA_SETTINGS).map((key) => [key, input[key]]));
   }
@@ -29026,24 +29018,32 @@
 
   // view/QuotaSprintControls.tsx
   var import_react60 = __toESM(require_react());
-
-  // view/quota-sprint-label.ts
+  var import_jsx_runtime12 = __toESM(require_jsx_runtime());
   var { msg: msg4, t: uiText5 } = compiledMessages(messages_compiled_default);
   var date = (at) => new Date(at).toLocaleString(getLocale(), { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
   function quotaSprintLabel(provider) {
     const sprint = provider.sprint;
-    if (!sprint) return msg4`${provider.name}：尚未取得衝刺狀態`;
-    if (sprint.active) return msg4`${provider.name}：${sprint.source === "manual" ? uiText5("\u624B\u52D5") : uiText5("\u81EA\u52D5")}衝刺中${sprint.until != null ? msg4`，到 ${date(sprint.until)} 重置` : ""}`;
-    if (sprint.blocked === "unreadable") return msg4`${provider.name}：讀不到額度，暫不衝刺`;
-    if (sprint.blocked === "exhausted") return msg4`${provider.name}：額度已用完，無法衝刺`;
-    if (sprint.blocked === "no_reset") return msg4`${provider.name}：重置時間未知，暫不衝刺`;
-    if (sprint.autoStartsAt != null) return msg4`${provider.name}：每週額度重置前 4 小時（${date(sprint.autoStartsAt)}）自動開啟衝刺`;
-    return msg4`${provider.name}：未開啟衝刺，使用一般限制`;
+    const mode = sprint ? labels[Number(!!sprint.active) | Number(sprint.source === "manual") << 1 | Number(sprint.until != null) << 2 | Number(sprint.autoStartsAt != null) << 3 | blockers.indexOf(sprint.blocked ?? "") + 1 << 4] : "absent";
+    switch (mode) {
+      case "absent":
+        return msg4`${provider.name}：尚未取得衝刺狀態`;
+      case "auto":
+      case "manual":
+      case "autoUntil":
+      case "manualUntil":
+        return msg4`${provider.name}：${mode === "manual" || mode === "manualUntil" ? uiText5("\u624B\u52D5") : uiText5("\u81EA\u52D5")}衝刺中${mode === "autoUntil" || mode === "manualUntil" ? msg4`，到 ${date(sprint.until)} 重置` : ""}`;
+      case "unreadable":
+        return msg4`${provider.name}：讀不到額度，暫不衝刺`;
+      case "exhausted":
+        return msg4`${provider.name}：額度已用完，無法衝刺`;
+      case "no_reset":
+        return msg4`${provider.name}：重置時間未知，暫不衝刺`;
+      case "scheduled":
+        return msg4`${provider.name}：每週額度重置前 4 小時（${date(sprint.autoStartsAt)}）自動開啟衝刺`;
+      default:
+        return msg4`${provider.name}：未開啟衝刺，使用一般限制`;
+    }
   }
-
-  // view/QuotaSprintControls.tsx
-  var import_jsx_runtime12 = __toESM(require_jsx_runtime());
-  var { msg: msg5, t: uiText6 } = compiledMessages(messages_compiled_default);
   function QuotaSprintControls({ snapshot, scope, provider, onChange }) {
     useLocale();
     const [busy, setBusy] = (0, import_react60.useState)(false);
@@ -29076,19 +29076,19 @@
         }
       }
     }
-    return /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("section", { className: "quota-sprint-controls", "aria-label": uiText6("\u885D\u523A\u6A21\u5F0F"), children: [
+    return /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("section", { className: "quota-sprint-controls", "aria-label": uiText5("\u885D\u523A\u6A21\u5F0F"), children: [
       (provider ? [provider] : ["codex", "claude"]).map((selected) => {
         const providers = snapshot.providers.filter((account) => quotaSprintProvider(account.id) === selected);
         if (!providers.length) return null;
         const name = selected === "codex" ? "Codex" : "Claude";
         const current = snapshot.sprintModes?.[selected] ?? snapshot.sprintMode ?? "auto";
-        return /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("section", { className: "quota-sprint-provider", "aria-label": msg5`${name} 衝刺模式`, children: [
+        return /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("section", { className: "quota-sprint-provider", "aria-label": msg4`${name} 衝刺模式`, children: [
           /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("h2", { children: [
             name,
             " ",
-            uiText6("\u885D\u523A\u6A21\u5F0F")
+            uiText5("\u885D\u523A\u6A21\u5F0F")
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "quota-sprint-choices", role: "group", "aria-label": msg5`${name} 衝刺模式選擇`, children: [["auto", uiText6("\u81EA\u52D5")], ["on", uiText6("\u958B\u555F")], ["off", uiText6("\u95DC\u9589")]].map(([mode, label]) => /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "quota-sprint-choices", role: "group", "aria-label": msg4`${name} 衝刺模式選擇`, children: [["auto", uiText5("\u81EA\u52D5")], ["on", uiText5("\u958B\u555F")], ["off", uiText5("\u95DC\u9589")]].map(([mode, label]) => /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
             Pressable,
             {
               className: `btn ${current === mode ? "primary" : ""}`,
@@ -29102,15 +29102,15 @@
           /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "quota-sprint-status", "aria-live": "polite", children: providers.map((account) => /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { children: quotaSprintLabel(account) }, account.id)) })
         ] }, selected);
       }),
-      /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { className: "page-subtitle", children: uiText6("\u958B\u555F\u5F8C\u53EF\u8D85\u904E\u4E00\u822C\u984D\u5EA6\u4E0A\u9650\uFF0C\u76F4\u5230\u5E33\u865F\u91CD\u7F6E\u3002\u95DC\u9589\u6703\u6062\u5FA9\u4E00\u822C\u9650\u5236\uFF0C\u5305\u542B\u6D88\u8017\u904E\u5FEB\u715E\u8ECA\u3002") }),
-      busy && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { role: "status", className: "page-subtitle", children: uiText6("\u6B63\u5728\u5132\u5B58\u2026") }),
+      /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { className: "page-subtitle", children: uiText5("\u958B\u555F\u5F8C\u53EF\u8D85\u904E\u4E00\u822C\u984D\u5EA6\u4E0A\u9650\uFF0C\u76F4\u5230\u5E33\u865F\u91CD\u7F6E\u3002\u95DC\u9589\u6703\u6062\u5FA9\u4E00\u822C\u9650\u5236\uFF0C\u5305\u542B\u6D88\u8017\u904E\u5FEB\u715E\u8ECA\u3002") }),
+      busy && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { role: "status", className: "page-subtitle", children: uiText5("\u6B63\u5728\u5132\u5B58\u2026") }),
       error && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { role: "alert", children: error })
     ] });
   }
 
   // view/index.tsx
   var import_jsx_runtime13 = __toESM(require_jsx_runtime());
-  var { t: uiText7 } = compiledMessages(messages_compiled_default);
+  var { t: uiText6 } = compiledMessages(messages_compiled_default);
   var view = globalThis.atelierView;
   function Sprint({ state }) {
     useLocale();
@@ -29126,8 +29126,8 @@
     };
     return value ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(QuotaSprintControls, { snapshot: { ...value, providers: value.accounts ?? value.providers }, scope: view, provider: state.params.provider === "codex" || state.params.provider === "claude" ? state.params.provider : void 0, onChange: choose }) : error ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("p", { role: "alert", children: [
       error,
-      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Pressable, { onClick: refresh, children: uiText7("\u91CD\u8A66") })
-    ] }) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(LoadingSkeleton, { label: uiText7("\u984D\u5EA6") });
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Pressable, { onClick: refresh, children: uiText6("\u91CD\u8A66") })
+    ] }) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(LoadingSkeleton, { label: uiText6("\u984D\u5EA6") });
   }
   function App() {
     const [state, setState] = (0, import_react61.useState)({ active: false, params: {} });

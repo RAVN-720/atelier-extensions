@@ -1,12 +1,35 @@
 import viewCatalog from '../messages.compiled.json'
-import { compiledMessages, useLocale as useUiLocale } from '../../../view-ui/catalog'
+import { compiledMessages, getLocale, useLocale as useUiLocale } from '../../../view-ui/catalog'
 const { msg, t: uiText } = compiledMessages(viewCatalog)
 import { Pressable } from '../../../view-ui/Controls'
 import { useEffect, useRef, useState } from 'react'
-import type { BudgetSnapshot, QuotaSprintMode, QuotaSprintProvider } from '../src/shared/contracts/system'
+import type { BudgetProvider, BudgetSnapshot, QuotaSprintMode, QuotaSprintProvider } from '../src/shared/contracts/system'
 import { quotaSprintProvider } from '../src/shared/quota'
-import { quotaSprintLabel } from './quota-sprint-label'
+import { labels, blockers } from '../src/shared/settings.json'
 import './quota-sprint.css'
+
+const date = (at: number) => new Date(at).toLocaleString(getLocale(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+
+/** Shared wording for the phone and desktop; scheduling remains daemon-owned. */
+export function quotaSprintLabel(provider: BudgetProvider): string {
+  const sprint = provider.sprint
+  // Rust resolves precedence, including stale blocked flags on an active sprint.
+  const mode = sprint ? labels[
+    Number(!!sprint.active) | (Number(sprint.source === 'manual') << 1) |
+    (Number(sprint.until != null) << 2) | (Number(sprint.autoStartsAt != null) << 3) |
+    ((blockers.indexOf(sprint.blocked ?? '') + 1) << 4)
+  ] : 'absent'
+  switch (mode) {
+    case 'absent': return msg`${provider.name}：尚未取得衝刺狀態`
+    case 'auto': case 'manual': case 'autoUntil': case 'manualUntil':
+      return msg`${provider.name}：${mode === 'manual' || mode === 'manualUntil' ? uiText('手動') : uiText('自動')}衝刺中${mode === 'autoUntil' || mode === 'manualUntil' ? msg`，到 ${date(sprint!.until!)} 重置` : ''}`
+    case 'unreadable': return msg`${provider.name}：讀不到額度，暫不衝刺`
+    case 'exhausted': return msg`${provider.name}：額度已用完，無法衝刺`
+    case 'no_reset': return msg`${provider.name}：重置時間未知，暫不衝刺`
+    case 'scheduled': return msg`${provider.name}：每週額度重置前 4 小時（${date(sprint!.autoStartsAt!)}）自動開啟衝刺`
+    default: return msg`${provider.name}：未開啟衝刺，使用一般限制`
+  }
+}
 
 export function QuotaSprintControls({ snapshot, scope, provider, onChange }: {
   snapshot: BudgetSnapshot; scope: object; provider?: QuotaSprintProvider; onChange: (mode: QuotaSprintMode, provider: QuotaSprintProvider) => Promise<unknown>
