@@ -176,3 +176,55 @@ it('stages only verified canvas images, deduplicates attachments and cleans stag
   } finally { staged.dispose() }
   expect(existsSync(staged.images[0])).toBe(false)
 })
+
+it('keeps separate host limits and avoids racing the same pending turns on every wake', async () => {
+  const f = fixture()
+  for (const id of ['a', 'b', 'c', 'd', 'e']) f.enqueue(id, id)
+  f.db.prepare("UPDATE canvases SET host_id='other' WHERE id='e'").run()
+  const turns: Array<{ id: string; finish(): void }> = []
+  const pending = f.first.drainCanvasReplies(options => new Promise(resolve => {
+    turns.push({ id: JSON.parse(options.prompt).requests[0].messageId, finish: () => resolve(answer('done')) })
+  }))
+  await vi.waitFor(() => expect(turns.map(t => t.id)).toEqual(['a', 'b', 'c', 'e']))
+  const races = vi.spyOn(Promise, 'race')
+  try {
+    for (let i = 0; i < 50; i++) { f.first.wakeCanvasReplies(); await Promise.resolve() }
+    expect(turns).toHaveLength(4)
+    expect(races).not.toHaveBeenCalled()
+  } finally { races.mockRestore() }
+  turns[0].finish()
+  await vi.waitFor(() => expect(turns[4]?.id).toBe('d'))
+  for (const turn of turns.slice(1)) turn.finish()
+  await pending
+  expect(f.replies()).toHaveLength(5)
+})
+
+it('keeps requests in order and splits a canvas after twenty messages', async () => {
+  const f = fixture()
+  const ids = Array.from({ length: 23 }, (_, i) => 'message-' + i)
+  for (const id of ids) f.enqueue('batch', id)
+  const batches: string[][] = []
+  await f.first.drainCanvasReplies(async options => {
+    batches.push(JSON.parse(options.prompt).requests.map((r: { messageId: string }) => r.messageId))
+    return { reply: 'done', sessionId: 'fixture', usage: null }
+  })
+  expect(batches).toEqual([ids.slice(0, 20), ids.slice(20)])
+  expect(f.replies()).toHaveLength(23)
+})
+
+it('releases active replies and accepts the next request after a transport cleanup error', async () => {
+  const close = vi.fn().mockRejectedValueOnce(new Error('fixture close failed')).mockResolvedValue(undefined)
+  const f = fixture({ startCanvasTurnMcp: async () => ({ url: 'http://127.0.0.1:1/canvas-turn', close }) })
+  f.enqueue('canvas', 'one')
+  let first: AbortSignal | undefined
+  await expect(f.first.drainCanvasReplies(async options => {
+    first = options.signal
+    return answer('first')
+  })).rejects.toThrow('fixture close failed')
+  f.first.wakeCanvasReplies()
+  expect(first?.aborted).toBe(false)
+  f.enqueue('canvas', 'two')
+  await f.first.drainCanvasReplies(async () => answer('next'))
+  expect(f.replies()).toHaveLength(2)
+  expect(close).toHaveBeenCalledTimes(2)
+})
