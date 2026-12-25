@@ -5,6 +5,9 @@ const NONE: usize = usize::MAX;
 #[derive(Default)]
 struct Row {
     active: bool,
+    previous: f64,
+    original: usize,
+    own: usize,
     code: bool,
     kept: bool,
     points: Option<f64>,
@@ -212,18 +215,61 @@ pub extern "C" fn delivery(
     state: usize,
     judged: bool,
     root: bool,
-) -> usize {
+    previous: f64,
+) {
     let (own, kept) = eligibility(state, judged, root);
     DATA.with_borrow_mut(|data| {
         data.ensure(i);
         let row = &mut data.rows[i];
         row.active = true;
+        row.original = state;
+        row.own = own;
+        row.previous = previous;
         row.time = time;
         row.points = (own == CREDITED && !points.is_nan()).then_some(points);
         row.code = code;
         row.kept = kept;
     });
-    own
+}
+
+// Bit 0 requests a write. Bit 1 marks an actual credit change. A SQL
+// NULL (NaN on input) still needs writing even when its value was zero.
+fn update(previous: f64, current: f64, metadata_changed: bool) -> u32 {
+    let changed = if previous.is_nan() {
+        current != 0.0
+    } else {
+        previous != current
+    };
+    u32::from(metadata_changed || previous != current) | (u32::from(changed) << 1)
+}
+
+#[no_mangle]
+pub extern "C" fn inactive_update(previous: f64, covered: bool) -> u32 {
+    update(previous, 0.0, covered)
+}
+
+#[no_mangle]
+pub extern "C" fn delivery_update(i: usize, same_cover: bool) -> u32 {
+    DATA.with_borrow(|ledger| {
+        let row = &ledger.rows[i];
+        let state = if row.primary == Some(i) {
+            row.own
+        } else {
+            COVERED
+        };
+        update(row.previous, row.net, !same_cover || state != row.original) | ((state as u32) << 2)
+    })
+}
+
+#[test]
+fn distinguishes_metadata_repairs_from_credit_changes() {
+    assert_eq!(inactive_update(f64::NAN, false), 1);
+    assert_eq!(inactive_update(0.0, false), 0);
+    assert_eq!(inactive_update(-0.0, true), 1);
+    assert_eq!(inactive_update(3.0, true), 3);
+    assert_eq!(update(7., 7., false), 0);
+    assert_eq!(update(f64::NAN, 7., false), 3);
+    assert_eq!(update(7., 7., true), 1);
 }
 
 // IDs arrive in SQLite order. Preserve JS UTF-16 tie breaks separately,

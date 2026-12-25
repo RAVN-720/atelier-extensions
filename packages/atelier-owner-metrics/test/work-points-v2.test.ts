@@ -551,3 +551,29 @@ describe('streamed credit rows', () => {
     expect(writes).toEqual([])
   })
 })
+
+it('repairs inactive rows in ledger order and treats null-to-zero as metadata only', () => {
+  const updates: unknown[][] = []
+  let open = false
+  const records = [
+    { id: 'a', state: 'excluded', credited: 0, coveredBy: null },
+    { id: 'b', state: 'unverified', credited: null, coveredBy: null },
+    { id: 'c', state: 'failed', credited: null, coveredBy: null },
+    { id: 'd', state: 'excluded', credited: 0, coveredBy: 'a' }
+  ]
+  const db = { prepare(sql: string) {
+    return {
+      *iterate() {
+        open = true
+        try { if (sql.includes('FROM work_points_v2')) yield* records }
+        finally { open = false }
+      },
+      run(...args: unknown[]) {
+        expect(open).toBe(false)
+        updates.push(args)
+      }
+    }
+  } } as unknown as ReturnType<typeof getDb>
+  attributeWorkPoints(db, NOW)
+  expect(updates).toEqual([['unverified', null, 0, 'b'], ['failed', null, 0, 'c'], ['excluded', null, 0, 'd']])
+})
