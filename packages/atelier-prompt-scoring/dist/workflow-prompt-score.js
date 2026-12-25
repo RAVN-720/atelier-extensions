@@ -7,7 +7,7 @@ exports.exitValues = exitValues;
 exports.exitOwner = exitOwner;
 exports.scorePrompt = scorePrompt;
 const prompt_keys_1 = require("./shared/prompt-keys");
-const model_json_1 = require("./model-json");
+const model_json_js_1 = require("../dist/model-json.js");
 const prompt_text_1 = require("./shared/prompt-text");
 const localized_text_1 = require("./shared/localized-text");
 const prompt_corpus_1 = require("./prompt-corpus");
@@ -56,7 +56,7 @@ ${rows.map(row => JSON.stringify(row)).join('\n')}
 Reply with only a JSON array, one object per sentence in order: {"id": "<id>", "place": "<one of the places>", "skillName": "<name or empty>"}.`;
 exports.placePrompt = placePrompt;
 function parsePlaceReply(reply, ids) {
-    const out = {}, rows = (0, model_json_1.lastJsonValue)(reply, '[');
+    const out = {}, rows = (0, model_json_js_1.lastJsonValue)(reply, '[');
     if (!Array.isArray(rows))
         return out;
     for (const row of rows) {

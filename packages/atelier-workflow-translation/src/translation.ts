@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { MissingTranslation, TranslateWithModel, TranslationAnswer, TranslationHost, TranslationTarget } from './contracts'
-import { lastJsonValue } from './model-json'
+import { lastJsonValue } from '../dist/model-json.js'
 
 export const TRANSLATION_BATCH = 40
 export const TRANSLATION_LIMITS = { runsPerDay: 60, locales: 3, longestWaitMs: 6 * 60 * 60_000 } as const

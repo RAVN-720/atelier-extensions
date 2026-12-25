@@ -1,5 +1,5 @@
 import type { PromptChoice, PromptDecision, PromptDestination, PromptIssue, PromptMoveTarget, PromptProposal } from './shared/contracts/workflow-prompts'
-import { lastJsonValue } from './shared/model-json'
+import { lastJsonValue } from '../dist/shared/model-json.js'
 import { diffText, draftSentences, pairSentences, sentenceTexts, spansOverlap, applyEdits, hiddenLines, hiddenRegions, orderEdits, promptLines, promptSentences, removalRange, type PromptLine, type PromptSentence } from './shared/prompt-text'
 
 /**

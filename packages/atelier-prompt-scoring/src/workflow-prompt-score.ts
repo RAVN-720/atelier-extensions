@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3'
 import { PROMPT_LAYER_KEYS } from './shared/prompt-keys'
 import type { PromptIssue, PromptLayerKey, PromptScoreView } from './shared/contracts/workflow-prompts'
-import { lastJsonValue } from './model-json'
+import { lastJsonValue } from '../dist/model-json.js'
 import { promptSentences, withoutFinalPunctuation } from './shared/prompt-text'
 import { resolveText, type LocaleTexts } from './shared/localized-text'
 import type { Decide } from './contracts'

@@ -2,7 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.PromptPlan = exports.PlanError = void 0;
 exports.planPrompt = planPrompt;
-const model_json_1 = require("./shared/model-json");
+const model_json_js_1 = require("../dist/shared/model-json.js");
 const prompt_text_1 = require("./shared/prompt-text");
 class PlanError extends Error {
 }
@@ -517,7 +517,7 @@ class PromptPlan {
     accept(reply) {
         if (!this.items.length)
             return;
-        const answers = (0, model_json_1.lastJsonValue)(reply, '['), ids = new Set(this.items.map(item => item.id));
+        const answers = (0, model_json_js_1.lastJsonValue)(reply, '['), ids = new Set(this.items.map(item => item.id));
         if (!Array.isArray(answers))
             throw new PlanError('沒有拿到可用的結果，請再優化一次');
         const byId = new Map();

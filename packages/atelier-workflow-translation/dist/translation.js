@@ -4,7 +4,7 @@ exports.translationPrompt = exports.TRANSLATION_LIMITS = exports.TRANSLATION_BAT
 exports.translationAnswers = translationAnswers;
 exports.createTranslationService = createTranslationService;
 const node_crypto_1 = require("node:crypto");
-const model_json_1 = require("./model-json");
+const model_json_js_1 = require("../dist/model-json.js");
 exports.TRANSLATION_BATCH = 40;
 exports.TRANSLATION_LIMITS = { runsPerDay: 60, locales: 3, longestWaitMs: 6 * 60 * 60_000 };
 const RECENT_JOB_MS = 24 * 60 * 60_000;
@@ -19,7 +19,7 @@ Reply with only a JSON array, one object per row: {"id": "<id>", "text": "<trans
 exports.translationPrompt = translationPrompt;
 /** Ignore unanswered rows. Keep existing translations, taking only the new word marks. */
 function translationAnswers(rows, reply) {
-    const answers = (0, model_json_1.lastJsonValue)(reply, '[');
+    const answers = (0, model_json_js_1.lastJsonValue)(reply, '[');
     if (!Array.isArray(answers))
         return [];
     const saved = [];
