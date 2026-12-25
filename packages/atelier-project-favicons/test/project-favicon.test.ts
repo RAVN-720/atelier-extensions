@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { activate, createProjectFaviconService, nodeFetch, type FetchLike, type LookupLike } from '../src'
-import { FAVICON_MAX_BYTES, isOwnerAvatarUrl, isVendorIconHost } from '../src/favicon-sources'
+import { FAVICON_MAX_BYTES, isOwnerAvatarUrl, isVendorIconHost } from '../src/host'
 import type { FaviconProject, LocalIconCandidate, ProjectResource, ProjectResourceKind } from '../src/host'
 import { JPEG_1X1, MALFORMED_SVG, SVG_DOCUMENT, TRUNCATED_PNG, WRONG_NAMESPACE_SVG, forgedIco, pngBytes } from './images'
 

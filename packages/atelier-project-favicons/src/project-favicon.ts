@@ -11,7 +11,7 @@ import {
   pickFaviconSource,
   pickVendorAvatarUrls,
   type FaviconSource
-} from './favicon-sources'
+} from './host'
 import type { FaviconHost, LocalIconCandidate, ProjectResource } from './host'
 
 /** A resolved favicon is re-checked once a week; a miss is retried after a day. */

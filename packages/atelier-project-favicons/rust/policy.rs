@@ -1,6 +1,7 @@
 //! URL parsing and DNS remain with the host. Rust checks literal addresses and
 //! scans page-declared icon links at UTF-16 offsets.
 mod addresses;
+mod sources;
 use std::cell::RefCell;
 type Text<'a> = &'a [u16];
 fn ws(c: u16) -> bool {

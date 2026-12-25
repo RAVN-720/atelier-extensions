@@ -61,3 +61,30 @@ mod tests {
         assert!(!mood_pending(true, 0.));
     }
 }
+
+// A queued mood needs up to 1,500 UTF-16 units. A report displays only
+// the opening 40, and a presence check only asks whether any text qualifies.
+// Return the number of units to append, including a separating LF.
+#[no_mangle]
+pub extern "C" fn form_limit(mode: u32) -> u32 {
+    match mode {
+        1 => 40,
+        2 => 1,
+        _ => mood_limit(6),
+    }
+}
+#[no_mangle]
+pub extern "C" fn form_part(limit: u32, used: u32, length: u32) -> u32 {
+    if length < 4 { return 0; }
+    limit.saturating_sub(used).min(length.saturating_add((used != 0) as u32))
+}
+#[test]
+fn form_boundaries() {
+    assert_eq!(form_part(form_limit(0), 0, 3), 0);
+    assert_eq!(form_part(form_limit(0), 0, 99999), 1500);
+    assert_eq!(form_part(form_limit(0), 1499, 4), 1);
+    assert_eq!(form_part(form_limit(1), 4, 8), 9);
+    assert_eq!(form_part(form_limit(1), 39, 4), 1);
+    assert_eq!(form_part(form_limit(1), 40, 4), 0);
+    assert_eq!(form_part(form_limit(2), 0, 4), 1);
+}

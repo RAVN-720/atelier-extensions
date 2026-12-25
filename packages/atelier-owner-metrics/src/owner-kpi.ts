@@ -20,6 +20,8 @@ interface Kernel {
   stage_flags(failed: boolean, awaiting: boolean, removed: boolean, attempt: number): number
   counter_decision(a: number, n: number, b: number, m: number): number
   window_action(changed: boolean, now: number, ready: number, sufficient: boolean, extended: boolean): number
+  form_limit(mode: number): number
+  form_part(limit: number, used: number, length: number): number
   mood_limit(index: number): number
   mood_pending(classified: boolean, attempts: number): number
   mood_capacity(now: number, last: number, backoff: number, force: boolean, used: number): number
@@ -61,7 +63,7 @@ function kernel() { return guest ??= new WebAssembly.Instance(moduleBytes).expor
 export function intakePolicy(): Pick<Kernel, 'dimension' | 'intake_points' | 'intake_credit' | 'next_attempt' | 'ledger_action'> {
   return kernel()
 }
-export function moodPolicy(): Pick<Kernel, 'mood_limit' | 'mood_pending' | 'mood_capacity'> {
+export function moodPolicy(): Pick<Kernel, 'form_limit' | 'form_part' | 'mood_limit' | 'mood_pending' | 'mood_capacity'> {
   return kernel()
 }
 export function pointsPolicy(): Pick<Kernel, 'delivery_stage' | 'delivery_time' | 'delivery_state' | 'delivery_retry' | 'delivery_failed' | 'point_rule'> {
