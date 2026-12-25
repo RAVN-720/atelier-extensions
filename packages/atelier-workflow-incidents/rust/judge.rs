@@ -1,5 +1,6 @@
 //! Estimate on UTF-16 code units, including lone surrogates, as JavaScript does.
 //! Text stays on the host. Count each region through one fixed, wiped window.
+mod events;
 const WINDOW: usize = 4096;
 const MARKER: &str = "\n…[evidence clipped to fit the judge request]…\n";
 fn wide(c: u16) -> bool {

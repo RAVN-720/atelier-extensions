@@ -154,6 +154,11 @@ const ASK_CRITERIA: Record<IncidentAskClass, string> = {
  * estimate, instructions included, however many signals are open or long the evidence is. */
 type JudgeKernel = {
   memory: WebAssembly.Memory
+  tags(): number
+  tags_len(): number
+  event_action(event: number, payload: number, role: number, channel: number, item: number, status: number, failed: boolean): number
+  visible_tag(tag: number): boolean
+  terminal(hasIds: boolean, mismatch: boolean, excluded: boolean, at: number, since: number): number
   request_budget(): number
   skip_units(previous: number, incoming: number, history: boolean): number
   allow_candidate(count: number, total: number, extra: number): boolean
@@ -170,6 +175,12 @@ const kernel = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm,
     }
   }
 }).exports as unknown as JudgeKernel
+// Rust owns the allowlist. Unknown host tags map to an invalid index.
+const tags = Buffer.from(kernel.memory.buffer, kernel.tags(), kernel.tags_len()).toString('ascii').split(' ')
+export const incidentPolicy = {
+  tag: (value: unknown) => typeof value === 'string' ? tags.indexOf(value) : -1,
+  action: kernel.event_action, visible: kernel.visible_tag, terminal: kernel.terminal
+}
 export const JUDGE_TOKEN_BUDGET = kernel.request_budget()
 const CANDIDATE_FIELD_CHARS = 600
 function measure(text: string, budget?: number): number {

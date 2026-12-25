@@ -246,3 +246,18 @@ it('does not judge queued native ends while native sources are off', async () =>
 const repair: WorkflowIncident = { id: 'incident', host: 'host', kind: 'environment', sourceId: 'source', summary: 'unused',
   conversationId: 'repair', status: 'queued', createdAt: 1, updatedAt: 1 }
 
+
+it('rolls back the initial queue entry and cursor if a later terminal record fails to persist', async () => {
+  const path = join(directory, 'batch.jsonl')
+  writeEvents(path, [meta, start, message, done, event('event_msg', { type: 'task_started', turn_id: 'next' }),
+    event('event_msg', { type: 'task_complete', turn_id: 'next' })])
+  db.exec("CREATE TRIGGER stop_second BEFORE INSERT ON workflow_incident_ends WHEN (SELECT count(*) FROM workflow_incident_ends)>0 BEGIN SELECT RAISE(ABORT,'write failed'); END")
+  const failed = await discoverNativeIncidentEnds(db, [directory], 'host', 0)
+  expect(failed.issues).toHaveLength(1)
+  expect(ends()).toEqual({ n: 0 })
+  expect(incidentState<IncidentCursor>(db, 'file:host:' + path) == null).toBe(true)
+  db.exec('DROP TRIGGER stop_second')
+  await discoverNativeIncidentEnds(db, [directory], 'host', 0)
+  expect(ends()).toEqual({ n: 2 })
+  expect(incidentState<IncidentCursor>(db, 'file:host:' + path)?.offset).toBe(statSync(path).size)
+})

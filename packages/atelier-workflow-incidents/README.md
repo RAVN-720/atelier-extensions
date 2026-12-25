@@ -42,3 +42,8 @@ Version 1.2 ships the manual, model-free health probe (core `docs/workflow-incid
 `node "<dataDir>/extensions/atelier-workflow-incidents/scripts/workflow-incident-watch.mjs" [--stop]`.
 
 Version 1.2.3 counts text in 4,096-code-unit windows and computes the retained evidence ranges in Rust. It keeps the established request budget, candidate order and prompt wording. The host copies the two chosen ranges only after sizing and materializes clipped cursor suffixes so larger rows can be released. Rebuild with `sh rust/build.sh` using Rust with the `wasm32-unknown-unknown` target, then run `npm run build`.
+
+Rust classifies native event tags and terminal records. The Node host retains
+redaction, session identity and filesystem ownership checks. Each read commits
+its complete lines and cursor together. Queue writes consume one event at a
+time, preserving rollback without accumulating a batch of evidence strings.
