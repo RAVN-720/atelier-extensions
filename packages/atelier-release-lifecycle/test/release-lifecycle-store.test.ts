@@ -497,3 +497,19 @@ it('revalidates accepted observation checks against their current slot criteria'
   db.prepare("UPDATE release_rounds SET result=? WHERE slot_id='slot0'").run(JSON.stringify(result))
   expect(store.verificationBlocker('task')).toMatch(/未涵蓋目前計畫/)
 })
+
+it('closes lease reads before callbacks and rolls back a failed runner probe', () => {
+  setup()
+  store.reserveRecovery('task', 1, 'recovery', () => false)
+  const probe = (id: string) => {
+    expect(id).toBe('recovery')
+    db.prepare('DELETE FROM release_recovery_leases WHERE visit_id=?').run(id)
+    throw new Error('runner lookup interrupted')
+  }
+  expect(() => store.claimDue('task', 1, 'initial', probe, 'initial')).toThrow('runner lookup interrupted')
+  expect(() => store.reserveRecovery('task', 1, 'other', probe)).toThrow('runner lookup interrupted')
+  expect(db.prepare('SELECT visit_id FROM release_recovery_leases').pluck().all()).toEqual(['recovery'])
+  now += 900000
+  expect(() => store.claimDue('task', 1, 'initial', () => true, 'initial')).toThrow(/名額/)
+  expect(store.claimDue('task', 1, 'initial', () => false, 'initial')?.visitId).toBe('initial')
+})

@@ -71,6 +71,8 @@ export const releaseHostBound = (): boolean => !!bound
 const policy = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, 'base64'))).exports as unknown as {
   memory: WebAssembly.Memory
   request_allowed(model: boolean, write: boolean, models: number, remote: number, recent: number, scoped: number, writes: number): number
+  lease_flags(same: boolean, until: number, now: number): number
+  lease_fold(occupied: number, flags: number, alive: boolean): number
   runner_allowed(occupied: number, sameTask: boolean): number
   buffer(): number
   valid(kind: number, size: number): number
@@ -105,7 +107,32 @@ function recoveryStatements() {
 }
 export const recoverySql = recoveryStatements()
 export const requestAllowed = policy.request_allowed
-export const runnerAllowed = policy.runner_allowed
+// Finish both reads before invoking any host callback. A callback can
+// re-enter SQLite, throw, or mutate the next runner's lease.
+export function runnerAllowed(db: Database.Database, task: string, now: number, alive: (id: string) => boolean,
+  slot?: [string, number, string]) {
+  const visits: string[] = [], flags: number[] = []
+  const snapshot = (sql: string, args: unknown[] = []) => {
+    const rows = db.prepare(sql).iterate(...args) as Iterable<{ task_id: string; visit_id: string; lease_until: number }>
+    for (const row of rows) {
+      visits.push(row.visit_id)
+      flags.push(policy.lease_flags(row.task_id === task, row.lease_until, now))
+    }
+  }
+  if (slot) {
+    snapshot(recoverySql.claimRunners, slot)
+    snapshot(recoverySql.claimRecoveries)
+  } else {
+    snapshot(recoverySql.recoveryLeases)
+    snapshot(recoverySql.recoveryRunners)
+  }
+  let occupied = 0
+  for (const [i, id] of visits.entries()) {
+    // Recovery checks every row. Round claims skip missing visit IDs.
+    occupied = policy.lease_fold(occupied, flags[i], (!slot || !!id) && !!alive(id))
+  }
+  return policy.runner_allowed(occupied, false)
+}
 export function handoffOpen(status: string, routedAt: number | null, generation: number, id: string) {
   return typeof generation === 'number' && typeof id === 'string' &&
     !!policy.handoff_open(status === 'active', status === 'done', routedAt != null, generation, id.length)

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { requestAllowed, runnerAllowed, getDb, text, key, repo, commit, timestamp, ValidationError, isDeploymentProviderId, ReleaseInvariantError, ReleaseWait } from './host'
+import { requestAllowed, runnerAllowed, recoverySql, getDb, text, key, repo, commit, timestamp, ValidationError, isDeploymentProviderId, ReleaseInvariantError, ReleaseWait } from './host'
 import type Database from 'better-sqlite3'
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
@@ -919,10 +919,8 @@ export class ReleaseLifecycleStore {
     const l = this.lifecycle(taskId)
     if (!l) return null
     const round = this.db
-      .prepare(
-        `SELECT * FROM release_rounds WHERE lifecycle_id=? AND plan_revision=? AND ${role === 'initial' ? "slot_id='initial'" : "slot_id<>'initial'"} AND status NOT IN ('pass','superseded','canceled') ORDER BY due_at,slot_id LIMIT 1`,
-      )
-      .get(l.id, role === 'initial' ? 0 : l.plan_revision) as Round | undefined
+      .prepare(role === 'initial' ? recoverySql.initialDue : recoverySql.observationDue)
+      .get(l.id, role === 'initial' ? 0 : l.plan_revision) as Pick<Round,'slot_id'|'plan_revision'|'due_at'|'status'|'definition'> | undefined
     return round
       ? {
           slotId: round.slot_id,
@@ -950,32 +948,14 @@ export class ReleaseLifecycleStore {
           next = this.readyForRound(taskId, role)
         if (!next || next.dueAt > now) return null
         const r = this.db
-          .prepare('SELECT * FROM release_rounds WHERE lifecycle_id=? AND plan_revision=? AND slot_id=?')
-          .get(l.id, next.planRevision, next.slotId) as Round
+          .prepare(recoverySql.claimSlot)
+          .get(l.id, next.planRevision, next.slotId) as Pick<Round,'status'|'visit_id'|'lease_until'|'plan_revision'|'slot_id'|'fence'>
         if (['fail', 'blocked'].includes(r.status)) return null
         if (['claimed', 'running'].includes(r.status)) {
           if (r.visit_id && runnerAlive(r.visit_id)) return null
           if ((r.lease_until ?? Infinity) > now) return null
         }
-        const active = this.db
-          .prepare(
-            "SELECT task_id,visit_id,lease_until FROM release_rounds r JOIN release_lifecycles l ON l.id=r.lifecycle_id WHERE r.status IN ('claimed','running') AND l.state='active' AND NOT (r.lifecycle_id=? AND r.plan_revision=? AND r.slot_id=?)",
-          )
-          .all(l.id, r.plan_revision, r.slot_id) as Array<{
-          task_id: string
-          visit_id: string | null
-          lease_until: number
-        }>
-        // Never reclaim another live runner merely because its lease expired.
-        active.push(
-          ...(this.db.prepare('SELECT task_id,visit_id,lease_until FROM release_recovery_leases').all() as Array<{
-            task_id: string
-            visit_id: string | null
-            lease_until: number
-          }>),
-        )
-        const occupied = active.filter((x) => (x.visit_id && runnerAlive(x.visit_id)) || x.lease_until > now)
-        if (!runnerAllowed(occupied.length, occupied.some((x) => x.task_id === taskId)))
+        if (!runnerAllowed(this.db, taskId, now, runnerAlive, [l.id, r.plan_revision, r.slot_id]))
           throw new ReleaseWait('等待查驗執行名額。', now + 60000)
         const attempts = this.db
           .prepare('SELECT COUNT(*) AS n FROM release_attempts WHERE lifecycle_id=? AND slot_id=? AND started_at>?')
@@ -1019,16 +999,7 @@ export class ReleaseLifecycleStore {
       .transaction(() => {
         const l = this.scope(taskId, generation),
           now = this.now()
-        const recovery = this.db
-          .prepare('SELECT visit_id,task_id,lease_until FROM release_recovery_leases')
-          .all() as Array<{ visit_id: string; task_id: string; lease_until: number }>
-        const rounds = this.db
-          .prepare(
-            "SELECT r.visit_id,l.task_id,r.lease_until FROM release_rounds r JOIN release_lifecycles l ON l.id=r.lifecycle_id WHERE r.status IN ('claimed','running') AND l.state='active'",
-          )
-          .all() as Array<{ visit_id: string; task_id: string; lease_until: number }>
-        const active = [...recovery, ...rounds].filter((row) => runnerAlive(row.visit_id) || row.lease_until > now)
-        if (!runnerAllowed(active.length, active.some((row) => row.task_id === taskId)))
+        if (!runnerAllowed(this.db, taskId, now, runnerAlive))
           throw new ReleaseWait('等待查驗回報執行名額。', now + 60000)
         const attempts = this.db
           .prepare(
