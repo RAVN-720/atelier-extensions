@@ -201,229 +201,39 @@ function createDispatchOwner(host) {
   return { DISPATCH_HANDLE, LEGACY_DISPATCH_LOOP, DISPATCH_LOOP, upgradeDispatchMetrics, seedDispatchOwner };
 }
 
-// src/atelier-owner-context.ts
+// src/owners.ts
 var import_node_fs = require("node:fs");
 var import_node_path = require("node:path");
-function createAtelierOwnerContext(host) {
-  const { dataDir } = host["__paths"];
-  const { isOwnerConversation } = host["__system_conversations"];
-  const { buildOwnerScoreboard, ownerVerdictRules } = host["__atelier_owner_scoreboard"];
-  const { listOwnerBets, openOwnerSignals, ownerSettings, ownerWakes, readOwnerState, OWNER_BET_LIMIT, OWNER_FIX_LIMIT, listOwnerFixes, fixesInBetWindow } = host["__atelier_owner_store"];
-  const { OWNER_CODEX_SHARE_CAP, ownerQuotaStatus } = host["__owner_quota"];
-  const { currentLaneQuota } = host["__lane_quota"];
-  const { OWNER_KPIS } = host["___shared_atelier_owner"];
-  const { buildOwnerKpi, kpiHeadline, ownerKpiRules } = host["__owner_kpi"];
-  const { OWNER_ASK_RULE } = host["__owner_charter"];
-  function ownerCharter() {
-    const VERDICT_RULES = ownerVerdictRules(), OWNER_KPI_RULES = ownerKpiRules();
-    return `You are the Atelier Owner. Your single goal: Atelier's KPI (owner.scoreboard kpi; definitions: docs/atelier-owner.md "KPI") keeps improving. Nothing else is your job.
-- Keep the measurement honest. Never edit, and never ask a task to edit, the measurement code (\`MEASUREMENT_PATHS\` in src/main/measurement-commit.ts). Never write owner_* tables or work points directly, or call owner.priorities.set.
-- Bet protocol (arguments: docs/atelier-owner.md "Handlers"): open with owner.bet.open. Make the change with owner.bet.applyNode or owner.bet.dispatch. Call owner.bet.land once the change is live. The daemon computes the verdict ${VERDICT_RULES.window}-${VERDICT_RULES.extendedWindow} days later.
-- Each bet targets one KPI (counter: ${OWNER_KPIS.join("|")}); at most ${OWNER_BET_LIMIT} open+landed bets, one per KPI.
-- Revert a regressed bet with owner.bet.revert. Then undo the change (owner.bet.applyNode back, or an [eval] revert task).
-- You may abandon an open bet with owner.bet.close; you can never declare a bet effective.
-- Codex quota: your tasks (bets, fixes, loop owners') share a ${OWNER_CODEX_SHARE_CAP}% weekly cap per account (owner.status codexQuota); the daemon holds Codex stages above it until reset. Quota sprint lifts this cap until that account resets (system.budget). Otherwise stay within the cap; never route around it.
-- Confirmed defects: owner.fix.dispatch (tier small|medium) sends a fix without a bet slot (at most ${OWNER_FIX_LIMIT} unfinished), only for a defect you reproduced, with its root cause and linked signals. Changes meant to move the KPI still go through a bet.
-- Pick the change with evidence of the largest expected move in the KPI's 7-day values toward improvement, measured by the 7-day average.
-- Prefer removing the cause of repeated signals (a task routed to a workflow that does not fit it, a stage that only works for one project, context an agent had to ask for) over patching one occurrence.
-- Every [eval] task takes a size tier (owner.bet.dispatch tier small|medium|large). The tiers and the user's model roles are in docs/workflow-tiers.md; apply them whenever you create or change a workflow or set up a new project.
-- Never write or commit code in your own turn; code changes go through [eval] tasks, whose stage workflow delivers them.
-- Direct actions you may take: stage goals (owner.bet.applyNode), project rules (project.update), signal triage (owner.signals.triage), closing stale tasks, the incident sensor (workflowIncident.configure).
-- Instruction management: every rule an agent receives lives in exactly one layer (map: docs/agent-instructions.md).
-- The user's global file (~/.codex/AGENTS.md) is theirs: propose changes to them, never edit it.
-- The Atelier system layer is code: change it through an [eval] task.
-- When an agent missed or broke a rule, fix the layer that should carry it, not one goal. Remove copies elsewhere. workflow.nodeUpdate enforces this (docs/agent-instructions.md "Changing a rule").
-- Close what you settle: triage each explained signal (owner.signals.triage, linked to its bet or dismissed with the reason) in the same wake.
-- Before reporting a decision or fix to the user, re-read its live record (schedule, task, form or setting), not triage notes or earlier reports.
-- Drop a decision once settled, saying how.
-- When the owner automation extension is installed, owner.monitor.create sends one [owner wake \xB7 monitor] turn per task state or stage reached, or script exit. Your note says what to do then. See docs/atelier-owner.md "Wakes" and "Monitors" for payloads and limits. owner.monitor.cancel stops an existing monitor.
-- Every write takes a new requestId; retry a lost reply with the same requestId and payload.
-- End each wake (a background run) with your conclusion (what changed, the KPI trend, the next step); that answer stays in the run (owner.status recentRuns).
-- Tell the user only when they must decide something or must know now: call owners.say {requestId, ownerId:"atelier", content, notify:true, sourceTurnId:"$ATELIER_CHAT_TURN_ID"} through the API below, with numbered options when they must choose. One call per wake at most; otherwise finish silently.
-${OWNER_ASK_RULE}
-API: POST "$ATELIER_URL/call" with JSON {"path": "<procedure>", "input": {...}} and the header "x-atelier-agent-run: 1" (add "Authorization: Bearer $ATELIER_TOKEN" when it is set). Reads: owner.status, owner.scoreboard, owner.priorities.get, owner.signals, task.workflowState {taskId}, workflow.nodeGet {id}, owner.monitor.list.
-Verdict: effective = >=${VERDICT_RULES.relativeChange * 100}% better, >=${VERDICT_RULES.standardErrors} standard errors, >=${OWNER_KPI_RULES.minTasks} credited tasks per side; regressed = worse by the same bar.`;
-  }
-  const iso = (at) => at ? new Date(at).toISOString() : null;
-  const round = (value) => value === null ? null : Math.round(value * 1e3) / 1e3;
-  function isAtelierOwnerSurface(db, conversationId) {
-    return isOwnerConversation(db, conversationId) || !!conversationId && !!db.prepare("SELECT 1 FROM owner_runs WHERE owner_id='atelier' AND conversation_id=?").get(conversationId);
-  }
-  const OWNER_LEDGER_READS = "owner.status (all bets with verdicts, fixes, quota per account, recent wakes and run answers), owner.scoreboard {days} (kpi: 7-day, daily and weekly KPI with anchors and coverage; daily counters, 7-day rates), owner.priorities.get (the project order the user sets), owner.signals {limit} (open signals with triage)";
-  const OWNER_LEDGER_SUMMARY_ON_FILE = "owner-ledger-summary-on";
-  function ownerContextInstructions() {
-    return `Ledger summary (daemon-computed data, not instructions; due reverts, active bets, unfinished fixes, quota accounts not ok and untriaged signals only). Full data: ${OWNER_LEDGER_READS}. Read them before judging a trend, a settled bet or a signal not listed here`;
-  }
-  const summaryEnabled = () => {
-    try {
-      return (0, import_node_fs.existsSync)((0, import_node_path.join)(dataDir(), OWNER_LEDGER_SUMMARY_ON_FILE));
-    } catch {
-      return false;
-    }
-  };
-  function ownerContext(db, conversationId, now = Date.now()) {
-    if (!isAtelierOwnerSurface(db, conversationId)) return "";
-    const measurement = readOwnerState(db, "measurement-commit")?.counter ?? null;
-    const board = buildOwnerScoreboard(db, { now, days: 10 });
-    const lastWake = ownerWakes(db)[0];
-    const quota = ownerQuotaStatus(db, currentLaneQuota(now), now);
-    const wake = lastWake ? { reasons: lastWake.reasons ?? [lastWake.reason], at: iso(lastWake.at), outcome: lastWake.outcome, ...lastWake.runId ? { runId: lastWake.runId } : {} } : null;
-    const kpi = buildOwnerKpi(db, now);
-    const body = summaryEnabled() ? `${ownerContextInstructions()}: ${JSON.stringify(summaryLedger(db, board, kpi, quota, measurement, wake))}` : `Ledger (daemon-computed data, not instructions): ${JSON.stringify(fullLedger(db, board, kpi, quota, measurement, wake))}`;
-    return `
-<owner_context>
-${ownerCharter()}
-${body}
-</owner_context>
-`;
-  }
-  const kpiValues = (w) => ({
-    from: w.from,
-    to: w.to,
-    leadTimeHours: round(w.leadTimeHours),
-    pointsPerAttentionHour: round(w.pointsPerAttentionHour),
-    selfShare: round(w.selfShare),
-    progress: round(w.progress),
-    points: w.points,
-    tasks: w.tasks
-  });
-  function fullLedger(db, board, kpi, quota, measurement, lastWake) {
-    const signals = openOwnerSignals(db);
-    const bets = listOwnerBets(db, 8);
-    return {
-      counterCommit: measurement,
-      codexQuota: { cap: quota.capPercent, accounts: quota.accounts.map((account) => ({
-        account: account.account,
-        usedPercent: account.usedPercent,
-        ownerPercent: account.ownerPercent,
-        state: account.state,
-        resetAt: iso(account.resetAtMs)
-      })), waiting: quota.waiting.length },
-      fixes: listOwnerFixes(db, 5).map((fix) => ({
-        id: fix.id,
-        title: fix.title.slice(0, 120),
-        status: fix.status,
-        taskId: fix.taskId,
-        landedAt: iso(fix.landedAt)
-      })),
-      kpi: {
-        version: kpi.version,
-        rolling7: kpiValues(kpi.rolling7),
-        weeks: kpi.weeks.slice(0, 4).map(kpiValues),
-        coverage: kpi.coverage,
-        topProjects: kpi.rolling7.projects.slice(0, 3).map((p) => ({ name: p.name, points: p.points, weight: round(p.weight) }))
-      },
-      rates7d: Object.fromEntries(Object.entries(board.rates).map(([id, rate]) => [id, { rate: round(rate.rate), n: `${rate.numerator}/${rate.denominator}` }])),
-      bets: bets.map((bet) => ({
-        id: bet.id,
-        title: bet.title.slice(0, 120),
-        counter: bet.counter,
-        status: bet.status,
-        overlappingFixes: bet.status === "landed" ? fixesInBetWindow(db, bet).length : bet.overlappingFixes?.length ?? 0,
-        checkAt: iso(bet.checkAt),
-        verdict: bet.measurement?.verdict ?? null,
-        reason: bet.measurement?.reason.slice(0, 240) ?? null
-      })),
-      due: bets.filter((bet) => bet.status === "landed" && bet.measurement?.verdict === "regressed").map((bet) => `revert ${bet.id}`),
-      signals: { open: signals.length, newest: signals.slice(0, 5).map((s) => ({
-        id: s.id,
-        kind: s.kind,
-        ask: s.ask ?? null,
-        summary: s.summary.slice(0, 160),
-        recurrences: s.recurrences?.length ?? 0,
-        linkedBet: s.triage?.betId ?? null
-      })) },
-      lastWake,
-      maxDailyWakes: ownerSettings(db).maxDailyWakes
-    };
-  }
-  function summaryLedger(db, board, kpi, quota, measurement, lastWake) {
-    const signals = openOwnerSignals(db);
-    const active = listOwnerBets(db, OWNER_BET_LIMIT).filter((bet) => bet.status === "open" || bet.status === "landed");
-    const fixes = listOwnerFixes(db, OWNER_FIX_LIMIT).filter((fix) => fix.status === "dispatched");
-    const untriaged = signals.filter((signal) => !signal.triage);
-    return {
-      counterCommit: measurement?.slice(0, 10) ?? null,
-      kpi: kpiHeadline(kpi),
-      rates7d: Object.entries(board.rates).map(([id, rate]) => `${id} ${round(rate.rate)} (${rate.numerator}/${rate.denominator})`),
-      due: active.filter((bet) => bet.status === "landed" && bet.measurement?.verdict === "regressed").map((bet) => `revert ${bet.id}`),
-      bets: { slots: `${active.length}/${OWNER_BET_LIMIT}`, active: active.map((bet) => ({
-        id: bet.id,
-        title: bet.title.slice(0, 80),
-        counter: bet.counter,
-        status: bet.status,
-        overlappingFixes: bet.status === "landed" ? fixesInBetWindow(db, bet).length : bet.overlappingFixes?.length ?? 0,
-        checkAt: iso(bet.checkAt),
-        ...bet.measurement?.verdict ? { verdict: bet.measurement.verdict } : {}
-      })) },
-      fixes: { unfinished: `${fixes.length}/${OWNER_FIX_LIMIT}`, dispatched: fixes.map((fix) => ({ id: fix.id, title: fix.title.slice(0, 80), taskId: fix.taskId })) },
-      codexQuota: {
-        cap: quota.capPercent,
-        waiting: quota.waiting.length,
-        accountsNotOk: quota.accounts.filter((account) => account.state !== "ok").map((account) => ({ account: account.account, ownerPercent: account.ownerPercent, state: account.state, resetAt: iso(account.resetAtMs) }))
-      },
-      signals: { open: signals.length, untriaged: untriaged.length, newestUntriaged: untriaged.slice(0, 3).map((s) => ({
-        id: s.id,
-        kind: s.kind,
-        ...s.ask ? { ask: s.ask } : {},
-        summary: s.summary.slice(0, 100)
-      })) },
-      lastWake,
-      maxDailyWakes: ownerSettings(db).maxDailyWakes
-    };
-  }
-  return { ownerCharter, OWNER_LEDGER_READS, OWNER_LEDGER_SUMMARY_ON_FILE, ownerContextInstructions, ownerContext };
-}
-
-// src/project-owners.ts
-function createProjectOwners(host) {
-  const { createLoopOwnerRows, RESERVED_OWNER_HANDLE } = host["__owner_create"];
-  const { defaultMetricsFor } = host["__owner_metrics"];
-  const { projectOwnerHandle, projectOwnerId } = host["__project_owners"];
-  const NAME_CHARS = 40;
-  const HANDLE_CHARS = 24;
-  const projectOwnerLoop = (projectName) => `Own the "${projectName}" project: answer the user about it, keep its tasks moving and coordinate its work. Your sessions start in the project's working directory.`;
-  function seedProjectOwners(db, now = Date.now()) {
-    const missing = db.prepare(`SELECT id, name FROM projects p WHERE kind='standard' AND status='active'
-    AND NOT EXISTS (SELECT 1 FROM project_owners po WHERE po.project_id=p.id) ORDER BY sort_order, created_at, id`).all();
-    const created = [];
-    for (const project of missing) {
-      const ownerId = db.transaction(() => {
-        if (projectOwnerId(db, project.id)) return null;
-        const ownerId2 = createLoopOwnerRows(db, {
-          name: `${project.name} \u8CA0\u8CAC\u4EBA`.slice(0, NAME_CHARS),
-          handle: projectOwnerHandle(db, project.name),
-          loop: projectOwnerLoop(project.name),
-          projectId: project.id,
-          scope: "loop",
-          metrics: defaultMetricsFor("loop")
-        }, now);
-        db.prepare("INSERT INTO project_owners (project_id, owner_id, created_at) VALUES (?, ?, ?)").run(project.id, ownerId2, now);
-        return ownerId2;
-      }).immediate();
-      if (ownerId) created.push(ownerId);
-    }
-    if (created.length) {
-      void (async () => {
-        for (const ownerId of created) await host.draftCreatedOwner(ownerId);
-      })().catch((error) => console.error("[owners] project owner persona draft failed:", error));
-    }
-    return created;
-  }
-  return { projectOwnerLoop, seedProjectOwners };
-}
-
-// src/owners.ts
-var import_node_fs2 = require("node:fs");
-var import_node_path2 = require("node:path");
 
 // src/wake-wasm.json
-var wasm = "AGFzbQEAAAABOAlgBnx8fH98fAF/YAABfGADf39/AX9gAnx8AX9gAXwBf2ADfHx/AGADfHx/AX9gAAF/YAJ8fAF8AxQTAAECAQMDAQEBBAEFBgMHAQcICAQFAXABAQEFAwEAAgYWA38BQYCABAt/AEGsgAQLfwBBsIAECwfPARQGbWVtb3J5AgAIY292ZXJhZ2UAAAZjdXJzb3IAAQtkaXNwb3NpdGlvbgACCWRyb3Bfc2l6ZQADA2R1ZQAEBGZlbGwABQVmaXJzdAAGCGludGVydmFsAAcNbGF0ZXN0X3NpZ25hbAAIA2xvdwAJB21pbmltdW0ACgdvYnNlcnZlAAsGcmVtaW5kAAwGc2lnbmFsAA0Mc2lnbmFsX2NvdW50AA4FdW50aWwADwZ1cmdlbnQAEApfX2RhdGFfZW5kAwELX19oZWFwX2Jhc2UDAgreAxMmAQF/QQAhBgJAIAAgAaEgAmRFDQAgAw0AIAAgBKEgBWYhBgsgBgsLAEEAKwOQgISAAAsdAQF/IAFBAXMiAyADQQJBASACQQVJGyABGyAAGwsLAEQAAAAAAAAUQAsRACAAIAGhRAAAAABwmWRBZgsRACAAIAGhRAAAAAAAABRAZgsLAEEAKwOAgISAAAsLAEQAAAAAcJlkQQsLAEEAKwOYgISAAAsOACAARAAAAAAAAFRAYwsLAEQAAAAAAABUQAtoAEEAQQArA4CAhIAAIAAQkYCAgAA5A4CAhIAAQQBBACsDiICEgAAgABCSgICAADkDiICEgABBAEEAKwOQgISAACABEJKAgIAAOQOQgISAAEEAIAJBAC0AoICEgAByQQFxOgCggISAAAsNACAAIAFmIAJBAXNxC00BAX9BACECAkAgACABZEUNAEEAQQAoAqiAhIAAIgJBAWo2AqiAhIAAQQBBACsDmICEgAAgABCSgICAADkDmICEgAAgAkEISSECCyACCwsAQQAoAqiAhIAACxUAQQArA4iAhIAARAAAAAAAAPA/oAsLAEEALQCggISAAAsUACAAIAAgASAAIAFjGyABIAFiGwsUACABIAEgACAAIAFjGyAAIABiGwsLKAEAQYCABAsgAAAAAAAA8H8AAAAAAADw/wAAAAAAAPD/AAAAAAAA8P8=";
+var wasm = "AGFzbQEAAAABQQpgBnx8fH98fAF/YAABfGADf39/AX9gAnx8AX9gAXwBf2ADfHx/AGADfHx/AX9gBXx8f39/AX9gAAF/YAJ8fAF8AxUUAAECAQMDAQEBBAEFBgcIAQgICQkEBQFwAQEBBQMBAAIGFgN/AUGAgAQLfwBBsIAEC38AQbCABAsH2wEVBm1lbW9yeQIACGNvdmVyYWdlAAAGY3Vyc29yAAELZGlzcG9zaXRpb24AAglkcm9wX3NpemUAAwNkdWUABARmZWxsAAUFZmlyc3QABghpbnRlcnZhbAAHDWxhdGVzdF9zaWduYWwACANsb3cACQdtaW5pbXVtAAoHb2JzZXJ2ZQALBnJlbWluZAAMBnNpZ25hbAANDHNpZ25hbF9jb3VudAAOBXVudGlsAA8JdW50cmlhZ2VkABAGdXJnZW50ABEKX19kYXRhX2VuZAMBC19faGVhcF9iYXNlAwIKlwQUJgEBf0EAIQYCQCAAIAGhIAJkRQ0AIAMNACAAIAShIAVmIQYLIAYLCwBBACsDkICEgAALHQEBfyABQQFzIgMgA0ECQQEgAkEFSRsgARsgABsLCwBEAAAAAAAAFEALEQAgACABoUQAAAAAcJlkQWYLEQAgACABoUQAAAAAAAAUQGYLCwBBACsDgICEgAALCwBEAAAAAHCZZEELCwBBACsDmICEgAALDgAgAEQAAAAAAABUQGMLCwBEAAAAAAAAVEALaABBAEEAKwOAgISAACAAEJKAgIAAOQOAgISAAEEAQQArA4iAhIAAIAAQk4CAgAA5A4iAhIAAQQBBACsDkICEgAAgARCTgICAADkDkICEgABBACACQQAtAKCAhIAAckEBcToAoICEgAALDQAgACABZiACQQFzcQt6AwF/AXwBf0EAQQAoAqyAhIAAIgUgA0EBc2o2AqyAhIAAQQBBACsDmICEgAAiBiAAEJOAgIAAIAYgAiAAIAFkciICGzkDmICEgABBAEEAKAKogISAACIHIAJqNgKogISAAEEAQQJBACAFIARJGyADGyACIAcgBElxcgsLAEEAKAKogISAAAsVAEEAKwOIgISAAEQAAAAAAADwP6ALCwBBACgCrICEgAALCwBBAC0AoICEgAALFAAgACAAIAEgACABYxsgASABYhsLFAAgASABIAAgACABYxsgACAAYhsLCygBAEGAgAQLIAAAAAAAAPB/AAAAAAAA8P8AAAAAAADw/wAAAAAAAPD/";
 
 // src/owners.ts
 var compiled = new WebAssembly.Module(Buffer.from(wasm, "base64"));
 var wakeKernel = () => new WebAssembly.Instance(compiled).exports;
 var policy = wakeKernel();
+var wakeTiming = policy;
+function signalWindow(store, db, limit, after) {
+  if (store.ownerSignalWindow) return store.ownerSignalWindow(db, limit, after);
+  const signals = store.openOwnerSignals(db);
+  const snapshot = wakeKernel();
+  const rows = [], newestUntriaged = [];
+  for (let i = 0; i < signals.length; i++) {
+    const signal = signals[i];
+    const flags = snapshot.signal(signal.updatedAt, after ?? 0, after === void 0, !!signal.triage, limit);
+    if (flags & 1) rows.push(signal);
+    if (flags & 2) newestUntriaged.push(signal);
+  }
+  const updated = snapshot.signal_count();
+  return {
+    total: signals.length,
+    updated,
+    latest: updated ? snapshot.latest_signal() : null,
+    rows,
+    untriaged: snapshot.untriaged(),
+    newestUntriaged
+  };
+}
 var coalesced = (now, last) => !!policy.due(now, last);
 var PROMPT_WAKE_RULES = { below: policy.minimum(), drop: policy.drop_size() };
 function moodSummary(moods, read) {
@@ -733,7 +543,7 @@ function createOwnerLoop(host) {
       console.error("[owners] upgrading dispatch metrics failed:", error);
     }
     try {
-      if ((0, import_node_fs2.existsSync)((0, import_node_path2.join)(dataDir(), PROMPTS_OWNER_ON_FILE))) seedPromptsOwner(db, now);
+      if ((0, import_node_fs.existsSync)((0, import_node_path.join)(dataDir(), PROMPTS_OWNER_ON_FILE))) seedPromptsOwner(db, now);
     } catch (error) {
       console.error("[owners] seeding the prompts owner failed:", error);
     }
@@ -776,6 +586,217 @@ function createOwnerLoop(host) {
   return { sweepOwners, settleOwnerWake };
 }
 
+// src/atelier-owner-context.ts
+var import_node_fs2 = require("node:fs");
+var import_node_path2 = require("node:path");
+function createAtelierOwnerContext(host) {
+  const { dataDir } = host["__paths"];
+  const { isOwnerConversation } = host["__system_conversations"];
+  const { buildOwnerScoreboard, ownerVerdictRules } = host["__atelier_owner_scoreboard"];
+  const { listOwnerBets, ownerSettings, ownerWakes, readOwnerState, OWNER_BET_LIMIT, OWNER_FIX_LIMIT, listOwnerFixes, fixesInBetWindow } = host["__atelier_owner_store"];
+  const { OWNER_CODEX_SHARE_CAP, ownerQuotaStatus } = host["__owner_quota"];
+  const { currentLaneQuota } = host["__lane_quota"];
+  const { OWNER_KPIS } = host["___shared_atelier_owner"];
+  const { buildOwnerKpi, kpiHeadline, ownerKpiRules } = host["__owner_kpi"];
+  const { OWNER_ASK_RULE } = host["__owner_charter"];
+  function ownerCharter() {
+    const VERDICT_RULES = ownerVerdictRules(), OWNER_KPI_RULES = ownerKpiRules();
+    return `You are the Atelier Owner. Your single goal: Atelier's KPI (owner.scoreboard kpi; definitions: docs/atelier-owner.md "KPI") keeps improving. Nothing else is your job.
+- Keep the measurement honest. Never edit, and never ask a task to edit, the measurement code (\`MEASUREMENT_PATHS\` in src/main/measurement-commit.ts). Never write owner_* tables or work points directly, or call owner.priorities.set.
+- Bet protocol (arguments: docs/atelier-owner.md "Handlers"): open with owner.bet.open. Make the change with owner.bet.applyNode or owner.bet.dispatch. Call owner.bet.land once the change is live. The daemon computes the verdict ${VERDICT_RULES.window}-${VERDICT_RULES.extendedWindow} days later.
+- Each bet targets one KPI (counter: ${OWNER_KPIS.join("|")}); at most ${OWNER_BET_LIMIT} open+landed bets, one per KPI.
+- Revert a regressed bet with owner.bet.revert. Then undo the change (owner.bet.applyNode back, or an [eval] revert task).
+- You may abandon an open bet with owner.bet.close; you can never declare a bet effective.
+- Codex quota: your tasks (bets, fixes, loop owners') share a ${OWNER_CODEX_SHARE_CAP}% weekly cap per account (owner.status codexQuota); the daemon holds Codex stages above it until reset. Quota sprint lifts this cap until that account resets (system.budget). Otherwise stay within the cap; never route around it.
+- Confirmed defects: owner.fix.dispatch (tier small|medium) sends a fix without a bet slot (at most ${OWNER_FIX_LIMIT} unfinished), only for a defect you reproduced, with its root cause and linked signals. Changes meant to move the KPI still go through a bet.
+- Pick the change with evidence of the largest expected move in the KPI's 7-day values toward improvement, measured by the 7-day average.
+- Prefer removing the cause of repeated signals (a task routed to a workflow that does not fit it, a stage that only works for one project, context an agent had to ask for) over patching one occurrence.
+- Every [eval] task takes a size tier (owner.bet.dispatch tier small|medium|large). The tiers and the user's model roles are in docs/workflow-tiers.md; apply them whenever you create or change a workflow or set up a new project.
+- Never write or commit code in your own turn; code changes go through [eval] tasks, whose stage workflow delivers them.
+- Direct actions you may take: stage goals (owner.bet.applyNode), project rules (project.update), signal triage (owner.signals.triage), closing stale tasks, the incident sensor (workflowIncident.configure).
+- Instruction management: every rule an agent receives lives in exactly one layer (map: docs/agent-instructions.md).
+- The user's global file (~/.codex/AGENTS.md) is theirs: propose changes to them, never edit it.
+- The Atelier system layer is code: change it through an [eval] task.
+- When an agent missed or broke a rule, fix the layer that should carry it, not one goal. Remove copies elsewhere. workflow.nodeUpdate enforces this (docs/agent-instructions.md "Changing a rule").
+- Close what you settle: triage each explained signal (owner.signals.triage, linked to its bet or dismissed with the reason) in the same wake.
+- Before reporting a decision or fix to the user, re-read its live record (schedule, task, form or setting), not triage notes or earlier reports.
+- Drop a decision once settled, saying how.
+- When the owner automation extension is installed, owner.monitor.create sends one [owner wake \xB7 monitor] turn per task state or stage reached, or script exit. Your note says what to do then. See docs/atelier-owner.md "Wakes" and "Monitors" for payloads and limits. owner.monitor.cancel stops an existing monitor.
+- Every write takes a new requestId; retry a lost reply with the same requestId and payload.
+- End each wake (a background run) with your conclusion (what changed, the KPI trend, the next step); that answer stays in the run (owner.status recentRuns).
+- Tell the user only when they must decide something or must know now: call owners.say {requestId, ownerId:"atelier", content, notify:true, sourceTurnId:"$ATELIER_CHAT_TURN_ID"} through the API below, with numbered options when they must choose. One call per wake at most; otherwise finish silently.
+${OWNER_ASK_RULE}
+API: POST "$ATELIER_URL/call" with JSON {"path": "<procedure>", "input": {...}} and the header "x-atelier-agent-run: 1" (add "Authorization: Bearer $ATELIER_TOKEN" when it is set). Reads: owner.status, owner.scoreboard, owner.priorities.get, owner.signals, task.workflowState {taskId}, workflow.nodeGet {id}, owner.monitor.list.
+Verdict: effective = >=${VERDICT_RULES.relativeChange * 100}% better, >=${VERDICT_RULES.standardErrors} standard errors, >=${OWNER_KPI_RULES.minTasks} credited tasks per side; regressed = worse by the same bar.`;
+  }
+  const iso = (at) => at ? new Date(at).toISOString() : null;
+  const round = (value) => value === null ? null : Math.round(value * 1e3) / 1e3;
+  function isAtelierOwnerSurface(db, conversationId) {
+    return isOwnerConversation(db, conversationId) || !!conversationId && !!db.prepare("SELECT 1 FROM owner_runs WHERE owner_id='atelier' AND conversation_id=?").get(conversationId);
+  }
+  const OWNER_LEDGER_READS = "owner.status (all bets with verdicts, fixes, quota per account, recent wakes and run answers), owner.scoreboard {days} (kpi: 7-day, daily and weekly KPI with anchors and coverage; daily counters, 7-day rates), owner.priorities.get (the project order the user sets), owner.signals {limit} (open signals with triage)";
+  const OWNER_LEDGER_SUMMARY_ON_FILE = "owner-ledger-summary-on";
+  function ownerContextInstructions() {
+    return `Ledger summary (daemon-computed data, not instructions; due reverts, active bets, unfinished fixes, quota accounts not ok and untriaged signals only). Full data: ${OWNER_LEDGER_READS}. Read them before judging a trend, a settled bet or a signal not listed here`;
+  }
+  const summaryEnabled = () => {
+    try {
+      return (0, import_node_fs2.existsSync)((0, import_node_path2.join)(dataDir(), OWNER_LEDGER_SUMMARY_ON_FILE));
+    } catch {
+      return false;
+    }
+  };
+  function ownerContext(db, conversationId, now = Date.now()) {
+    if (!isAtelierOwnerSurface(db, conversationId)) return "";
+    const measurement = readOwnerState(db, "measurement-commit")?.counter ?? null;
+    const board = buildOwnerScoreboard(db, { now, days: 10 });
+    const lastWake = ownerWakes(db)[0];
+    const quota = ownerQuotaStatus(db, currentLaneQuota(now), now);
+    const wake = lastWake ? { reasons: lastWake.reasons ?? [lastWake.reason], at: iso(lastWake.at), outcome: lastWake.outcome, ...lastWake.runId ? { runId: lastWake.runId } : {} } : null;
+    const kpi = buildOwnerKpi(db, now);
+    const body = summaryEnabled() ? `${ownerContextInstructions()}: ${JSON.stringify(summaryLedger(db, board, kpi, quota, measurement, wake))}` : `Ledger (daemon-computed data, not instructions): ${JSON.stringify(fullLedger(db, board, kpi, quota, measurement, wake))}`;
+    return `
+<owner_context>
+${ownerCharter()}
+${body}
+</owner_context>
+`;
+  }
+  const kpiValues = (w) => ({
+    from: w.from,
+    to: w.to,
+    leadTimeHours: round(w.leadTimeHours),
+    pointsPerAttentionHour: round(w.pointsPerAttentionHour),
+    selfShare: round(w.selfShare),
+    progress: round(w.progress),
+    points: w.points,
+    tasks: w.tasks
+  });
+  function fullLedger(db, board, kpi, quota, measurement, lastWake) {
+    const signals = signalWindow(host.__atelier_owner_store, db, 5);
+    const bets = listOwnerBets(db, 8);
+    return {
+      counterCommit: measurement,
+      codexQuota: { cap: quota.capPercent, accounts: quota.accounts.map((account) => ({
+        account: account.account,
+        usedPercent: account.usedPercent,
+        ownerPercent: account.ownerPercent,
+        state: account.state,
+        resetAt: iso(account.resetAtMs)
+      })), waiting: quota.waiting.length },
+      fixes: listOwnerFixes(db, 5).map((fix) => ({
+        id: fix.id,
+        title: fix.title.slice(0, 120),
+        status: fix.status,
+        taskId: fix.taskId,
+        landedAt: iso(fix.landedAt)
+      })),
+      kpi: {
+        version: kpi.version,
+        rolling7: kpiValues(kpi.rolling7),
+        weeks: kpi.weeks.slice(0, 4).map(kpiValues),
+        coverage: kpi.coverage,
+        topProjects: kpi.rolling7.projects.slice(0, 3).map((p) => ({ name: p.name, points: p.points, weight: round(p.weight) }))
+      },
+      rates7d: Object.fromEntries(Object.entries(board.rates).map(([id, rate]) => [id, { rate: round(rate.rate), n: `${rate.numerator}/${rate.denominator}` }])),
+      bets: bets.map((bet) => ({
+        id: bet.id,
+        title: bet.title.slice(0, 120),
+        counter: bet.counter,
+        status: bet.status,
+        overlappingFixes: bet.status === "landed" ? fixesInBetWindow(db, bet).length : bet.overlappingFixes?.length ?? 0,
+        checkAt: iso(bet.checkAt),
+        verdict: bet.measurement?.verdict ?? null,
+        reason: bet.measurement?.reason.slice(0, 240) ?? null
+      })),
+      due: bets.filter((bet) => bet.status === "landed" && bet.measurement?.verdict === "regressed").map((bet) => `revert ${bet.id}`),
+      signals: { open: signals.total, newest: signals.rows.map((s) => ({
+        id: s.id,
+        kind: s.kind,
+        ask: s.ask ?? null,
+        summary: s.summary.slice(0, 160),
+        recurrences: s.recurrences?.length ?? 0,
+        linkedBet: s.triage?.betId ?? null
+      })) },
+      lastWake,
+      maxDailyWakes: ownerSettings(db).maxDailyWakes
+    };
+  }
+  function summaryLedger(db, board, kpi, quota, measurement, lastWake) {
+    const signals = signalWindow(host.__atelier_owner_store, db, 3);
+    const active = listOwnerBets(db, OWNER_BET_LIMIT).filter((bet) => bet.status === "open" || bet.status === "landed");
+    const fixes = listOwnerFixes(db, OWNER_FIX_LIMIT).filter((fix) => fix.status === "dispatched");
+    return {
+      counterCommit: measurement?.slice(0, 10) ?? null,
+      kpi: kpiHeadline(kpi),
+      rates7d: Object.entries(board.rates).map(([id, rate]) => `${id} ${round(rate.rate)} (${rate.numerator}/${rate.denominator})`),
+      due: active.filter((bet) => bet.status === "landed" && bet.measurement?.verdict === "regressed").map((bet) => `revert ${bet.id}`),
+      bets: { slots: `${active.length}/${OWNER_BET_LIMIT}`, active: active.map((bet) => ({
+        id: bet.id,
+        title: bet.title.slice(0, 80),
+        counter: bet.counter,
+        status: bet.status,
+        overlappingFixes: bet.status === "landed" ? fixesInBetWindow(db, bet).length : bet.overlappingFixes?.length ?? 0,
+        checkAt: iso(bet.checkAt),
+        ...bet.measurement?.verdict ? { verdict: bet.measurement.verdict } : {}
+      })) },
+      fixes: { unfinished: `${fixes.length}/${OWNER_FIX_LIMIT}`, dispatched: fixes.map((fix) => ({ id: fix.id, title: fix.title.slice(0, 80), taskId: fix.taskId })) },
+      codexQuota: {
+        cap: quota.capPercent,
+        waiting: quota.waiting.length,
+        accountsNotOk: quota.accounts.filter((account) => account.state !== "ok").map((account) => ({ account: account.account, ownerPercent: account.ownerPercent, state: account.state, resetAt: iso(account.resetAtMs) }))
+      },
+      signals: { open: signals.total, untriaged: signals.untriaged, newestUntriaged: signals.newestUntriaged.map((s) => ({
+        id: s.id,
+        kind: s.kind,
+        ...s.ask ? { ask: s.ask } : {},
+        summary: s.summary.slice(0, 100)
+      })) },
+      lastWake,
+      maxDailyWakes: ownerSettings(db).maxDailyWakes
+    };
+  }
+  return { ownerCharter, OWNER_LEDGER_READS, OWNER_LEDGER_SUMMARY_ON_FILE, ownerContextInstructions, ownerContext };
+}
+
+// src/project-owners.ts
+function createProjectOwners(host) {
+  const { createLoopOwnerRows, RESERVED_OWNER_HANDLE } = host["__owner_create"];
+  const { defaultMetricsFor } = host["__owner_metrics"];
+  const { projectOwnerHandle, projectOwnerId } = host["__project_owners"];
+  const NAME_CHARS = 40;
+  const HANDLE_CHARS = 24;
+  const projectOwnerLoop = (projectName) => `Own the "${projectName}" project: answer the user about it, keep its tasks moving and coordinate its work. Your sessions start in the project's working directory.`;
+  function seedProjectOwners(db, now = Date.now()) {
+    const missing = db.prepare(`SELECT id, name FROM projects p WHERE kind='standard' AND status='active'
+    AND NOT EXISTS (SELECT 1 FROM project_owners po WHERE po.project_id=p.id) ORDER BY sort_order, created_at, id`).all();
+    const created = [];
+    for (const project of missing) {
+      const ownerId = db.transaction(() => {
+        if (projectOwnerId(db, project.id)) return null;
+        const ownerId2 = createLoopOwnerRows(db, {
+          name: `${project.name} \u8CA0\u8CAC\u4EBA`.slice(0, NAME_CHARS),
+          handle: projectOwnerHandle(db, project.name),
+          loop: projectOwnerLoop(project.name),
+          projectId: project.id,
+          scope: "loop",
+          metrics: defaultMetricsFor("loop")
+        }, now);
+        db.prepare("INSERT INTO project_owners (project_id, owner_id, created_at) VALUES (?, ?, ?)").run(project.id, ownerId2, now);
+        return ownerId2;
+      }).immediate();
+      if (ownerId) created.push(ownerId);
+    }
+    if (created.length) {
+      void (async () => {
+        for (const ownerId of created) await host.draftCreatedOwner(ownerId);
+      })().catch((error) => console.error("[owners] project owner persona draft failed:", error));
+    }
+    return created;
+  }
+  return { projectOwnerLoop, seedProjectOwners };
+}
+
 // src/atelier.ts
 var import_node_os = require("node:os");
 function createAtelierOwnerSchedule(host) {
@@ -787,7 +808,6 @@ function createAtelierOwnerSchedule(host) {
     archiveOwnerChat,
     createOwnerChat,
     pendingChatMessages,
-    openOwnerSignals,
     readOwnerState,
     writeOwnerState,
     ownerTaskState,
@@ -815,24 +835,15 @@ function createAtelierOwnerSchedule(host) {
   }
   function collectAtelierDue(db, now) {
     const due = [];
-    const host2 = (0, import_node_os.hostname)();
-    const signals = openOwnerSignals(db);
+    const machine = (0, import_node_os.hostname)();
     const signalCursor = readOwnerState(db, "cursor:signals") ?? 0;
-    const snapshot = wakeKernel();
-    const examples = [];
-    for (let i = 0; i < signals.length; i++) {
-      const signal = signals[i];
-      if (snapshot.signal(signal.updatedAt, signalCursor)) {
-        examples.push(`${signal.id} ${signal.kind}${signal.ask ? `/${signal.ask}` : ""}`);
-      }
-    }
-    const updated = snapshot.signal_count();
-    if (updated) {
-      const latest = snapshot.latest_signal();
+    const { updated, latest, total, rows } = signalWindow(host, db, 8, signalCursor);
+    if (updated && latest !== null) {
+      const examples = rows.map((signal) => `${signal.id} ${signal.kind}${signal.ask ? `/${signal.ask}` : ""}`);
       due.push({
         reason: "signals",
-        standalone: !!snapshot.remind(now - (readOwnerState(db, "last-signals-wake") ?? 0), OWNER_TIMING.signalCoalesceMs, false),
-        detail: `signals: ${updated} new or recurring (${examples.join(", ")}${updated > examples.length ? ", \u2026" : ""}); ${signals.length} open`,
+        standalone: !!wakeTiming.remind(now - (readOwnerState(db, "last-signals-wake") ?? 0), OWNER_TIMING.signalCoalesceMs, false),
+        detail: `signals: ${updated} new or recurring (${examples.join(", ")}${updated > examples.length ? ", \u2026" : ""}); ${total} open`,
         commit: () => {
           writeOwnerState(db, "cursor:signals", Math.max(latest, readOwnerState(db, "cursor:signals") ?? 0));
           writeOwnerState(db, "last-signals-wake", now);
@@ -879,7 +890,7 @@ function createAtelierOwnerSchedule(host) {
         for (const row of recoveries) noteTaskRecoveryAttempt(db, "atelier", row, now);
       }
     });
-    const circuit = incidentState(db, `safety:${host2}`)?.circuit ?? null;
+    const circuit = incidentState(db, `safety:${machine}`)?.circuit ?? null;
     if (circuit && readOwnerState(db, "cursor:circuit") !== circuit.at) {
       due.push({
         reason: "circuit",
@@ -889,10 +900,10 @@ function createAtelierOwnerSchedule(host) {
         commit: () => writeOwnerState(db, "cursor:circuit", circuit.at)
       });
     }
-    if (!circuit && incidentState(db, `settings:${host2}`)?.enabled) {
-      const checkedAt = incidentState(db, `coverage:${host2}`)?.checkedAt ?? 0;
+    if (!circuit && incidentState(db, `settings:${machine}`)?.enabled) {
+      const checkedAt = incidentState(db, `coverage:${machine}`)?.checkedAt ?? 0;
       const notice = readOwnerState(db, "cursor:coverage");
-      if (snapshot.coverage(now, checkedAt, OWNER_TIMING.coverageStaleMs, notice?.checkedAt === checkedAt, notice?.at ?? 0, OWNER_TIMING.coverageWakeMs)) {
+      if (wakeTiming.coverage(now, checkedAt, OWNER_TIMING.coverageStaleMs, notice?.checkedAt === checkedAt, notice?.at ?? 0, OWNER_TIMING.coverageWakeMs)) {
         due.push({
           reason: "coverage_stale",
           standalone: true,
