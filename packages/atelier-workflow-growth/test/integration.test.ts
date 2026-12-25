@@ -1,4 +1,4 @@
-import { workflowGrowth } from '../src/index'
+import { workflowGrowth } from '../rust/host.mjs'
 import { registerExtension, resetExtensionsForTest } from '@atelier-main/extensions/registry'
 // @vitest-environment node
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'

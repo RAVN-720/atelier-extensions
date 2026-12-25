@@ -51,3 +51,14 @@ export interface OptimizationReceipt {
 
 export type WorkflowSkillSummaries = {authority:string;skills:Array<{workflow:{id:string;name:string}}>};
 export type Target={workflowId:string;nodeId?:string;nodeName?:string};
+
+export type GrowthNode = { id: string; name: string; kind: string }
+export type GrowthTask = { id: string; title: string }
+export type GrowthRecord = { id: string; taskId: string; nodeId: string; status: string; createdAt: number; completedAt: number | null; visitId: string | null; attempt: number; decidedBy: string | null; model: string | null }
+export type GrowthEvidence = Pick<SkillEvaluation, 'recordId' | 'nodeId' | 'taskId' | 'completedAt' | 'success' | 'durationMs'>
+export type GrowthInteraction = { taskId: string | null; nodeId: string | null; answeredAt: number | null }
+
+export interface GrowthInput {
+  nodes: GrowthNode[]; workflowTasks: GrowthTask[]; records: GrowthRecord[]; interactions: GrowthInteraction[]
+  observedSince: number; existing: GrowthEvidence[]; budgetMap: Map<string, number>; insert: (snapshot: SkillEvaluation) => void
+}
