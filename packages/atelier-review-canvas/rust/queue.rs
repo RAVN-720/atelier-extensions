@@ -3,6 +3,7 @@
 mod mentions;
 mod attachments;
 mod pages;
+mod order;
 fn whitespace(c: char) -> bool {
     c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}')
 }
