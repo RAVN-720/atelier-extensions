@@ -238,7 +238,7 @@ async function scorePrompt(prompt, nodeId, deps, text = prompt.text, now = Date.
     const workflow = db.prepare('SELECT name FROM workflows WHERE id = ?').get(context.workflowId);
     const steps = stepsOf(db, context.workflowId), bound = skillsOfWorkflow(db, context.workflowId), boundNames = skillNames(db, [...new Set(bound.map(skill => skill.id))]);
     const near = steps.filter(step => isAgentStep(step) && (prompt.kind === 'workflow' || step.id === context.nodeId));
-    const own = (0, prompt_text_1.promptSentences)(text).map(range => ({ range, text: text.slice(range.start, range.end) }));
+    const own = (0, prompt_text_1.promptSentences)(text);
     const kept = keptSentences(db, prompt.kind, prompt.id);
     // What the same run receives: the corpus' blocks of its steps, the workflow prompt and the other skills.
     const display = (0, prompt_scorer_1.scoreDisplayNames)();
@@ -269,7 +269,10 @@ async function scorePrompt(prompt, nodeId, deps, text = prompt.text, now = Date.
         const label = prompt.kind === 'workflow' ? `${workflow.name} workflow prompt: every step of the workflow` : prompt.kind === 'skill' ? `${skillRow(db, prompt.id)?.slug ?? 'a'} skill: the steps it is bound to` : `${near[0]?.name ?? 'step'} goal: that one stage`;
         return { hash: (0, prompt_corpus_1.hashText)(normal), text: normal, layer: 'stage', placement: prompt.kind === 'workflow' ? 'stage_family' : 'one_stage', sources: [ownBlock], blocks: [ownBlock], files: [null], reaches: ['stage'], scope: {}, where: label };
     };
-    const units = own.map(sentence => ({ ...sentence, unit: unitOf(sentence.text), shape: shapeOf(sentence.text, sentence.range.form) }));
+    const units = own.map(range => {
+        const sentence = text.slice(range.start, range.end);
+        return { range, text: sentence, ordinal: 0, unit: unitOf(sentence), shape: shapeOf(sentence, range.form) };
+    });
     if (prompt.kind === 'skill' && !await ask(units.filter(row => row.shape === null).map(row => ({ kind: 'kind', question: { kind: 'clarity', key: row.unit.hash, item: { text: clip(row.unit.text, prompt_scorer_1.PROMPT_SCORE_LIMITS.textChars) }, instructions: KIND_QUESTION, criteria: exports.SENTENCE_KINDS } })), verdicts, deps))
         return null;
     const rules = units.filter(row => row.shape === null && (prompt.kind !== 'skill' || (0, exports.countsAsRule)(verdicts.get('kind', row.unit.hash))));
@@ -365,10 +368,25 @@ async function scorePrompt(prompt, nodeId, deps, text = prompt.text, now = Date.
     if (flagged.some(([key]) => verdicts.get('confirm', key) === undefined))
         return null;
     // ─── Findings ───
+    // Index every occurrence, including kept and unjudged sentences, for stable issue IDs.
+    const page = (0, prompt_scorer_1.createWorkflowScore)(), positions = new Map();
+    for (const row of units) {
+        const key = row.unit.hash;
+        if (!positions.has(key))
+            positions.set(key, positions.size);
+        row.ordinal = page.page_position(positions.get(key), row.range.start);
+    }
+    const duplicateOf = (hash) => {
+        for (const [key, [a, b]] of pairs) {
+            if ((a.hash === hash || b.hash === hash) && verdicts.get('pair', key) === 'duplicate')
+                return a.hash === hash ? b : a;
+        }
+        return null;
+    };
     const issues = [], counts = { contradiction: new Set(), layering: new Set(), duplication: new Set() };
     const add = (row, kind, reason, target, action, words) => {
         const place = words ?? (0, prompt_text_1.withoutFinalPunctuation)(text, row.range);
-        issues.push({ id: (0, prompt_corpus_1.hashText)(`${prompt.kind}:${prompt.id}:${kind}:${row.unit.hash}:${units.filter(other => other.unit.hash === row.unit.hash && other.range.start < row.range.start).length}:${target?.layer ?? ''}:${target?.id ?? ''}`),
+        issues.push({ id: (0, prompt_corpus_1.hashText)(`${prompt.kind}:${prompt.id}:${kind}:${row.unit.hash}:${row.ordinal}:${target?.layer ?? ''}:${target?.id ?? ''}`),
             kind, start: place.start, end: place.end, sentenceStart: row.range.start, sentenceEnd: row.range.end, reason, target, action, auto: true });
     };
     const quote = (unit) => `「${clip(unit.text.replace(/[。.]$/, ''), LIMITS.quoteChars)}」`;
@@ -409,12 +427,12 @@ async function scorePrompt(prompt, nodeId, deps, text = prompt.text, now = Date.
                 add(row, 'layering', REASONS[target.layer], target, 'move');
             }
         }
-        const twin = byHash.get(row.unit.hash), duplicate = [...pairs].find(([key, [a, b]]) => (a.hash === row.unit.hash || b.hash === row.unit.hash) && verdicts.get('pair', key) === 'duplicate');
-        const twice = units.find(other => other.unit.hash === row.unit.hash && other.range.start < row.range.start);
-        const other = twin ?? (duplicate ? duplicate[1][0].hash === row.unit.hash ? duplicate[1][1] : duplicate[1][0] : null);
-        const inside = other && !twin ? units.find(item => item.unit.hash === other.hash) : undefined;
-        if (twice || (other && (!inside || inside.range.start < row.range.start))) {
-            const source = other && !inside && !twice ? describe(other) : null;
+        const twin = byHash.get(row.unit.hash), duplicate = duplicateOf(row.unit.hash);
+        const other = twin ?? duplicate;
+        const inside = other && !twin ? (positions.get(other.hash) ?? -1) + 1 : 0;
+        const copy = page.page_duplicate(row.ordinal, !!other, inside, row.range.start);
+        if (copy) {
+            const source = copy === 2 ? describe(other) : null;
             counts.duplication.add(row.range.start);
             add(row, 'duplication', source ? `和${source.label}說的是同一件事` : '這份提示詞前面已經說過', source && { layer: source.layer, id: source.id, name: source.name, isNew: false }, 'delete');
         }
@@ -423,7 +441,7 @@ async function scorePrompt(prompt, nodeId, deps, text = prompt.text, now = Date.
     for (const row of judged) {
         const check = (0, prompt_scorer_1.unitClarity)(row.unit, deps.pointers), question = (0, prompt_scorer_1.clarityQuestion)(row.unit), verdict = question ? verdicts.get('clarity', question.key) : undefined;
         // The corpus' own deductions per rule.
-        penalty += Math.min(1, (check.emphatic ? 0.5 : 0) + (check.long ? 0.3 : 0) + (check.negativeOnly ? 0.3 : 0) + (verdict === 'vague' ? 0.7 : verdict === 'several_rules_in_one' ? 0.4 : 0));
+        penalty += page.clarity_penalty(!!check.emphatic, !!check.long, !!check.negativeOnly, verdict === 'vague', verdict === 'several_rules_in_one');
         broken += check.broken.length;
         const shouted = exports.EMPHASIS.exec(row.text);
         const at = (words, index) => index < 0 ? undefined : { start: row.range.start + index, end: row.range.start + index + words.length };
@@ -440,16 +458,11 @@ async function scorePrompt(prompt, nodeId, deps, text = prompt.text, now = Date.
         else if (check.long)
             add(row, 'clarity', '句子太長', null, 'rewrite');
     }
-    const count = Math.max(1, rules.length), share = (n) => Math.round(100 - 100 * Math.min(1, n / count)), budget = exports.PROMPT_LENGTH[prompt.kind];
-    const dimensions = {
-        contradiction: Math.max(0, 100 - exports.CONTRADICTION_POINTS * counts.contradiction.size), layering: share(counts.layering.size), duplication: share(counts.duplication.size),
-        clarity: Math.max(0, Math.min(100, Math.round(100 * (1 - penalty / count) - Math.min(30, broken)))),
-        length: text.length > budget ? 100 - Math.min(20, 5 + Math.round(20 * (text.length / budget - 1))) : 100
-    };
-    const weighted = Math.round(Object.entries(dimensions).reduce((sum, [key, value]) => sum + prompt_scorer_1.DIMENSION_WEIGHTS[key] * value, 0));
-    const total = counts.contradiction.size ? Math.min(exports.CONTRADICTION_CAP, weighted) : weighted;
+    const ptr = page.page_score(rules.length, counts.contradiction.size, counts.layering.size, counts.duplication.size, penalty, broken, text.length, exports.PROMPT_LENGTH[prompt.kind], exports.CONTRADICTION_POINTS, exports.CONTRADICTION_CAP);
+    const [contradiction, layering, duplication, clarity, length, total, optimizable] = new Float64Array(page.memory.buffer, ptr, 7);
+    const dimensions = { contradiction, layering, duplication, clarity, length };
     issues.sort((a, b) => a.start - b.start || a.end - b.end);
-    return { score: { total, dimensions, optimizable: total < 80 || Object.values(dimensions).some(value => value < 70), scoredAt: now }, issues };
+    return { score: { total, dimensions, optimizable: !!optimizable, scoredAt: now }, issues };
 }
 /**
  * Sentences whose place is known, for the ten-place layering question

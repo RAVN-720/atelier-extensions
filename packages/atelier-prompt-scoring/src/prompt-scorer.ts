@@ -17,7 +17,6 @@ export const PROMPT_DIMENSIONS = ['duplication', 'contradiction', 'length', 'cla
 export type PromptDimension = (typeof PROMPT_DIMENSIONS)[number]
 export type PromptScores = Record<PromptDimension | 'score', number | null>
 const SEMANTIC: PromptDimension[] = ['duplication', 'contradiction', 'clarity', 'layering']
-export const DIMENSION_WEIGHTS: Record<PromptDimension, number> = { contradiction: 0.3, layering: 0.2, duplication: 0.2, clarity: 0.15, length: 0.15 }
 
 export const PROMPT_SCORE_LIMITS = {
   /** Questions per Jev request, and the section text budget applied before questions are built. */
@@ -365,7 +364,7 @@ function lengthFindings(corpus: Corpus): { score: number; findings: Finding[] } 
   let penalty = 0
   const over = (label: string, source: string, size: number, budget: number) => {
     if (size <= budget) return
-    penalty += Math.min(20, 5 + Math.round(20 * (size / budget - 1)))
+    penalty += rules.length_penalty(size, budget)
     findings.push({ dimension: 'length', source, quote: `${label}: ${size} characters`, target: `${budget} characters`, fix: 'Move situational detail to a doc behind a one-line pointer, or remove repeated rules.' })
   }
   for (const block of corpus.blocks) {
@@ -383,6 +382,13 @@ function lengthFindings(corpus: Corpus): { score: number; findings: Finding[] } 
 // ─── Candidate pairs ─────────────────────────────────────────────────────────
 
 interface Kernel {
+  dimension_weight(i: number): number
+  length_penalty(size: number, budget: number): number
+  clarity_penalty(emphasis: boolean, long: boolean, negative: boolean, vague: boolean, mixed: boolean): number
+  clarity_score(penalty: number, items: number, broken: number): number
+  page_position(slot: number, at: number): number
+  page_duplicate(ordinal: number, other: boolean, inside: number, at: number): number
+  page_score(rules: number, conflicts: number, layers: number, copies: number, penalty: number, broken: number, size: number, budget: number, points: number, cap: number): number
   schedule_limit(index: number): number
   due_trigger(now: number, at: number): number
   daily_slot(minute: number): number
@@ -427,6 +433,16 @@ function kernel(together: (i: number, j: number) => boolean, compare: (a: number
   } }).exports as unknown as Kernel
 }
 const rules = kernel(() => false, () => 0)
+export const DIMENSION_WEIGHTS: Record<PromptDimension, number> = {
+  contradiction: rules.dimension_weight(0), layering: rules.dimension_weight(1),
+  duplication: rules.dimension_weight(2), clarity: rules.dimension_weight(3), length: rules.dimension_weight(4)
+}
+// A separate instance releases the sentence index with its page.
+export function createWorkflowScore() {
+  const { memory, page_position, page_duplicate, clarity_penalty, page_score } = kernel(() => false, () => 0)
+  return { memory, page_position, page_duplicate, clarity_penalty, page_score }
+}
+const { clarity_penalty, clarity_score } = rules
 export const scoreSchedule = {
   limit: rules.schedule_limit, due: rules.due_trigger, daily: rules.daily_slot,
   blocked: rules.retry_blocked, reuse: rules.reuse_run, retry: rules.workflow_retry
@@ -861,7 +877,6 @@ function contradictionSearch(input: ScoreInput, units: Map<string, CorpusUnit>, 
 
 // ─── Scoring ─────────────────────────────────────────────────────────────────
 
-const CLARITY_WEIGHTS = { emphatic: 0.5, long: 0.3, negativeOnly: 0.3, vague: 0.7, several_rules_in_one: 0.4 }
 
 export async function scoreCorpus(input: ScoreInput): Promise<ScoreResult> {
   const { corpus } = input
@@ -973,7 +988,7 @@ export async function scoreCorpus(input: ScoreInput): Promise<ScoreResult> {
       if (check.emphatic) notes.push('emphasis words (MUST/NEVER/caps)')
       if (check.long) notes.push('a long sentence')
       if (check.negativeOnly) notes.push('a prohibition with no positive rule')
-      penalty += Math.min(1, (check.emphatic ? CLARITY_WEIGHTS.emphatic : 0) + (check.long ? CLARITY_WEIGHTS.long : 0) + (check.negativeOnly ? CLARITY_WEIGHTS.negativeOnly : 0))
+      penalty += clarity_penalty(!!check.emphatic, !!check.long, !!check.negativeOnly, false, false)
       for (const path of check.broken) {
         broken++
         findings.push({ dimension: 'clarity', source: rule.source, quote: clip(rule.text, 200), fix: `Point at something that exists: ${path} was not found.` })
@@ -985,12 +1000,12 @@ export async function scoreCorpus(input: ScoreInput): Promise<ScoreResult> {
       const verdict = input.cache.get('clarity', question.key)
       if (verdict === undefined) complete.clarity = false
       else if (verdict === 'vague' || verdict === 'several_rules_in_one') {
-        penalty += CLARITY_WEIGHTS[verdict]
+        penalty += clarity_penalty(false, false, false, verdict === 'vague', verdict === 'several_rules_in_one')
         findings.push({ dimension: 'clarity', source, quote: clip(itemText(text), 200), fix: `Review this item: ${verdict === 'vague' ? routesOnly(unit) ? 'does not say which work belongs to this project' : 'vague wording' : 'several rules in one item'}.` })
       }
     }
   }
-  computed.clarity = clamp(100 * (1 - penalty / Math.max(1, clarityItems)) - Math.min(30, broken))
+  computed.clarity = clarity_score(penalty, clarityItems, broken)
 
   const length = lengthFindings(corpus)
   computed.length = length.score
