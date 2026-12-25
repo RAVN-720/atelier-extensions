@@ -40,7 +40,7 @@ function createWorkflowPromptService(host) {
      * shares the corpus scorer's daily requests and leaves the corpus its part.
      */
     const PROMPT_SERVICE = {
-        tickMs: 60_000, wakeMs: 1_500, settleMs: 60_000, retryMs: 10 * 60_000, perPass: 4, triedPerPass: 8, corpusMs: 10 * 60_000,
+        tickMs: 60_000, wakeMs: 1_500, settleMs: 60_000, retryMs: 10 * 60_000, perPass: 4, triedPerPass: prompt_scorer_1.scorePassSize, corpusMs: 10 * 60_000,
         /** Requests of the day left to the corpus scorer: by the queue, and by a prompt someone is looking at. */
         reserve: 20, viewedReserve: 5,
         placeCallsPerDay: 6, confirmCallsPerDay: 6,
@@ -135,16 +135,48 @@ function createWorkflowPromptService(host) {
         return result;
     }
     const attemptNode = (job) => job.proposal ? 'proposal' : job.kind === 'skill' ? job.nodeId ?? '' : '';
+    // The lazy loader should retain only this job's fields and the database, never the scan's maps.
+    function queuedJob(db, kind, id, nodeId, viewed, inputSha, at, tried) {
+        return { kind, id, get prompt() { return requirePrompt(db, { kind, id }); },
+            nodeId, proposal: null, viewed, inputSha, at, tried };
+    }
     /**
      * What waits for a score: proposals, then what someone has open, then the prompts whose text or surroundings changed,
-     * newest write first. One read per table, whatever the number of workflows; a prompt is read when its turn comes.
+     * newest write first. The complete queue remains available for inspection. A scheduled pass selects only its leading jobs.
      */
-    function scoreQueue(db, now = Date.now()) {
-        const stored = new Map(db.prepare('SELECT kind, target_id AS id, node_id AS nodeId, input_sha AS sha FROM prompt_scores').all().map(row => [`${row.kind}:${row.id}:${row.nodeId}`, row.sha]));
-        const attempts = new Map(db.prepare('SELECT kind, target_id AS id, node_id AS nodeId, input_sha AS sha, next_at AS nextAt FROM prompt_score_attempts').all().map(row => [`${row.kind}:${row.id}:${row.nodeId}`, row]));
+    function scoreQueue(db, now = Date.now(), passOnly = false) {
+        const attempts = new Map();
+        for (const row of db.prepare('SELECT kind, target_id AS id, node_id AS nodeId, input_sha AS sha, next_at AS nextAt FROM prompt_score_attempts')
+            .iterate()) {
+            attempts.set(`${row.kind}:${row.id}:${row.nodeId}`, { sha: row.sha, nextAt: row.nextAt });
+        }
         /** When a prompt that was tried as it is now may be tried again; 0 = it was not. */
         const again = (kind, id, node, sha) => { const row = attempts.get(`${kind}:${id}:${node}`); return row?.sha === sha ? row.nextAt : 0; };
         const waits = (kind, id, node, sha) => now < again(kind, id, node, sha);
+        // Resolve eligibility using small identity rows. A scheduled pass never
+        // fetches a proposal body it cannot try or retains the rest of the queue.
+        const proposals = [];
+        const detail = db.prepare('SELECT * FROM prompt_proposals WHERE id=?');
+        const candidates = db.prepare(`SELECT id, kind, target_id, node_id, base_rev FROM prompt_proposals
+    WHERE state = 'ready' AND score_after IS NULL ORDER BY created_at DESC`);
+        for (const row of candidates.iterate()) {
+            if (waits(row.kind, row.target_id, 'proposal', row.id))
+                continue;
+            const prompt = readPrompt(db, row.kind, row.target_id);
+            if (!prompt || prompt.rev !== row.base_rev || !scorable(db, prompt, row.node_id))
+                continue;
+            proposals.push({ kind: row.kind, id: row.target_id, prompt, nodeId: contextOf(db, prompt, row.node_id).nodeId,
+                proposal: detail.get(row.id), viewed: true, inputSha: row.id });
+            if (passOnly && proposals.length === PROMPT_SERVICE.triedPerPass)
+                return proposals;
+        }
+        const remaining = PROMPT_SERVICE.triedPerPass - proposals.length;
+        const offer = passOnly ? (0, prompt_scorer_1.createScorePass)() : null;
+        const stored = new Map();
+        for (const row of db.prepare('SELECT kind, target_id AS id, node_id AS nodeId, input_sha AS sha FROM prompt_scores')
+            .iterate()) {
+            stored.set(`${row.kind}:${row.id}:${row.nodeId}`, row.sha);
+        }
         const written = db.prepare('SELECT MAX(created_at) AS at FROM prompt_revisions WHERE kind = ? AND target_id = ?');
         const jobs = [];
         const add = (context, kind, id, text, nodeId) => {
@@ -157,9 +189,18 @@ function createWorkflowPromptService(host) {
             if (now - at < PROMPT_SERVICE.settleMs)
                 return;
             const viewedAt = exports.viewedPrompts.get(targetKey(kind, id, nodeId));
-            jobs.push({ kind, id, get prompt() { return requirePrompt(db, { kind, id }); }, nodeId, proposal: null, viewed: viewedAt !== undefined && now - viewedAt < exports.VIEWED_MS, inputSha, at, tried: again(kind, id, node, inputSha) });
+            const viewed = viewedAt !== undefined && now - viewedAt < exports.VIEWED_MS;
+            const tried = again(kind, id, node, inputSha);
+            const slot = offer ? offer(tried, viewed, at, remaining) : jobs.length + 1;
+            if (!slot)
+                return;
+            jobs.splice(slot - 1, 0, queuedJob(db, kind, id, nodeId, viewed, inputSha, at, tried));
+            if (offer && jobs.length > remaining)
+                jobs.pop();
         };
-        const active = new Set(db.prepare("SELECT id FROM workflows WHERE status = 'active' AND origin = 'library'").all().map(row => row.id));
+        const active = new Set();
+        for (const id of db.prepare("SELECT id FROM workflows WHERE status = 'active' AND origin = 'library'").pluck().iterate())
+            active.add(id);
         for (const context of scoreContexts(db).values()) {
             if (!active.has(context.workflowId))
                 continue;
@@ -171,13 +212,8 @@ function createWorkflowPromptService(host) {
                 add(context, 'skill', skill.id, skill.text, skill.nodeId);
         }
         // What was tried and could not be finished goes last, longest waiting first: it must not keep the rest from their turn.
-        jobs.sort((a, b) => Number(a.tried > 0) - Number(b.tried > 0) || Number(b.viewed) - Number(a.viewed) || a.tried - b.tried || b.at - a.at);
-        const proposals = db.prepare("SELECT * FROM prompt_proposals WHERE state = 'ready' AND score_after IS NULL ORDER BY created_at DESC").all().flatMap((row) => {
-            if (waits(row.kind, row.target_id, 'proposal', row.id))
-                return [];
-            const prompt = readPrompt(db, row.kind, row.target_id);
-            return prompt && prompt.rev === row.base_rev && scorable(db, prompt, row.node_id) ? [{ kind: row.kind, id: row.target_id, prompt, nodeId: contextOf(db, prompt, row.node_id).nodeId, proposal: row, viewed: true, inputSha: row.id }] : [];
-        });
+        if (!offer)
+            jobs.sort((a, b) => (0, prompt_scorer_1.scoreOrder)(a.tried, a.viewed, a.at, b.tried, b.viewed, b.at));
         return [...proposals, ...jobs];
     }
     /** Score one job and keep the result; false when a verdict is still missing. */
@@ -245,7 +281,7 @@ function createWorkflowPromptService(host) {
      * next one is tried, up to a number per pass. Once a second judge's lane is closed, no prompt of the pass asks it again.
      * Two refused requests in a row are the judge's trouble: the service waits, under its own key.
      */
-    async function scorePass(db, now = Date.now(), deps, queue = workflowPromptScoring() ? scoreQueue(db, now) : []) {
+    async function scorePass(db, now = Date.now(), deps, queue = workflowPromptScoring() ? scoreQueue(db, now, true) : []) {
         // Nothing to ask with yet today: the corpus is not read for nothing either.
         if (!host.active() || !workflowPromptScoring() || !queue.length || (!deps && !corpusRanToday(db, now)))
             return 0;
@@ -301,7 +337,7 @@ function createWorkflowPromptService(host) {
                 return;
             scoring = true;
             try {
-                const queue = workflowPromptScoring() ? scoreQueue(host.database()) : [], done = await scorePass(host.database(), Date.now(), undefined, queue);
+                const queue = workflowPromptScoring() ? scoreQueue(host.database(), Date.now(), true) : [], done = await scorePass(host.database(), Date.now(), undefined, queue);
                 if (done)
                     tell();
                 // Nothing it needs comes back within a minute.

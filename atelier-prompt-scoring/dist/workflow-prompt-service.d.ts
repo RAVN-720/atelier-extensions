@@ -3,7 +3,7 @@ import type { Decide } from './contracts';
 import { type ConfirmJudge, type RequestBudget } from './prompt-scorer';
 import { type PlaceCalibration } from './workflow-prompt-calibration';
 import { type PassStop, type PlaceJudge, type PromptScoreDeps } from './workflow-prompt-score';
-import type { WorkflowPromptHost, PromptModel, PromptKind, StoredPrompt, ProposalRow } from './workflow-contracts';
+import type { WorkflowPromptHost, PromptModel, PromptKind, StoredPrompt, ProposalRow } from './contracts';
 export declare const VIEWED_MS: number;
 export declare const viewedPrompts: Map<string, number>;
 export declare const policy: {
@@ -33,7 +33,7 @@ export declare function createWorkflowPromptService(host: WorkflowPromptHost): {
         readonly settleMs: 60000;
         readonly retryMs: number;
         readonly perPass: 4;
-        readonly triedPerPass: 8;
+        readonly triedPerPass: number;
         readonly corpusMs: number;
         /** Requests of the day left to the corpus scorer: by the queue, and by a prompt someone is looking at. */
         readonly reserve: 20;
@@ -54,7 +54,7 @@ export declare function createWorkflowPromptService(host: WorkflowPromptHost): {
     latestPlaceCalibration: (db: Database.Database) => PlaceCalibration | null;
     layeringCounts: (db: Database.Database) => boolean;
     calibratePlaces: (db: Database.Database, decide?: Decide, run?: PromptModel, now?: number) => Promise<PlaceCalibration>;
-    scoreQueue: (db: Database.Database, now?: number) => ScoreJob[];
+    scoreQueue: (db: Database.Database, now?: number, passOnly?: boolean) => ScoreJob[];
     runScoreJob: (job: ScoreJob, deps: PromptScoreDeps, now?: number) => Promise<boolean>;
     scorePass: (db: Database.Database, now?: number, deps?: PromptScoreDeps, queue?: readonly ScoreJob[]) => Promise<number>;
     startWorkflowPromptService: () => () => void;
