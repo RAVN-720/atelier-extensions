@@ -70,6 +70,8 @@ export const releaseHostBound = (): boolean => !!bound
 // fixed scratch space. No retained input strings or per-task Wasm instances.
 const policy = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, 'base64'))).exports as unknown as {
   memory: WebAssembly.Memory
+  request_allowed(model: boolean, write: boolean, models: number, remote: number, recent: number, scoped: number, writes: number): number
+  runner_allowed(occupied: number, sameTask: boolean): number
   buffer(): number
   valid(kind: number, size: number): number
   timestamp(size: number): number
@@ -79,6 +81,8 @@ const policy = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm,
   handoff_open(active: boolean, done: boolean, routed: boolean, generation: number, idLength: number): number
   recovery_position(active: number, unrouted: number, emitted: number, activeEnd: boolean): number
 }
+export const requestAllowed = policy.request_allowed
+export const runnerAllowed = policy.runner_allowed
 export function handoffOpen(status: string, routedAt: number | null, generation: number, id: string) {
   return typeof generation === 'number' && typeof id === 'string' &&
     !!policy.handoff_open(status === 'active', status === 'done', routedAt != null, generation, id.length)
