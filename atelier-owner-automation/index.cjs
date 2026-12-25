@@ -82,113 +82,18 @@ ${OWNER_USER_CHARTER}` : ""}
   return { OWNER_ASK_RULE, OWNER_LOOP_CHARTER, OWNER_USER_CHARTER, ownerLoopContext };
 }
 
-// src/prompts-owner.ts
-function createPromptsOwner(host) {
-  const { createLoopOwnerRows } = host["__owner_create"];
-  const { PROMPT_METRICS } = host["__prompt_score_store"];
-  const PROMPTS_HANDLE = "prompts";
-  const PROMPTS_LOOP = `Keep every instruction Atelier's agents receive scored and fixed. Operating doc: docs/prompts-owner.md in the Atelier source checkout.
-- Read \`promptScore.latest\` and fix the highest-impact findings first.
-- Edit DB layers (node goals and roles, workflow descriptions, project rules) directly with \`workflow.nodeUpdate\`, \`workflow.update\` or \`project.update\`.
-- Send fixes to code and repo files as \`owners.dispatch\` tasks on a development workflow. Name each finding's source and target.
-- Edit the daemon host's ~/.codex/AGENTS.md and ~/.claude/CLAUDE.md directly, after saving a timestamped backup next to the file.
-- Record each change with \`changeRecord.create\` (category instructions, expectedEffect naming the metric you expect to move).
-- Move a rule instead of losing it: name its new home in the change record, or say why it is no longer needed.`;
-  function atelierProjectId(db) {
-    const rows = db.prepare("SELECT id FROM projects WHERE name='Atelier'").all();
-    return rows.length === 1 ? rows[0].id : null;
-  }
-  function seedPromptsOwner(db, now = Date.now()) {
-    if (db.prepare("SELECT 1 FROM owners WHERE handle=?").get(PROMPTS_HANDLE)) return null;
-    const ownerId = db.transaction(() => createLoopOwnerRows(
-      db,
-      { name: "\u6307\u4EE4\u54C1\u8CEA", handle: PROMPTS_HANDLE, loop: PROMPTS_LOOP, projectId: atelierProjectId(db), scope: "loop", metrics: PROMPT_METRICS },
-      now
-    ))();
-    void host.draftCreatedOwner(ownerId).catch((error) => console.error("[owners] prompts owner persona draft failed:", error));
-    return ownerId;
-  }
-  return { PROMPTS_HANDLE, PROMPTS_LOOP, seedPromptsOwner };
-}
-
-// src/dispatch-owner.ts
-function createDispatchOwner(host) {
-  const { OWNER_PROJECT } = host["__atelier_owner"];
-  const { createLoopOwnerRows } = host["__owner_create"];
-  const { efficiencyMetricRules } = host["__efficiency_metrics"];
-  const { insertBuiltinMetric } = host["__owner_metrics"];
-  const DISPATCH_HANDLE = "dispatch";
-  const LEGACY_DISPATCH_LOOP = "Raise delivered work per unit of quota across Atelier's workflows. Read `efficiency.report` daily. Own repeated execution errors and extract verified scripts, stage instructions or skills using docs/workflow-friction.md in the Atelier source checkout and existing wakes. You may change workflow stage nodes (runtime, model, fallback model, goal) with `workflow.nodeUpdate`, and the tier routing descriptions of the tier workflows with `workflow.update`. Record every change with `changeRecord.create` (category 'workflow', expectedEffect naming the metric you expect to move) before or right after making it. Never edit measurement files (MEASUREMENT_PATHS) or the price table. Judge a change only after its cell has at least 5 delivered tasks.";
-  const DISPATCH_LOOP = LEGACY_DISPATCH_LOOP.replace("per unit of quota", "per million tokens (uncached input + output)").replace("efficiency.report", "efficiency.tokens").replace("Never edit measurement files (MEASUREMENT_PATHS) or the price table.", "Never edit measurement files (MEASUREMENT_PATHS). Quota percent is for alerts and gates only; never judge efficiency by it or by prices.");
-  function upgradeDispatchMetrics(db, now = Date.now()) {
-    db.transaction(() => {
-      if (db.prepare("SELECT 1 FROM efficiency_meta WHERE key='dispatch_metrics_v2'").get()) return;
-      const owner = db.prepare("SELECT id, loop FROM owners WHERE handle=?").get(DISPATCH_HANDLE);
-      if (!owner) return;
-      const retire = db.prepare("UPDATE owner_metrics SET status='retired' WHERE owner_id=? AND kind='builtin' AND key=? AND status='active'");
-      for (const key of efficiencyMetricRules().RETIRED_EFFICIENCY_METRICS) retire.run(owner.id, key);
-      for (const key of efficiencyMetricRules().EFFICIENCY_METRICS) {
-        if (!db.prepare("SELECT 1 FROM owner_metrics WHERE owner_id=? AND kind='builtin' AND key=? AND status IN ('active','proposed')").get(owner.id, key)) {
-          insertBuiltinMetric(db, owner.id, key, null, now);
-        }
-      }
-      if (owner.loop === LEGACY_DISPATCH_LOOP) db.prepare("UPDATE owners SET loop=?, updated_at=? WHERE id=?").run(DISPATCH_LOOP, now, owner.id);
-      db.prepare("INSERT INTO efficiency_meta (key, value) VALUES ('dispatch_metrics_v2', ?)").run(String(now));
-    })();
-    upgradeDispatchPointsV2(db, now);
-  }
-  function upgradeDispatchPointsV2(db, now) {
-    db.transaction(() => {
-      if (db.prepare("SELECT 1 FROM efficiency_meta WHERE key='dispatch_metrics_points_v2'").get()) return;
-      const owner = db.prepare("SELECT id FROM owners WHERE handle=?").get(DISPATCH_HANDLE);
-      if (!owner) return;
-      const retired = db.prepare("UPDATE owner_metrics SET status='retired' WHERE owner_id=? AND kind='builtin' AND key=? AND status IN ('active','proposed')").run(owner.id, efficiencyMetricRules().POINTS_V1_METRIC);
-      const key = "eff_points_v2_per_mtok";
-      if (retired.changes && !db.prepare("SELECT 1 FROM owner_metrics WHERE owner_id=? AND kind='builtin' AND key=? AND status IN ('active','proposed')").get(owner.id, key)) {
-        insertBuiltinMetric(db, owner.id, key, null, now);
-      }
-      db.prepare("INSERT INTO efficiency_meta (key, value) VALUES ('dispatch_metrics_points_v2', ?)").run(String(now));
-    })();
-  }
-  function atelierProjectId(db) {
-    const rows = db.prepare("SELECT id FROM projects WHERE name=?").all(OWNER_PROJECT.name);
-    if (rows.some((row) => row.id === OWNER_PROJECT.id)) return OWNER_PROJECT.id;
-    return rows.length === 1 ? rows[0].id : null;
-  }
-  function seedDispatchOwnerBase(db, now = Date.now()) {
-    if (db.prepare("SELECT 1 FROM owners WHERE handle=?").get(DISPATCH_HANDLE)) return null;
-    const ownerId = db.transaction(() => createLoopOwnerRows(
-      db,
-      { name: "\u6D3E\u5DE5\u6548\u7387", handle: DISPATCH_HANDLE, loop: DISPATCH_LOOP, projectId: atelierProjectId(db), scope: "loop", metrics: efficiencyMetricRules().EFFICIENCY_METRICS },
-      now
-    ))();
-    void host.draftCreatedOwner(ownerId).catch((error) => console.error("[owners] dispatch owner persona draft failed:", error));
-    return ownerId;
-  }
-  function seedDispatchOwner(db, now = Date.now()) {
-    return db.transaction(() => {
-      const created = seedDispatchOwnerBase(db, now);
-      if (created || !db.prepare("SELECT 1 FROM efficiency_meta WHERE key='dispatch_project_cleared'").get()) {
-        const updated = db.prepare("UPDATE owners SET project_id=NULL WHERE handle='dispatch' AND kind='loop'").run();
-        if (updated.changes) db.prepare("INSERT OR IGNORE INTO efficiency_meta (key,value) VALUES ('dispatch_project_cleared',?)").run(String(now));
-      }
-      return created;
-    })();
-  }
-  return { DISPATCH_HANDLE, LEGACY_DISPATCH_LOOP, DISPATCH_LOOP, upgradeDispatchMetrics, seedDispatchOwner };
-}
-
 // src/owners.ts
 var import_node_fs = require("node:fs");
 var import_node_path = require("node:path");
 
 // src/wake-wasm.json
-var wasm = "AGFzbQEAAAABSwxgAX8BfGAGfHx8f3x8AX9gAAF8YAF8AXxgA39/fwF/YAJ8fAF/YAF8AX9gA3x8fwBgAAF/YAN8fH8Bf2AFfHx/f38Bf2ACfHwBfAMYFwABAgMEAgUFAgICBgIHCAkKCAIICAsLBAUBcAEBAQUDAQACBhYDfwFBgIAEC38AQbCABAt/AEGwgAQLB4YCGAZtZW1vcnkCAAhib3VuZGFyeQAACGNvdmVyYWdlAAEGY3Vyc29yAAIOZGlhbG9ndWVfc2luY2UAAwtkaXNwb3NpdGlvbgAECWRyb3Bfc2l6ZQAFA2R1ZQAGBGZlbGwABwVmaXJzdAAICGludGVydmFsAAkNbGF0ZXN0X3NpZ25hbAAKA2xvdwALB21pbmltdW0ADAdvYnNlcnZlAA0McmVhZF93aW5kb3dzAA4GcmVtaW5kAA8Gc2lnbmFsABAMc2lnbmFsX2NvdW50ABEFdW50aWwAEgl1bnRyaWFnZWQAEwZ1cmdlbnQAFApfX2RhdGFfZW5kAwELX19oZWFwX2Jhc2UDAgqpBheYAQIEfAF/QQArA4CAhIAAIQECQCAADQAgAQ8LAkAgAEQAAAAAAAAgQEQAAAAAAADwP0EAKwOIgISAAEQAAAAAAADwP6AiAiABoSIDRAAAAABAd0tBo0QAAAAAAAAYQKObIgQgBEQAAAAAAADwP2MbIgQgBEQAAAAAAAAgQGQb/AMiBU8NACABIAMgALiiIAW4o5ygIQILIAILJgEBf0EAIQYCQCAAIAGhIAJkRQ0AIAMNACAAIAShIAVmIQYLIAYLCwBBACsDkICEgAALDgAgAEQAAAAAQgbCwaALHQEBfyABQQFzIgMgA0ECQQEgAkEFSRsgARsgABsLCwBEAAAAAAAAFEALEQAgACABoUQAAAAAcJlkQWYLEQAgACABoUQAAAAAAAAUQGYLCwBBACsDgICEgAALCwBEAAAAAHCZZEELCwBBACsDmICEgAALDgAgAEQAAAAAAABUQGMLCwBEAAAAAAAAVEALaABBAEEAKwOAgISAACAAEJWAgIAAOQOAgISAAEEAQQArA4iAhIAAIAAQloCAgAA5A4iAhIAAQQBBACsDkICEgAAgARCWgICAADkDkICEgABBACACQQAtAKCAhIAAckEBcToAoICEgAALaAEBfEQAAAAAAAAgQEQAAAAAAADwP0EAKwOIgISAAEQAAAAAAADwP6BBACsDgICEgAChRAAAAABAd0tBo0QAAAAAAAAYQKObIgAgAEQAAAAAAADwP2MbIgAgAEQAAAAAAAAgQGQb/AMLDQAgACABZiACQQFzcQt6AwF/AXwBf0EAQQAoAqyAhIAAIgUgA0EBc2o2AqyAhIAAQQBBACsDmICEgAAiBiAAEJaAgIAAIAYgAiAAIAFkciICGzkDmICEgABBAEEAKAKogISAACIHIAJqNgKogISAAEEAQQJBACAFIARJGyADGyACIAcgBElxcgsLAEEAKAKogISAAAsVAEEAKwOIgISAAEQAAAAAAADwP6ALCwBBACgCrICEgAALCwBBAC0AoICEgAALFAAgACAAIAEgACABYxsgASABYhsLFAAgASABIAAgACABYxsgACAAYhsLCygBAEGAgAQLIAAAAAAAAPB/AAAAAAAA8P8AAAAAAADw/wAAAAAAAPD/";
+var wasm = "AGFzbQEAAAABYxBgA3x8fAF/YAF/AXxgBnx8fH98fAF/YAABfGABfAF8YAN/f38Bf2ACfHwBf2ABfAF/YAN8fH8AYAF/AX9gAn9/AX9gAAF/YAN8fH8Bf2ACfH8Bf2AFfHx/f38Bf2ACfHwBfAMeHQABAgMEBQMGBgMDAwcDAAgJCgsMDQcOCwMLCw8PBAUBcAEBAQUDAQACBhYDfwFBgIAEC38AQciABAt/AEHQgAQLB9oCHgZtZW1vcnkCAAdiYWNrb2ZmAAAIYm91bmRhcnkAAQhjb3ZlcmFnZQACBmN1cnNvcgADDmRpYWxvZ3VlX3NpbmNlAAQLZGlzcG9zaXRpb24ABQlkcm9wX3NpemUABgNkdWUABwRmZWxsAAgFZmlyc3QACQhpbnRlcnZhbAAKDWxhdGVzdF9zaWduYWwACwNsb3cADAdtaW5pbXVtAA0PbW9uaXRvcl90aW1lb3V0AA4Hb2JzZXJ2ZQAPC293bmVyX2xpbWl0ABANcHJvamVjdF9tYXRjaAARDHJlYWRfd2luZG93cwASBnJlbWluZAATCnJldmlld19kdWUAFApzYW1wbGVfZHVlABUGc2lnbmFsABYMc2lnbmFsX2NvdW50ABcFdW50aWwAGAl1bnRyaWFnZWQAGQZ1cmdlbnQAGgpfX2RhdGFfZW5kAwELX19oZWFwX2Jhc2UDAgrjBx0XACABRAAAAAAAAAAAYiAAIAGhIAJjcQuYAQIEfAF/QQArA5iAhIAAIQECQCAADQAgAQ8LAkAgAEQAAAAAAAAgQEQAAAAAAADwP0EAKwOggISAAEQAAAAAAADwP6AiAiABoSIDRAAAAABAd0tBo0QAAAAAAAAYQKObIgQgBEQAAAAAAADwP2MbIgQgBEQAAAAAAAAgQGQb/AMiBU8NACABIAMgALiiIAW4o5ygIQILIAILJgEBf0EAIQYCQCAAIAGhIAJkRQ0AIAMNACAAIAShIAVmIQYLIAYLCwBBACsDqICEgAALDgAgAEQAAAAAQgbCwaALHQEBfyABQQFzIgMgA0ECQQEgAkEFSRsgARsgABsLCwBEAAAAAAAAFEALEQAgACABoUQAAAAAcJlkQWYLEQAgACABoUQAAAAAAAAUQGYLCwBBACsDmICEgAALCwBEAAAAAHCZZEELCwBBACsDsICEgAALDgAgAEQAAAAAAABUQGMLCwBEAAAAAAAAVEALOAEBf0EAIQMCQCAAmUT///////8/Q2VFDQAgAJ0gAGINACAAIAFjQX9zIAAgAmRBAXNxIQMLIAMLaABBAEEAKwOYgISAACAAEJuAgIAAOQOYgISAAEEAQQArA6CAhIAAIAAQnICAgAA5A6CAhIAAQQBBACsDqICEgAAgARCcgICAADkDqICEgABBACACQQAtALiAhIAAckEBcToAuICEgAALIgEBf0EAIQECQCAAQQVLDQAgAEECdCgCgICEgAAhAQsgAQshAQF/QQEhAgJAAkACQCAADgIAAQILQQAhAgsgAg8LIAELaAEBfEQAAAAAAAAgQEQAAAAAAADwP0EAKwOggISAAEQAAAAAAADwP6BBACsDmICEgAChRAAAAABAd0tBo0QAAAAAAAAYQKObIgAgAEQAAAAAAADwP2MbIgAgAEQAAAAAAAAgQGQb/AMLDQAgACABZiACQQFzcQsUACAARAAAAAAAACJAZiABQQFzcQsOACAARAAAAAAA4H9AZgt6AwF/AXwBf0EAQQAoAsSAhIAAIgUgA0EBc2o2AsSAhIAAQQBBACsDsICEgAAiBiAAEJyAgIAAIAYgAiAAIAFkciICGzkDsICEgABBAEEAKALAgISAACIHIAJqNgLAgISAAEEAQQJBACAFIARJGyADGyACIAcgBElxcgsLAEEAKALAgISAAAsVAEEAKwOggISAAEQAAAAAAADwP6ALCwBBACgCxICEgAALCwBBAC0AuICEgAALFAAgACAAIAEgACABYxsgASABYhsLFAAgASABIAAgACABYxsgACAAYhsLC0cCAEGAgAQLGAkAAAD+AQAABAAAAJYAAADIAAAAKAAAAABBmIAECyAAAAAAAADwfwAAAAAAAPD/AAAAAAAA8P8AAAAAAADw/w==";
 
 // src/owners.ts
 var compiled = new WebAssembly.Module(Buffer.from(wasm, "base64"));
 var wakeKernel = () => new WebAssembly.Instance(compiled).exports;
 var policy = wakeKernel();
+var bootstrapPolicy = policy;
 var dialogueSince = (now) => policy.dialogue_since(now);
 var wakeTiming = policy;
 function signalWindow(store, db, limit, after) {
@@ -251,10 +156,10 @@ function promptScoreWakeReason(run, previous) {
   }
   return reasons.length ? reasons.join("; ") : null;
 }
-var OWNERS_TIMING = { taskCoalesceMs: policy.interval(), dailyReviewHour: 9, sampleMinuteOfDay: 8 * 60 + 30 };
-var OWNER_MAX_DAILY_WAKES = 4;
+var OWNERS_TIMING = { taskCoalesceMs: policy.interval(), dailyReviewHour: policy.owner_limit(0), sampleMinuteOfDay: policy.owner_limit(1) };
+var OWNER_MAX_DAILY_WAKES = policy.owner_limit(2);
 var PROMPTS_OWNER_ON_FILE = "prompts-owner-on";
-var OWNER_ROTATE_AFTER_MESSAGES = 150;
+var OWNER_ROTATE_AFTER_MESSAGES = policy.owner_limit(3);
 var NOTABLE = ["done", "canceled", "failed", "waiting", "missing"];
 function createOwnerLoop(host) {
   const {
@@ -320,8 +225,8 @@ function createOwnerLoop(host) {
     const chatId = conversationId ?? ensureOpenOwnerChat(db, owner, now).conversationId;
     const open = listOwnerChats(db, ownerId, { archived: false }).some((chat) => chat.conversationId === chatId);
     if (!open) return ensureOpenOwnerChat(db, owner, now).conversationId;
-    const count = db.prepare("SELECT count(*) AS n FROM messages WHERE conversation_id=?").get(chatId).n;
-    if (count <= OWNER_ROTATE_AFTER_MESSAGES || residentBusy(db, chatId)) return chatId;
+    const long = db.prepare("SELECT 1 FROM messages WHERE conversation_id=? LIMIT 1 OFFSET ?").get(chatId, OWNER_ROTATE_AFTER_MESSAGES);
+    if (!long || residentBusy(db, chatId)) return chatId;
     return db.transaction(() => {
       archiveOwnerChat(db, owner, chatId, now);
       return createOwnerChat(db, owner, now).conversationId;
@@ -373,11 +278,11 @@ function createOwnerLoop(host) {
         });
       }
     }
-    if (ownerHour(now) >= OWNERS_TIMING.dailyReviewHour && !projectOwner && !db.prepare("SELECT 1 FROM owner_wake_log w LEFT JOIN owner_runs r ON r.id=w.run_id WHERE w.owner_id=? AND w.date=? AND w.reason='daily_review' AND (w.run_id IS NULL OR r.id IS NULL OR r.status<>'failed')").get(owner.id, today)) {
+    if (policy.review_due(ownerHour(now), projectOwner) && !db.prepare("SELECT 1 FROM owner_wake_log w LEFT JOIN owner_runs r ON r.id=w.run_id WHERE w.owner_id=? AND w.date=? AND w.reason='daily_review' AND (w.run_id IS NULL OR r.id IS NULL OR r.status<>'failed')").get(owner.id, today)) {
       const detail = `daily_review: ${today}`;
       due.push({ reason: "daily_review", standalone: true, detail, commit: { reason: "daily_review" } });
     }
-    const links = db.prepare("SELECT task_id AS id FROM owner_loop_tasks WHERE owner_id=? ORDER BY created_at DESC LIMIT 200").all(owner.id);
+    const links = db.prepare("SELECT task_id AS id FROM owner_loop_tasks WHERE owner_id=? ORDER BY created_at DESC LIMIT ?").all(owner.id, policy.owner_limit(4));
     if (links.length) {
       const eligible = new Set(links.map((link) => link.id));
       for (const row of taskRecoveries(db)) if (row.resolvedAt === null) eligible.delete(row.taskId);
@@ -458,8 +363,9 @@ function createOwnerLoop(host) {
     }
     return due;
   }
-  function automaticWakesToday(db, ownerId, date) {
-    return db.prepare("SELECT count(DISTINCT at) AS n FROM owner_wake_log WHERE owner_id=? AND date=? AND reason NOT IN ('manual','skipped_limit')").get(ownerId, date).n;
+  function cappedWakesToday(db, ownerId, date) {
+    return db.prepare(`SELECT count(*) AS n FROM (SELECT DISTINCT at FROM owner_wake_log
+      WHERE owner_id=? AND date=? AND at IS NOT NULL AND reason NOT IN ('manual','skipped_limit') LIMIT ?)`).get(ownerId, date, OWNER_MAX_DAILY_WAKES).n;
   }
   function wakeOwner(ownerId, now) {
     return serializeOwnerWake(async () => {
@@ -474,12 +380,12 @@ function createOwnerLoop(host) {
       if (hasRunningOwnerRun(db, owner.id, [...AUTOMATIC_WAKE_KINDS])) return;
       const today = ownerDateOf(now);
       const failedAt = readOwnerState(db, `owners-failure:${owner.id}`);
-      if (failedAt && now - failedAt < OWNER_WAKE_FAILURE_BACKOFF_MS) return;
+      if (policy.backoff(now, failedAt ?? 0, OWNER_WAKE_FAILURE_BACKOFF_MS)) return;
       if (ownerQuotaUntil(db, owner.id, now)) return;
       const admission = admitOwnerRun({ ownerId: owner.id, now, explicit: false });
       if (!admission.admitted) return;
       if (!reasons.includes("quota_pace")) {
-        if (automaticWakesToday(db, owner.id, today) >= OWNER_MAX_DAILY_WAKES) {
+        if (cappedWakesToday(db, owner.id, today) >= OWNER_MAX_DAILY_WAKES) {
           if (!db.prepare("SELECT 1 FROM owner_wake_log WHERE owner_id=? AND date=? AND reason='skipped_limit'").get(owner.id, today)) logOwnerWake(db, owner.id, "skipped_limit", now);
           return;
         }
@@ -541,7 +447,7 @@ function createOwnerLoop(host) {
   const hooks = {
     supportsExtensionOwners: true,
     async sampleMetrics(db, now) {
-      if (ownerMinuteOfDay(now) >= OWNERS_TIMING.sampleMinuteOfDay) {
+      if (policy.sample_due(ownerMinuteOfDay(now))) {
         try {
           await sampleOwnerMetrics(db, ownerDateOf(now), now);
         } catch (error) {
@@ -760,11 +666,13 @@ ${body}
 
 // src/project-owners.ts
 function createProjectOwners(host) {
-  const { createLoopOwnerRows, RESERVED_OWNER_HANDLE } = host["__owner_create"];
-  const { defaultMetricsFor } = host["__owner_metrics"];
-  const { projectOwnerHandle, projectOwnerId } = host["__project_owners"];
-  const NAME_CHARS = 40;
-  const HANDLE_CHARS = 24;
+  const { createLoopOwnerRows } = host.__owner_create;
+  const { defaultMetricsFor, insertBuiltinMetric } = host.__owner_metrics;
+  const { projectOwnerHandle, projectOwnerId } = host.__project_owners;
+  const { PROMPT_METRICS } = host.__prompt_score_store;
+  const { OWNER_PROJECT } = host.__atelier_owner;
+  const { efficiencyMetricRules } = host.__efficiency_metrics;
+  const NAME_CHARS = bootstrapPolicy.owner_limit(5);
   const projectOwnerLoop = (projectName) => `Own the "${projectName}" project: answer the user about it, keep its tasks moving and coordinate its work. Your sessions start in the project's working directory.`;
   function seedProjectOwners(db, now = Date.now()) {
     const missing = db.prepare(`SELECT id, name FROM projects p WHERE kind='standard' AND status='active'
@@ -793,7 +701,91 @@ function createProjectOwners(host) {
     }
     return created;
   }
-  return { projectOwnerLoop, seedProjectOwners };
+  const PROMPTS_HANDLE = "prompts";
+  const PROMPTS_LOOP = `Keep every instruction Atelier's agents receive scored and fixed. Operating doc: docs/prompts-owner.md in the Atelier source checkout.
+- Read \`promptScore.latest\` and fix the highest-impact findings first.
+- Edit DB layers (node goals and roles, workflow descriptions, project rules) directly with \`workflow.nodeUpdate\`, \`workflow.update\` or \`project.update\`.
+- Send fixes to code and repo files as \`owners.dispatch\` tasks on a development workflow. Name each finding's source and target.
+- Edit the daemon host's ~/.codex/AGENTS.md and ~/.claude/CLAUDE.md directly, after saving a timestamped backup next to the file.
+- Record each change with \`changeRecord.create\` (category instructions, expectedEffect naming the metric you expect to move).
+- Move a rule instead of losing it: name its new home in the change record, or say why it is no longer needed.`;
+  const DISPATCH_HANDLE = "dispatch";
+  const LEGACY_DISPATCH_LOOP = "Raise delivered work per unit of quota across Atelier's workflows. Read `efficiency.report` daily. Own repeated execution errors and extract verified scripts, stage instructions or skills using docs/workflow-friction.md in the Atelier source checkout and existing wakes. You may change workflow stage nodes (runtime, model, fallback model, goal) with `workflow.nodeUpdate`, and the tier routing descriptions of the tier workflows with `workflow.update`. Record every change with `changeRecord.create` (category 'workflow', expectedEffect naming the metric you expect to move) before or right after making it. Never edit measurement files (MEASUREMENT_PATHS) or the price table. Judge a change only after its cell has at least 5 delivered tasks.";
+  const DISPATCH_LOOP = LEGACY_DISPATCH_LOOP.replace("per unit of quota", "per million tokens (uncached input + output)").replace("efficiency.report", "efficiency.tokens").replace("Never edit measurement files (MEASUREMENT_PATHS) or the price table.", "Never edit measurement files (MEASUREMENT_PATHS). Quota percent is for alerts and gates only; never judge efficiency by it or by prices.");
+  function upgradeDispatchMetrics(db, now = Date.now()) {
+    db.transaction(() => {
+      if (db.prepare("SELECT 1 FROM efficiency_meta WHERE key='dispatch_metrics_v2'").get()) return;
+      const owner = db.prepare("SELECT id, loop FROM owners WHERE handle=?").get(DISPATCH_HANDLE);
+      if (!owner) return;
+      const retire = db.prepare("UPDATE owner_metrics SET status='retired' WHERE owner_id=? AND kind='builtin' AND key=? AND status='active'");
+      for (const key of efficiencyMetricRules().RETIRED_EFFICIENCY_METRICS) retire.run(owner.id, key);
+      for (const key of efficiencyMetricRules().EFFICIENCY_METRICS) {
+        if (!db.prepare("SELECT 1 FROM owner_metrics WHERE owner_id=? AND kind='builtin' AND key=? AND status IN ('active','proposed')").get(owner.id, key)) {
+          insertBuiltinMetric(db, owner.id, key, null, now);
+        }
+      }
+      if (owner.loop === LEGACY_DISPATCH_LOOP) db.prepare("UPDATE owners SET loop=?, updated_at=? WHERE id=?").run(DISPATCH_LOOP, now, owner.id);
+      db.prepare("INSERT INTO efficiency_meta (key, value) VALUES ('dispatch_metrics_v2', ?)").run(String(now));
+    })();
+    upgradeDispatchPointsV2(db, now);
+  }
+  function upgradeDispatchPointsV2(db, now) {
+    db.transaction(() => {
+      if (db.prepare("SELECT 1 FROM efficiency_meta WHERE key='dispatch_metrics_points_v2'").get()) return;
+      const owner = db.prepare("SELECT id FROM owners WHERE handle=?").get(DISPATCH_HANDLE);
+      if (!owner) return;
+      const retired = db.prepare("UPDATE owner_metrics SET status='retired' WHERE owner_id=? AND kind='builtin' AND key=? AND status IN ('active','proposed')").run(owner.id, efficiencyMetricRules().POINTS_V1_METRIC);
+      const key = "eff_points_v2_per_mtok";
+      if (retired.changes && !db.prepare("SELECT 1 FROM owner_metrics WHERE owner_id=? AND kind='builtin' AND key=? AND status IN ('active','proposed')").get(owner.id, key)) {
+        insertBuiltinMetric(db, owner.id, key, null, now);
+      }
+      db.prepare("INSERT INTO efficiency_meta (key, value) VALUES ('dispatch_metrics_points_v2', ?)").run(String(now));
+    })();
+  }
+  function seedBuiltIn(db, handle, now) {
+    if (db.prepare("SELECT 1 FROM owners WHERE handle=?").get(handle)) return null;
+    const dispatch = handle === DISPATCH_HANDLE;
+    const ownerId = db.transaction(() => {
+      const preferred = dispatch ? OWNER_PROJECT.id : null;
+      const rows = db.prepare("SELECT id FROM projects WHERE name=? ORDER BY (id=?) DESC LIMIT 2").all(dispatch ? OWNER_PROJECT.name : "Atelier", preferred);
+      const projectId = bootstrapPolicy.project_match(rows.length, preferred !== null && rows[0]?.id === preferred) ? rows[0].id : null;
+      return createLoopOwnerRows(db, {
+        name: dispatch ? "\u6D3E\u5DE5\u6548\u7387" : "\u6307\u4EE4\u54C1\u8CEA",
+        handle,
+        loop: dispatch ? DISPATCH_LOOP : PROMPTS_LOOP,
+        projectId,
+        scope: "loop",
+        metrics: dispatch ? efficiencyMetricRules().EFFICIENCY_METRICS : PROMPT_METRICS
+      }, now);
+    })();
+    void host.draftCreatedOwner(ownerId).catch((error) => console.error(`[owners] ${handle} owner persona draft failed:`, error));
+    return ownerId;
+  }
+  function seedPromptsOwner(db, now = Date.now()) {
+    return seedBuiltIn(db, PROMPTS_HANDLE, now);
+  }
+  function seedDispatchOwner(db, now = Date.now()) {
+    return db.transaction(() => {
+      const created = seedBuiltIn(db, DISPATCH_HANDLE, now);
+      if (created || !db.prepare("SELECT 1 FROM efficiency_meta WHERE key='dispatch_project_cleared'").get()) {
+        const updated = db.prepare("UPDATE owners SET project_id=NULL WHERE handle='dispatch' AND kind='loop'").run();
+        if (updated.changes) db.prepare("INSERT OR IGNORE INTO efficiency_meta (key,value) VALUES ('dispatch_project_cleared',?)").run(String(now));
+      }
+      return created;
+    })();
+  }
+  return {
+    projectOwnerLoop,
+    seedProjectOwners,
+    PROMPTS_HANDLE,
+    PROMPTS_LOOP,
+    seedPromptsOwner,
+    DISPATCH_HANDLE,
+    LEGACY_DISPATCH_LOOP,
+    DISPATCH_LOOP,
+    upgradeDispatchMetrics,
+    seedDispatchOwner
+  };
 }
 
 // src/atelier.ts
@@ -961,7 +953,7 @@ var import_node_fs3 = require("node:fs");
 var import_node_path3 = require("node:path");
 function scriptTimeout(value, limits, ErrorType) {
   const min = limits.minTimeoutMinutes ?? 1;
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > limits.timeoutMinutes) {
+  if (typeof value !== "number" || !bootstrapPolicy.monitor_timeout(value, min, limits.timeoutMinutes)) {
     throw new ErrorType(min === 0 ? "script.timeoutMinutes must be a positive safe integer or 0 for no timeout" : `script.timeoutMinutes must be a whole number from ${min} to ${limits.timeoutMinutes}`);
   }
   return value;
@@ -1060,8 +1052,6 @@ function createOwnerAutomation(host) {
   return {
     ...charter,
     ...context,
-    ...createPromptsOwner(host.policy),
-    ...createDispatchOwner(host.policy),
     ...createProjectOwners(host.policy),
     ...createOwnerLoop(host.loop),
     ...createAtelierOwnerSchedule(host.atelier),
