@@ -122,6 +122,20 @@ struct Snapshot {
     rule_version: u8,
 }
 
+fn candidate(r: &Record, stages: &BTreeMap<Id, Option<f64>>, known: &BTreeSet<Id>) -> bool {
+    matches!(r.status, 1 | 2)
+        && r.end.is_some_and(|end| end != 0.)
+        && stages.contains_key(&r.node)
+        && !known.contains(&r.id)
+}
+
+// Only candidates can emit a title. Preserve the original record index
+// even when old records only contribute visit and intervention evidence.
+#[unsafe(no_mangle)]
+pub extern "C" fn needs_title(index: usize) -> bool {
+    INPUT.with_borrow(|h| candidate(&h.records[index], &h.stages, &h.known))
+}
+
 // Own only the numeric input and running history while a page is being sent.
 // Host inserts may perform another measurement, so each pass has its own guest.
 fn plan(h: History) -> impl Iterator<Item = Snapshot> {
@@ -133,22 +147,32 @@ fn plan(h: History) -> impl Iterator<Item = Snapshot> {
         ..
     } = h;
     let mut groups = BTreeMap::<_, Vec<_>>::new();
-
+    let mut targets = Vec::new();
     for (index, r) in h.records.iter().enumerate() {
-        if r.end.is_some() && stages.contains_key(&r.node) {
-            groups.entry((r.task, r.node)).or_default().push(index);
+        if candidate(r, &stages, &known) {
+            groups.entry((r.task, r.node)).or_default();
+            targets.push(index);
         }
     }
-    for times in answers.values_mut() {
-        times.sort_unstable_by(f64::total_cmp);
+    drop(known);
+    for (index, r) in h.records.iter().enumerate() {
+        if r.end.is_some()
+            && let Some(group) = groups.get_mut(&(r.task, r.node))
+        {
+            group.push(index);
+        }
     }
-    (0..h.records.len()).filter_map(move |index| {
+    answers.retain(|key, times| {
+        if !groups.contains_key(key) {
+            return false;
+        }
+        times.sort_unstable_by(f64::total_cmp);
+        true
+    });
+    targets.into_iter().filter_map(move |index| {
         let r = &h.records[index];
         let end = r.end.filter(|v| *v != 0.)?;
         let budget = stages.get(&r.node)?.unwrap_or(1.);
-        if known.contains(&r.id) || !matches!(r.status, 1 | 2) {
-            return None;
-        }
         let key = (r.task, r.node);
         let mut visits = BTreeMap::<_, usize>::new();
         let mut visits_known = true;
@@ -452,4 +476,29 @@ mod tests {
         assert!(!valid_budget(1.2));
         assert!(valid_budget(100.));
     }
+}
+
+#[test]
+fn target_identity_requires_a_new_completed_stage() {
+    begin(0., 5);
+    stage(3, 2.);
+    for i in 0..5 {
+        record(
+            i + 1,
+            1,
+            if i == 4 { 9 } else { 3 },
+            i != 3,
+            false,
+            1.,
+            if i == 2 { 0. } else { 8. },
+            1,
+            1.,
+            false,
+        );
+    }
+    prior(1, 1, 3, 3., true, 2.);
+    assert_eq!(
+        (0..5).map(|i| needs_title(i)).collect::<Vec<_>>(),
+        [false, true, false, false, false]
+    );
 }

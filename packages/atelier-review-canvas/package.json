@@ -75,7 +75,7 @@
     "build": "shasum -a 256 -c rust/queue.sha256 && esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=index.cjs && npm run build:view",
     "prepack": "npm run build",
     "test": "vitest run 'test/canvas-replies.test.ts' && node view/test-view.mjs --if-checkout",
-    "test:integration": "vitest run --config vitest.integration.config.mts",
+    "test:integration": "vitest run --config ../../vitest.integration.config.mts",
     "build:view": "node view/build.mjs",
     "test:view": "node view/test-view.mjs"
   },

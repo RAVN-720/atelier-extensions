@@ -94,3 +94,17 @@ it('keeps proposal defaults, approval requirements and fresh output schemas', ()
   expect(workflowGrowth.proposal(input).stage.outputSchema.required).toEqual(['summary', 'proposalPath'])
   expect(workflowGrowth.proposal({ ...input, targetTask: { id: '', title: '' } }).title).toBe('優化 ')
 })
+
+it('captures the last matching title before a callback can rename the next task', () => {
+  const row = { nodeId: 's', createdAt: 100, visitId: 'v', attempt: 1, decidedBy: null, model: null, completedAt: 101, status: 'done' as const }
+  const workflowTasks = [{ id: 'a', title: 'first' }, { id: 'b', title: 'old' }, { id: 'b', title: 'second' }]
+  const titles: string[] = []
+  const input: GrowthInput = {
+    nodes: [{ id: 's', name: 'Stage', kind: 'stage' }], workflowTasks,
+    records: ['a','b','missing'].map(id => ({ ...row, id, taskId: id })),
+    interactions: [], observedSince: 99, existing: [], budgetMap: new Map(),
+    insert(snapshot) { titles.push(snapshot.taskTitle); workflowTasks[2].title = 'renamed' }
+  }
+  expect(() => workflowGrowth.syncGrowthEvidence(input)).toThrow('Unknown workflow record')
+  expect(titles).toEqual(['first', 'second'])
+})

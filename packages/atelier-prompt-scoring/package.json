@@ -27,7 +27,7 @@
   "scripts": {
     "build": "(cd ../../tools/prompt-read && shasum -a 256 -c reader.sha256) && (cd ../../tools/model-json && shasum -a 256 -c reply.sha256) && shasum -a 256 -c rust/scorer.sha256 && tsc && esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=index.cjs",
     "test": "vitest run --maxWorkers=1",
-    "test:integration": "vitest run --config vitest.integration.config.mts --maxWorkers=1"
+    "test:integration": "vitest run --config ../../vitest.integration.config.mts --maxWorkers=1"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

@@ -26,6 +26,6 @@
   "scripts": {
     "build": "shasum -a 256 -c rust/verdict.sha256 && esbuild src/index.ts --bundle --platform=node --format=cjs --target=node22 --outfile=index.cjs",
     "build:rust": "sh rust/build.sh",
-    "test:integration": "vitest run --config vitest.integration.config.mts"
+    "test:integration": "vitest run --config ../../vitest.integration.config.mts"
   }
 }

@@ -9,7 +9,7 @@
   "main": "./index.cjs",
   "scripts": {
     "build": "shasum -a 256 -c rust/evaluation.sha256 && esbuild src/index.ts --bundle --platform=node --format=cjs --target=node22 --preserve-symlinks --outfile=index.cjs",
-    "test:integration": "vitest run --config vitest.integration.config.mts"
+    "test:integration": "vitest run --config ../../vitest.integration.config.mts"
   },
   "engines": {
     "node": ">=22.13.0",
