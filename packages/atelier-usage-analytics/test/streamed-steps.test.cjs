@@ -108,17 +108,27 @@ test('streams fallback rows in bounded batches without dropping earlier task evi
     const host = reportHost(0, stream)
     const read = host.efficiency.reportReads()
     const all = read.all
-    let encoded
-    read.all = (sql, args) => { encoded ??= args[0].fallback; return all(sql) }
+    let encoded, query
+    read.all = (sql, args) => { encoded ??= args[0].fallback; query ??= sql; return all(sql) }
     if (stream) {
       const iterate = read.iterate
-      read.iterate = (sql, args) => { encoded ??= args[0].fallback; return iterate(sql, args) }
+      read.iterate = (sql, args) => { encoded ??= args[0].fallback; query ??= sql; return iterate(sql, args) }
       read.fallbackLedger = () => assert.fail('unexpected array allocation')
       read.fallbackEntries = function* () { yield* rows }
     } else read.fallbackLedger = () => rows
     const result = report(host)
     assert.equal(result.coverage.runTotalTokens, 8)
-    assert.equal(encoded, JSON.stringify(rows, ['model', 'at', 'input_tokens', 'cached_input_tokens', 'output_tokens', 'task_id']))
+    const columns = ['runtime','model','reasoning_effort','lane','at','input_tokens','cached_input_tokens','cache_write_tokens','output_tokens','reasoning_tokens',
+      'kind','parent_kind','task_id','stage_record_id','visit_id','node_id','attempt','is_rework','helper_purpose']
+    assert.equal(encoded, JSON.stringify(rows.map(row => columns.map(key => row[key]))))
+    // Exercise the actual reader as well as its encoding. The SQL projection
+    // must recover every available field in order and null for absent keys.
+    const db = new (require('node:sqlite').DatabaseSync)(':memory:')
+    try {
+      const source = query.slice(0, query.indexOf(',\n    ledger AS ('))
+      const actual = db.prepare(source + ' SELECT * FROM fallback_ledger').all({ fallback: encoded })
+      assert.deepEqual(actual.map(row => ({ ...row })), rows.map(row => Object.fromEntries(columns.map(key => [key, row[key] ?? null]))))
+    } finally { db.close() }
     return result
   }
   assert.deepEqual(run(true), run(false))

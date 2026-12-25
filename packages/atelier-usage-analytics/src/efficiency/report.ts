@@ -142,11 +142,6 @@ const LABELS: Record<UsageKind, string> = { stage: '階段', subagent: '子代�
 const LANES: Record<string, string> = { claude: 'Claude', codex1: 'Codex 1', codex2: 'Codex 2' }
 const TIERS: Record<WorkflowTier | 'other', string> = { small: '小型', medium: '中型', large: '大型／前端', other: '其他 workflow' }
 const ratio = (a: number, b: number) => b > 0 ? a / b : null
-const TASK_KIND = "(kind IN ('stage','task_chat') OR (kind = 'subagent' AND parent_kind IN ('stage','subagent','task_chat')))"
-const TOKEN_SUM = `COUNT(*) AS requests, COALESCE(SUM(MAX(0,input_tokens-cached_input_tokens)),0) AS uncachedInput,
-  COALESCE(SUM(cache_write_tokens),0) AS cacheWrite, COALESCE(SUM(cached_input_tokens),0) AS cachedInput,
-  COALESCE(SUM(output_tokens),0) AS output, COALESCE(SUM(reasoning_tokens),0) AS reasoning,
-  COALESCE(SUM(MAX(0,input_tokens-cached_input_tokens)+output_tokens),0) AS headline`
 const COUNTS = ['requests', 'uncachedInput', 'cacheWrite', 'cachedInput', 'output', 'reasoning', 'headline'] as const
 function tokens(row: Partial<TokenCounts>): TokenCounts {
   return {
@@ -164,23 +159,15 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
   const read = host.reportReads()
   const days: EfficiencyDays = input.days === 7 || input.days === 30 ? input.days : 14
   const from = now - days * DAY, to = now
-  const columns = ['runtime','model','reasoning_effort','lane','at','input_tokens','cached_input_tokens','cache_write_tokens','output_tokens','reasoning_tokens',
-    'kind','parent_kind','task_id','stage_record_id','visit_id','node_id','attempt','is_rework','helper_purpose']
-  // task_ledger filters each branch itself, so SQLite reads delivered tasks' requests by index
-  // instead of materializing every request when a statement refers to it twice.
-  const cte = `WITH fallback_ledger AS (SELECT ${columns.map(k => `json_extract(value,'$.${k}') AS ${k}`).join(',')} FROM json_each(@fallback)),
-    ledger AS (SELECT ${columns.join(',')} FROM model_requests UNION ALL SELECT * FROM fallback_ledger),
-    delivered AS (SELECT task_id FROM work_units WHERE status='credited' AND credited_at>=@from AND credited_at<=@to),
-    task_ledger AS (SELECT ${columns.join(',')} FROM model_requests WHERE task_id IN (SELECT task_id FROM delivered) AND ${TASK_KIND}
-      UNION ALL SELECT * FROM fallback_ledger WHERE task_id IN (SELECT task_id FROM delivered) AND ${TASK_KIND})`
+  const [columns, cte, TASK_KIND, TOKEN_SUM] = result<[string[], string, string, string]>(createGuest(), 9)
   // SQLite parses this JSON in every statement: send only the columns the ledger reads.
   // Keep every eligible request for task joins, even outside the coverage
-  // interval. Encode bounded batches so SQLite receives the exact same array
-  // without retaining a full history of attributed objects in the report.
+  // interval. Encode bounded tuples in the same order as the SQL projection
+  // without repeating keys or retaining a full history of attributed objects.
   type Fallback = ReturnType<typeof read.fallbackLedger>[number]
   function ledger() {
     const source: typeof read & { fallbackEntries?(): Iterable<Fallback> } = read
-    const chunks: string[] = [], batch: Fallback[] = []
+    const chunks: string[] = [], batch: unknown[][] = []
     const append = () => {
       chunks.push(JSON.stringify(batch, columns).slice(1, -1))
       batch.length = 0
@@ -189,7 +176,7 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
     let total = 0
     for (const row of source.fallbackEntries?.() ?? source.fallbackLedger()) {
       total = count(total, from, to, Number(row.at), Number(row.input_tokens), Number(row.cached_input_tokens), Number(row.output_tokens))
-      batch.push(row)
+      batch.push(columns.map(key => row[key as keyof Fallback]))
       if (batch.length === 128) append()
     }
     if (batch.length) append()
