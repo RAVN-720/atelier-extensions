@@ -84,12 +84,15 @@ function scorerModule() {
     return compiled ??= new WebAssembly.Module(Buffer.from(scorer_wasm_json_1.wasm, 'base64'));
 }
 let reader;
+function getReader() {
+    const unused = () => { throw new Error('Unexpected score callback during corpus scan'); };
+    return reader ??= new WebAssembly.Instance(scorerModule(), { env: { idf: unused, compare: unused, together: unused } }).exports;
+}
 /** Consume group metadata before its paragraph. No Wasm view survives a feed. */
 function scanUnits(text, first, paragraph) {
     const rules = [];
     const groups = new Map();
-    const unused = () => { throw new Error('Unexpected score callback during paragraph scan'); };
-    const guest = reader ?? new WebAssembly.Instance(scorerModule(), { env: { idf: unused, compare: unused, together: unused } }).exports;
+    const guest = getReader();
     reader = undefined;
     const SINGLE = 0, PROSE = 2, TABLE = 3, PARAGRAPH = 4, CHUNK = 4096;
     const push = (raw, line) => {
@@ -365,10 +368,20 @@ const reachesProject = (scope, project) => { const projects = (0, exports.reach)
  */
 function runBundles(blocks, nodes, projects) {
     const present = new Set(blocks.map(block => block.id));
-    const of = (kind, test) => blocks.filter(block => block.reaches.includes(kind) && block.placement !== 'doc' && test(block)).map(block => block.id);
-    const base = (kind, project) => of(kind, block => block.kind === 'global_file' || block.kind === 'header' || block.kind === 'core'
-        || (block.kind === 'project_rules' && block.scope.project === project && project !== null)
-        || (block.kind === 'repo_file' && reachesProject(block.scope, project)));
+    const guest = getReader(), kinds = ['global_file', 'header', 'core', 'project_rules', 'repo_file'];
+    const eligible = blocks.filter(block => kinds.includes(block.kind));
+    const chat = blocks.filter(block => block.kind === 'chat_rules' && block.reaches.includes('chat') && block.placement !== 'doc').map(block => block.id);
+    const global = blocks.filter(block => block.kind === 'global_file' && block.reaches.includes('subagent') && block.placement !== 'doc').map(block => block.id);
+    const stages = new Map();
+    const base = (kind, project) => {
+        const cached = kind === 'stage' && stages.get(project);
+        if (cached)
+            return cached;
+        const ids = eligible.filter(block => guest.base_block(kinds.indexOf(block.kind), block.placement === 'doc', block.reaches.includes(kind), block.kind === 'project_rules' && project !== null && block.scope.project === project, block.kind === 'repo_file' && reachesProject(block.scope, project))).map(block => block.id);
+        if (kind === 'stage')
+            stages.set(project, ids);
+        return ids;
+    };
     const bundle = (kind, parts, project, ids) => ({ id: [kind, ...parts, project ?? 'none'].filter(Boolean).join(':'), kind, project, blocks: ids.filter(id => present.has(id)) });
     const out = [];
     for (const node of nodes) {
@@ -378,11 +391,11 @@ function runBundles(blocks, nodes, projects) {
         }
     }
     for (const project of [...projects, null])
-        out.push(bundle('chat', [], project, [...base('chat', project), ...of('chat', block => block.kind === 'chat_rules')]));
+        out.push(bundle('chat', [], project, [...base('chat', project), ...chat]));
     for (const charter of blocks.filter(block => block.kind === 'charter'))
-        out.push(bundle('owner', [charter.id], null, [...base('owner', null), ...of('chat', block => block.kind === 'chat_rules'), charter.id]));
+        out.push(bundle('owner', [charter.id], null, [...base('owner', null), ...chat, charter.id]));
     for (const preamble of blocks.filter(block => block.kind === 'preamble')) {
-        out.push(bundle('subagent', [preamble.id], null, [...of('subagent', block => block.kind === 'global_file'), preamble.id]));
+        out.push(bundle('subagent', [preamble.id], null, [...global, preamble.id]));
     }
     return out;
 }

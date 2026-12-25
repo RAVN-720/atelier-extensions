@@ -24,6 +24,7 @@ exports.instructionWriteReason = instructionWriteReason;
 exports.candidatePairs = candidatePairs;
 exports.parseConfirmReply = parseConfirmReply;
 exports.buildRequest = buildRequest;
+exports.largestBundleUnits = largestBundleUnits;
 exports.bundleMates = bundleMates;
 exports.conflictQuestion = conflictQuestion;
 exports.conflictChunks = conflictChunks;
@@ -713,44 +714,68 @@ async function ask(questions, input, tokens) {
     return out;
 }
 // ─── Contradiction search ────────────────────────────────────────────────────
-function bundleIndex(corpus) {
-    const byBlock = new Map();
-    for (const unit of corpus.units) {
+// First-use block order gives the same hash order as expanding every run.
+// The guest gets each block's units once, then the much shorter run lists.
+function membership(corpus, key, kind) {
+    const blocks = new Map();
+    let length = 0;
+    for (const bundle of corpus.bundles) {
+        if (kind !== undefined && bundle.kind !== kind)
+            continue;
+        length += 1 + bundle.blocks.length;
+        for (const id of bundle.blocks)
+            if (!blocks.has(id))
+                blocks.set(id, { slot: blocks.size, members: [] });
+    }
+    for (let index = 0; index < corpus.units.length; index++) {
+        const unit = corpus.units[index];
         if (unit.placement === 'doc')
             continue;
         for (const id of unit.blocks) {
-            const list = byBlock.get(id);
-            if (list)
-                list.push(unit.hash);
-            else
-                byBlock.set(id, [unit.hash]);
+            const block = blocks.get(id);
+            if (block) {
+                block.members.push(key(unit, index));
+                length++;
+            }
         }
     }
     const indices = new Map(), hashes = [];
     const guest = kernel(() => false, () => 0);
-    let length = corpus.bundles.length;
-    for (const bundle of corpus.bundles)
-        for (const block of bundle.blocks)
-            length += byBlock.get(block)?.length ?? 0;
-    const ptr = guest.reserve(length);
-    const input = new Uint32Array(guest.memory.buffer, ptr, length);
+    const ptr = guest.reserve(length + blocks.size);
+    const input = new Uint32Array(guest.memory.buffer, ptr, length + blocks.size);
     let pos = 0;
-    for (const bundle of corpus.bundles) {
-        const start = pos++;
-        for (const block of bundle.blocks)
-            for (const hash of byBlock.get(block) ?? []) {
-                let id = indices.get(hash);
-                if (id === undefined) {
-                    id = hashes.length;
-                    indices.set(hash, id);
-                    hashes.push(hash);
-                }
-                input[pos++] = id;
+    for (const { members } of blocks.values()) {
+        input[pos++] = members.length;
+        for (const hash of members) {
+            let id = indices.get(hash);
+            if (id === undefined) {
+                id = hashes.length;
+                indices.set(hash, id);
+                hashes.push(hash);
             }
-        input[start] = pos - start - 1;
+            input[pos++] = id;
+        }
     }
-    if (!guest.index_bundles(hashes.length))
+    for (const bundle of corpus.bundles) {
+        if (kind !== undefined && bundle.kind !== kind)
+            continue;
+        input[pos++] = bundle.blocks.length;
+        for (const id of bundle.blocks)
+            input[pos++] = blocks.get(id).slot;
+    }
+    if (!guest.index_bundles(hashes.length, blocks.size))
         throw new Error('Invalid scorer bundle index');
+    return { guest, indices, hashes };
+}
+/** Calibration preserves corpus order and counts distinct input rows, even with equal hashes. */
+function largestBundleUnits(live, kind) {
+    const { guest, hashes } = membership(live, (_, index) => index, kind);
+    const size = guest.largest_bundle();
+    const row = new Uint32Array(guest.memory.buffer, guest.neighbor_ids(), size);
+    return Array.from(row, id => hashes[id]).sort((a, b) => a - b).map(index => live.units[index]);
+}
+function bundleIndex(corpus) {
+    const { guest, indices, hashes } = membership(corpus, unit => unit.hash);
     function has(a, b) {
         const i = indices.get(a), j = indices.get(b);
         return i !== undefined && j !== undefined && !!guest.co_bundled(i, j);
