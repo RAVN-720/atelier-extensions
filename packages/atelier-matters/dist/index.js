@@ -5,10 +5,10 @@ exports.migrateMatters = migrateMatters;
 exports.activate = activate;
 const matters_1 = require("./matters");
 Object.defineProperty(exports, "createMatterService", { enumerable: true, get: function () { return matters_1.createMatterService; } });
-const matter_store_1 = require("./matter-store");
-Object.defineProperty(exports, "createMatterStore", { enumerable: true, get: function () { return matter_store_1.createMatterStore; } });
-const settings_1 = require("./settings");
-Object.defineProperty(exports, "useMatterContext", { enumerable: true, get: function () { return settings_1.useMatterContext; } });
+const { createMatterStore } = require('../dist/matter-store.js');
+exports.createMatterStore = createMatterStore;
+const { useMatterContext } = require('../dist/settings.js');
+exports.useMatterContext = useMatterContext;
 /** Add the existing matter notice table and leave project and conversation ownership in the host. */
 function migrateMatters(database) {
     database.exec(`CREATE TABLE IF NOT EXISTS matter_notices (
@@ -17,9 +17,9 @@ function migrateMatters(database) {
   );
   CREATE INDEX IF NOT EXISTS idx_matter_notices_turn ON matter_notices(turn_id, created_at)`);
 }
-const feature = { createMatterService: matters_1.createMatterService, createMatterStore: matter_store_1.createMatterStore, migrateMatters };
+const feature = { createMatterService: matters_1.createMatterService, createMatterStore, migrateMatters };
 function activate(context) {
     // Time zone and profile are read through the context each time they are used (SDK 1.17).
-    (0, settings_1.useMatterContext)(context);
+    useMatterContext(context);
     context.features.register('matters', feature);
 }

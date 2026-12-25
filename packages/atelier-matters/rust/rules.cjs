@@ -1,6 +1,6 @@
 'use strict'
 const compiled = new WebAssembly.Module(Buffer.from('__WASM__', 'base64'))
-const instance = (env = {}) => new WebAssembly.Instance(compiled, { env: { field() {}, entry() {}, ...env } }).exports
+const instance = (env = {}) => new WebAssembly.Instance(compiled, { env: { field() {}, entry() {}, local_time() { throw new Error("Missing wall clock") }, ...env } }).exports
 const policy = instance()
 exports.MATTER_MIN_DELAY_MS = policy.minimum()
 exports.MATTER_MAX_DELAY_MS = policy.maximum()
@@ -23,3 +23,4 @@ exports.lastLine = text => {
   const length = policy.last_line()
   return length ? scratch.toString('utf16le', 0, length * 2) : null
 }
+exports.store = policy

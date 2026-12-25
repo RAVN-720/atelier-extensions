@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { MATTER_CLOSE_KEY, ATTENTION_COLUMNS, appendMatterLog, createMatterStore, lastMatterLogLine, matterTimestamp, type MatterRow } from './matter-store'
+import type { MatterRow, StoreBinding } from './host'
+const { MATTER_CLOSE_KEY, ATTENTION_COLUMNS, appendMatterLog, createMatterStore, lastMatterLogLine, matterTimestamp } = require('../dist/matter-store.js') as StoreBinding
 const { buildMatterTimeline, matterLogMarker, parseMatterAgents, readMatterLog } = require('../dist/matter-log.js') as {
   matterLogMarker(kind: 'start'): string
   parseMatterAgents(text: string): Pick<MatterDetail, 'summary' | 'doneCondition' | 'identifiers'>
@@ -13,7 +14,7 @@ const { buildMatterTimeline, matterLogMarker, parseMatterAgents, readMatterLog }
     active: boolean
   }): MatterDetail['timeline']
 }
-import { matterTimeZone } from './settings'
+const { matterTimeZone } = require('../dist/settings.js') as { matterTimeZone(): string }
 const { MATTER_CLOSE_CHOICE, MATTER_CONTINUE_CHOICE, clampMatterRunAt, summaryState } = require('../dist/rules.js') as {
   summaryState(active: boolean, enabled: boolean, pending: boolean, notice: boolean, question: boolean): {
     attention: MatterAttention; unread: boolean; watching: boolean

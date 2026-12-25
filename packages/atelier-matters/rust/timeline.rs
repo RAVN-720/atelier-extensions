@@ -87,6 +87,7 @@ pub extern "C" fn row(source: usize, index: usize, at: f64, marker: usize) {
     TIMELINE.with_borrow_mut(|t| t.add(source, index, at, marker));
 }
 #[cfg(target_arch = "wasm32")]
+#[link(wasm_import_module="env")]
 extern "C" {
     fn entry(kind: usize, source: usize, index: usize, notice: i32, unread: bool);
 }
