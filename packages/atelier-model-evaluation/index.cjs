@@ -107,13 +107,17 @@ function compareBenchmarks(benchmarks) {
   return comparisons;
 }
 var catalog;
+var grader;
 function benchmark(method, preset = 0, test = 0, input = "") {
-  const guest = method === 1 ? instance() : policy, bytes = Buffer.byteLength(input);
+  const guest = method === 1 ? grader ?? instance() : policy, bytes = Buffer.byteLength(input);
+  if (method === 1) grader = void 0;
   const ptr = guest.benchmark_input(bytes);
   if (bytes) Buffer.from(guest.memory.buffer, ptr, bytes).write(input);
   const size = guest.benchmark(method, preset, test);
   if (!size) throw new Error("Invalid model benchmark");
-  return JSON.parse(Buffer.from(guest.memory.buffer, guest.benchmark_input(size), size).toString());
+  const result = JSON.parse(Buffer.from(guest.memory.buffer, guest.benchmark_input(size), size).toString());
+  if (method === 1 && guest.memory.buffer.byteLength <= 2 * 1024 * 1024) grader = guest;
+  return result;
 }
 function createBenchmarks(host) {
   const { runCodex, runClaude, ValidationError } = host;

@@ -25,7 +25,8 @@ dependencies.
 The Rust kernel builds the fixed catalog and prompts from `rust/presets.json`,
 checks exact answers and literal edits, and decides bundle results. The host
 normalizes JavaScript JSON values, hashes each catalog entry with the current
-package identity and runs the CLI calls. Each reply uses disposable Wasm memory.
+package identity and runs the CLI calls. A separate synchronous Wasm grader
+clears its input and drops its instance on traps or memory growth beyond 2 MiB.
 
 The Rust module classifies evidenced task assessments, summarizes benchmark usage and checks whether an independent verifier is downstream. It receives interned workflow node IDs one edge at a time and retains graph memory only during trial validation. The host owns database operations and model calls.
 
