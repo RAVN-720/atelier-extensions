@@ -12,8 +12,13 @@ type Frame = { samples: QuotaReading[]; usedGains: Gains; gains: ReturnType<Gain
 // and never retain account history between calls.
 let frame: Frame | undefined
 const compiled = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
-const instantiate = () => new WebAssembly.Instance(compiled, {
+type Event = { at: number; delta: number }
+type Hour = { hour: number; peak: number }
+const instantiate = (events?: Event[], hours?: Hour[]) => new WebAssembly.Instance(compiled, {
   env: {
+    event_time: (i: number) => events![i].at,
+    delta: (i: number) => events![i].delta,
+    publish: (hour: number, peak: number) => hours!.push({ hour, peak }),
     at: (i: number) => frame!.samples[i].at,
     used: (i: number) => frame!.samples[i].usedPercent,
     has_reset: (i: number) => frame!.samples[i].resetAtMs != null,
@@ -26,6 +31,7 @@ const instantiate = () => new WebAssembly.Instance(compiled, {
     }
   }
 }).exports as {
+  peaks(from: number, count: number): void
   window(): number; minimum(): number; fire(): number; clear(): number
   accept(matches: boolean, connected: boolean, used: number, at: number, now: number): number
   decide(count: number, cap: number, latched: boolean, exact: boolean, now: number): -1 | 0 | 1 | 2
@@ -35,6 +41,13 @@ export const PACE_WINDOW_MS = pace.window()
 export const PACE_MIN_COVERAGE_MS = pace.minimum()
 export const PACE_FIRE_RATIO = pace.fire()
 export const PACE_CLEAR_RATIO = pace.clear()
+
+// A short-lived instance keeps alarm evidence outside the shared policy.
+export function hourlyPeaks(from: number, events: Event[]) {
+  const hours: Hour[] = []
+  instantiate(events, hours).peaks(from, events.length)
+  return hours
+}
 
 export function createPacePolicy(usedGains: Gains) {
   function evaluate(history: QuotaSample[], accountKey: string, now: number, cap: number, latched: boolean, exact: boolean): Verdict | undefined {

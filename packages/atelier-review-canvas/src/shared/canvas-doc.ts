@@ -1,3 +1,4 @@
+import { wasm } from '../queue-wasm.json'
 import type { CanvasAnchor, CanvasBlock, CanvasDoc, CanvasPage, CanvasSection } from './contracts/canvas'
 
 /**
@@ -117,3 +118,18 @@ export function pageSeen(doc: Pick<CanvasDoc, 'pages'>, marks: Record<string, nu
 const normalized = (value: string) => value.replace(/\s+/g, ' ').trim()
 /** A block's words, unless they only say its title again. */
 export const ownText = (title: string, text: string | undefined): string => text && normalized(text) !== normalized(title) ? text : ''
+
+interface QueueKernel {
+  memory: WebAssembly.Memory
+  mention_input(size: number): number
+  mentions(): number
+  page_input(size: number): number
+  page_identity(keyBytes: number, groupBytes: number, agent: boolean): number
+  page_id(agent: boolean): number
+  page_output(): number
+  active(canvas: number, host: number): void
+  admit(canvas: number, host: number, responder: number): number
+  settlement(queued: boolean, failed: number, disabled: number): number
+}
+const compiled = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
+export const canvasKernel = () => new WebAssembly.Instance(compiled).exports as unknown as QueueKernel

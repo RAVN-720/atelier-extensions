@@ -1,5 +1,5 @@
 import type { PaceAlarm } from './contracts'
-import { PACE_WINDOW_MS } from './pace'
+import { hourlyPeaks, PACE_WINDOW_MS } from './pace'
 type Facts = { prepare(sql: string): { all(...params: unknown[]): any[] } }
 export function createCauseSnapshot(host: { db: Facts; timeZone: string; settingModifiedAt(file: string): number; ledgerCoverage(from: number, to: number): { coverage: number | null; scanPending: boolean; scanBacklogBytes: number; met: boolean } }) {
 const db = host.db, OWNER_TIME_ZONE = host.timeZone, ledgerCoverage = host.ledgerCoverage
@@ -14,7 +14,8 @@ const SETTINGS_FILES = ['execution-settings.json', 'quota-settings.json']
 /** Headline tokens, as the efficiency report counts them: fresh input plus output. */
 const headline = (alias = '') => `MAX(0, ${alias}input_tokens - ${alias}cached_input_tokens) + ${alias}output_tokens`
 
-const clock = (at: number) => new Intl.DateTimeFormat('en-GB', { timeZone: OWNER_TIME_ZONE, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(at)
+const formatter = new Intl.DateTimeFormat('en-GB', { timeZone: OWNER_TIME_ZONE, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+const clock = (at: number) => formatter.format(at)
 const tokens = (n: number) => n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : `${Math.round(n / 1000)}k`
 
 /** How far the token figures below can be trusted: the ledger's own coverage, never a guess. */
@@ -30,16 +31,15 @@ function ledgerLine(from: number, to: number): string {
  * A pause leaves its failed record without completed_at, so it ends at its last recorded moment;
  * an open waiting record is queued, not executing. Human and script stages hold no agent. */
 function concurrentRuns(db: Facts, from: number, to: number): string {
-  const runs = db.prepare(`SELECT start, "end" FROM (SELECT r.created_at AS start, CASE WHEN r.completed_at IS NOT NULL THEN r.completed_at
+  const events = db.prepare(`WITH runs AS (SELECT r.created_at AS start, CASE WHEN r.completed_at IS NOT NULL THEN r.completed_at
       WHEN r.status = 'running' THEN ? WHEN r.status = 'failed' THEN COALESCE(r.user_paused_at, CAST(r.output_submitted_at AS INTEGER), r.created_at) END AS "end"
-    FROM task_stage_records r JOIN workflow_nodes n ON n.id = r.node_id WHERE r.created_at < ? AND n.assignee_type IN ('codex','claude')) WHERE "end" > ?`).all(to, to, from) as Array<{ start: number; end: number }>
-  const hours: string[] = []
-  for (let hour = from; hour < to; hour += HOUR_MS) {
-    const end = Math.min(hour + HOUR_MS, to)
-    const points = [hour, ...runs.filter(run => run.start >= hour && run.start < end).map(run => run.start)]
-    const peak = Math.max(...points.map(at => runs.filter(run => run.start <= at && run.end > at).length))
-    hours.push(`${clock(hour)} ${peak}`)
-  }
+    FROM task_stage_records r JOIN workflow_nodes n ON n.id = r.node_id WHERE r.created_at < ? AND n.assignee_type IN ('codex','claude')), valid AS (
+      SELECT start, "end" FROM runs WHERE "end" > ? AND "end" > start
+    ), events AS (
+      SELECT MAX(start, ?) AS at, 1 AS delta FROM valid
+      UNION ALL SELECT "end", -1 FROM valid WHERE "end" < ?
+    ) SELECT at, SUM(delta) AS delta FROM events GROUP BY at ORDER BY at`).all(to, to, from, from, to)
+  const hours = hourlyPeaks(from, events).map(({ hour, peak }) => `${clock(hour)} ${peak}`)
   return `Concurrent stage runs (peak per hour): ${hours.join('; ')}`
 }
 
@@ -77,11 +77,11 @@ function paceCauseSnapshot(alarm: PaceAlarm): string {
     WHERE at > ? AND at <= ? GROUP BY lane ORDER BY tokens DESC`).all(from, to) as Array<{ lane: string; tokens: number }>
   lines.push(`Tokens by lane: ${lanes.map(row => `${row.lane} ${tokens(row.tokens)}`).join('; ') || 'none recorded'}`)
 
-  const subagents = db.prepare(`SELECT stage_record_id AS recordId, COUNT(DISTINCT CASE WHEN depth > 0 THEN thread_id END) AS n FROM model_requests
-    WHERE at > ? AND at <= ? AND stage_record_id IS NOT NULL GROUP BY stage_record_id`).all(from, to) as Array<{ recordId: string; n: number }>
-  if (subagents.length) {
-    const counts = subagents.map(row => row.n)
-    lines.push(`Sub-agents per stage run: ${subagents.length} runs, average ${(counts.reduce((a, b) => a + b, 0) / counts.length).toFixed(1)}, max ${Math.max(...counts)}`)
+  const [summary] = db.prepare(`SELECT COUNT(*) AS runs, SUM(n) AS total, MAX(n) AS peak FROM (
+    SELECT COUNT(DISTINCT CASE WHEN depth > 0 THEN thread_id END) AS n FROM model_requests
+    WHERE at > ? AND at <= ? AND stage_record_id IS NOT NULL GROUP BY stage_record_id)`).all(from, to)
+  if (summary.runs) {
+    lines.push(`Sub-agents per stage run: ${summary.runs} runs, average ${(summary.total / summary.runs).toFixed(1)}, max ${summary.peak}`)
   } else lines.push('Sub-agents per stage run: no stage runs recorded')
 
   const topTasks = db.prepare(`SELECT r.task_id AS taskId, t.title, SUM(${headline('r.')}) AS tokens,
@@ -96,7 +96,9 @@ function paceCauseSnapshot(alarm: PaceAlarm): string {
 
   const changes = db.prepare(`SELECT occurred_at AS at, category, title FROM change_records WHERE occurred_at > ? AND occurred_at <= ? ORDER BY occurred_at`)
     .all(to - CHANGE_WINDOW_MS, to) as Array<{ at: number; category: string; title: string }>
-  lines.push('Change records, last 24h:', ...changes.length ? changes.map(row => `- ${clock(row.at)} [${row.category}] ${row.title}`) : ['- none'])
+  lines.push('Change records, last 24h:')
+  if (!changes.length) lines.push('- none')
+  for (const row of changes) lines.push(`- ${clock(row.at)} [${row.category}] ${row.title}`)
 
   const settings = SETTINGS_FILES.flatMap(file => {
     try {

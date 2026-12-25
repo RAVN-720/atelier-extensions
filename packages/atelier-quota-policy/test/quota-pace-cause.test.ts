@@ -104,3 +104,20 @@ it('lists stage runs still open at the alarm with their window tokens and a pend
     expect(openLine()).toBe(line)
   }
 })
+
+it('combines simultaneous hour boundaries and counts distinct subagents including zero-child runs', () => {
+  const alarm = NOW + 100 * HOUR
+  const db = getDb().$client
+  stage('done', alarm - 4 * HOUR, alarm - 2 * HOUR)
+  stage('done', alarm - 2 * HOUR, alarm - HOUR)
+  stage('done', alarm - HOUR, alarm - HOUR)
+  stage('done', alarm - HOUR, alarm - HOUR - 1)
+  const insert = db.prepare(`INSERT INTO model_requests (id, runtime, at, home, root_session_id, thread_id, input_tokens, cached_input_tokens, cache_write_tokens, output_tokens, reasoning_tokens, created_at, depth, stage_record_id)
+    VALUES (?, 'codex', ?, 'home', 'session', ?, 0, 0, 0, 0, 0, 0, ?, ?)`)
+  for (const [i, thread] of ['a', 'a', 'b', 'c'].entries()) insert.run('child-' + i, alarm, thread, i === 3 ? 0 : 1, i === 3 ? 'second' : 'first')
+  const snapshot = paceCauseSnapshot(db, { key: 'k', providerId: 'codex-secondary', accountKey: 'account-b', since: alarm }, directory)
+  // Earlier running stages stay open. Compare just the change at the boundaries.
+  const peaks = snapshot.split('\n').find(text => text.startsWith('Concurrent stage runs'))!.split('; ').map(hour => Number(hour.split(' ').at(-1)))
+  expect(peaks).toEqual([peaks[2] + 1, peaks[2] + 1, peaks[2]])
+  expect(snapshot).toContain('Sub-agents per stage run: 2 runs, average 1.0, max 2')
+})

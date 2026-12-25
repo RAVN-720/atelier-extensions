@@ -7,4 +7,4 @@ rustc --edition 2021 --test rust/queue.rs -o "$tmp/tests"
 "$tmp/tests"
 rustc --edition 2021 --crate-type cdylib --target wasm32-unknown-unknown -C opt-level=3 -C strip=symbols -C panic=abort -C link-arg=-zstack-size=65536 rust/queue.rs -o "$tmp/queue.wasm"
 printf '{"wasm":"%s"}\n' "$(base64 < "$tmp/queue.wasm" | tr -d '\n')" > src/queue-wasm.json
-shasum -a 256 rust/build.sh rust/queue.rs src/queue-wasm.json > rust/queue.sha256
+shasum -a 256 rust/build.sh rust/queue.rs rust/mentions.rs rust/pages.rs src/queue-wasm.json > rust/queue.sha256

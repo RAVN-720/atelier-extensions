@@ -1,3 +1,4 @@
+import { canvasMaterializer } from '../src/canvas-materialization'
 import Database from 'better-sqlite3'
 import { existsSync } from 'node:fs'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -227,4 +228,33 @@ it('releases active replies and accepts the next request after a transport clean
   await f.first.drainCanvasReplies(async () => answer('next'))
   expect(f.replies()).toHaveLength(2)
   expect(close).toHaveBeenCalledTimes(2)
+})
+
+it('resolves only distinct addresses outside code across disposable and short message buffers', () => {
+  const owner = vi.fn((_handle: string) => null)
+  const f = fixture({ findOwnerByHandle: owner })
+  f.enqueue('canvas', 'long', '文'.repeat(60000) + ' @Blue @blue x@red ` @hidden ` ```\n @ignored ```：@AGENT @Gray')
+  expect(owner.mock.calls.map(call => call[0])).toEqual(['blue', 'gray'])
+  expect(f.jobs()).toHaveLength(1)
+  f.enqueue('canvas', 'short', '@other @OTHER ``` @agent')
+  expect(owner).toHaveBeenCalledTimes(3)
+  expect(owner).toHaveBeenLastCalledWith('other')
+  expect(f.jobs()).toHaveLength(1)
+})
+
+it('keeps normalized identities and duplicate numbering stable in producer order', async () => {
+  const digest = vi.fn((_text: string) => '0123456789abcdef')
+  const { doc } = await canvasMaterializer.report({
+    report: {
+      cases: [
+        { id: 'later', group: ' G ', title: ' 標題\t 一 ', result: 'pass' },
+        { id: 'first', group: 'G', title: 'Item', key: '\uFEFF first\n name ', result: 'pass' }
+      ],
+      producerOrder: ['first', 'later'],
+      feedback: [], files: [], registered: false
+    },
+    digest, copyPicture: () => null
+  })
+  expect(digest.mock.calls.map(([value]) => value)).toEqual(['first name', 'G\0標題 一'])
+  expect(doc.pages.map(page => page.id)).toEqual(['p-0123456789ab-2', 'p-0123456789ab'])
 })

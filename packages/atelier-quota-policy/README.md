@@ -8,4 +8,6 @@ Build the two explicit compile-only scripts before `npm pack --ignore-scripts`. 
 
 ## Rust pacing policy
 
-Run `sh rust/build.sh` here after editing `rust/pace.rs`. It runs the native tests and regenerates the embedded Wasm and build checksums. Use Rust 1.100.1 with the `wasm32-unknown-unknown` target. The normal package build checks the sources and artifact before bundling so distribution runners need no Rust toolchain. The synchronous SDK bridge supplies the ordered account samples and the host's gain callback. The Rust module controls sample eligibility, interval coverage, rate calculations, cap handling and alarm thresholds. The bridge formats notifications for the Node host.
+Run `sh rust/build.sh` here after editing `rust/pace.rs`. It runs the native tests and regenerates the embedded Wasm and build checksums. Use Rust 1.91.1 with the `wasm32-unknown-unknown` target. The normal package build checks the sources and artifact before bundling so distribution runners need no Rust toolchain. The synchronous SDK bridge supplies the ordered account samples and the host's gain callback. The Rust module controls sample eligibility, interval coverage, rate calculations, cap handling and alarm thresholds. The bridge formats notifications for the Node host.
+
+Alarm evidence uses a Rust sweep of timestamp-grouped start and end counts. SQLite provides read-only facts and reduces sub-agent counts before they cross the host boundary. A run finishing exactly at an hour boundary is absent from that hour.

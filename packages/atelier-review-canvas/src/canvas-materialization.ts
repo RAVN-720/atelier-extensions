@@ -1,13 +1,34 @@
 import type { CanvasMaterializer } from '@atelier-main/canvas-materializer'
 import type { TestReportCase, TestReportShot, TestReportSide } from '@atelier-shared/stage-review-content'
-import { agentPage, sectionBlockId, sectionOf } from './shared/canvas-doc'
-import { agentPageIds, canvasPageIds } from './shared/canvas-page-id'
+import { agentPage, canvasKernel, sectionBlockId, sectionOf } from './shared/canvas-doc'
 import type { CanvasBlock, CanvasImage, CanvasPage, CanvasSection } from './shared/contracts/canvas'
 
 /** Give other daemon work an event-loop turn between disk-backed picture copies. */
 const PICTURE_PAUSE_MS = 50
 const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
 type Sources = Record<string, string>
+
+// Keep only the current identity while the host calculates its digest.
+function pageIds(items: readonly { key?: string; group?: string; title: string }[], digest: (value: string) => string, agent: boolean) {
+  if (!items.length) return []
+  const kernel = canvasKernel()
+  const output = (length: number) => Buffer.from(kernel.memory.buffer, kernel.page_output(), length).toString()
+  return items.map(item => {
+    const key = item.key ?? '', group = agent ? '' : item.group ?? ''
+    const keyBytes = Buffer.byteLength(key), groupBytes = Buffer.byteLength(group)
+    const length = keyBytes + groupBytes + Buffer.byteLength(item.title)
+    const ptr = kernel.page_input(length)
+    const buffer = Buffer.from(kernel.memory.buffer, ptr, length)
+    buffer.write(key)
+    buffer.write(group, keyBytes)
+    buffer.write(item.title, keyBytes + groupBytes)
+    const hash = digest(output(kernel.page_identity(keyBytes, groupBytes, agent)))
+    const size = Buffer.byteLength(hash)
+    const hashPtr = kernel.page_input(size)
+    Buffer.from(kernel.memory.buffer, hashPtr, size).write(hash)
+    return output(kernel.page_id(agent))
+  })
+}
 
 const report: CanvasMaterializer['report'] = async ({ report, previous, digest, copyPicture }) => {
   const kept = new Map<string, { source: string; image: CanvasImage }>()
@@ -37,7 +58,7 @@ const report: CanvasMaterializer['report'] = async ({ report, previous, digest, 
   // Ids follow the order the stage listed its cases in: the display order moves with their results.
   const rank = new Map((report.producerOrder ?? []).map((id, index) => [id, index]))
   const listed = [...report.cases].sort((a, b) => (rank.get(a.id) ?? rank.size) - (rank.get(b.id) ?? rank.size))
-  const ids = canvasPageIds(listed, digest), idOf = new Map(listed.map((item, index) => [item, ids[index]]))
+  const ids = pageIds(listed, digest, false), idOf = new Map(listed.map((item, index) => [item, ids[index]]))
   // One thing of the report, as a page of its own; also what a section is made of, whoever it shares a page with.
   const ownPage = async (item: TestReportCase): Promise<CanvasPage> => {
     const id = idOf.get(item)!
@@ -46,7 +67,7 @@ const report: CanvasMaterializer['report'] = async ({ report, previous, digest, 
       sourceCaseId: item.id }
   }
   const pages: CanvasPage[] = [], byId = new Map(report.cases.map(item => [item.id, item])), grouped = new Set(report.pages?.flatMap(page => page.items))
-  const agentIds = agentPageIds(report.pages ?? [], digest)
+  const agentIds = pageIds(report.pages ?? [], digest, true)
   for (const [index, { title, items }] of (report.pages ?? []).entries()) {
     const sections: CanvasSection[] = []
     for (const item of items) sections.push(sectionOf(await ownPage(byId.get(item)!)))

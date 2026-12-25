@@ -1,23 +1,31 @@
 import { randomBytes, createHash } from 'node:crypto'
-import { parseOwnerMentions } from './shared/owner-mentions'
-import { wasm } from './queue-wasm.json'
+import { canvasKernel } from './shared/canvas-doc'
 import { createCanvasImageStager } from './canvas-agent-images'
 import type { CanvasResponder, ResponderJob, CanvasReplyHost, CliUsage, CodexAccountId, Runner } from './host'
 
-interface QueueKernel {
-  active(canvas: number, host: number): void
-  admit(canvas: number, host: number, responder: number): number
-  settlement(queued: boolean, failed: number, disabled: number): number
+const settlement = canvasKernel()
+
+// Keep the common scratch space small. A large paste gets a disposable
+// instance, whose linear memory can be collected after parsing.
+function parseOwnerMentions(text: string): string[] {
+  if (!text.includes('@')) return []
+  const size = Buffer.byteLength(text)
+  const kernel = size <= 4096 ? settlement : canvasKernel()
+  const ptr = kernel.mention_input(size)
+  Buffer.from(kernel.memory.buffer, ptr, size).write(text)
+  const n = kernel.mentions()
+  // Parsing may grow memory and invalidate the input view.
+  const bytes = Buffer.from(kernel.memory.buffer, ptr, size)
+  const handles = n ? bytes.toString('ascii', 0, n).split(',') : []
+  bytes.fill(0)
+  return handles
 }
-const compiled = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
-const schedule = () => new WebAssembly.Instance(compiled).exports as unknown as QueueKernel
-const settlement = schedule()
 
 function createCanvasResponders(host: CanvasReplyHost) {
   const { canvasSql, canvasRow, canvasHostActive, canvasResponders, findOwnerByHandle, getOwner, ownerDecision } = host
   const nextCanvasResponder = (job: ResponderJob) => canvasResponders(job).find(target => target.status === 'queued')!
-  function mentionedCanvasResponders(body: string): CanvasResponder[] {
-    return parseOwnerMentions(body).flatMap(handle => {
+  function mentionedCanvasResponders(handles: string[]): CanvasResponder[] {
+    return handles.flatMap(handle => {
       if (handle === 'agent') return [{ handle, status: 'queued' as const }]
       const owner = findOwnerByHandle(handle)
       return owner?.status === 'active' ? [{ ownerId: owner.id, handle, name: owner.name, status: 'queued' as const }] : []
@@ -92,8 +100,8 @@ export function createCanvasReplyService(host: CanvasReplyHost) {
   function queueCanvasMessage(canvasId: string, messageId: string, itemId: string): void {
     const message = canvasMessage(messageId)
     if (!message || (message.author_kind !== 'user' && !canvasSql().prepare('SELECT 1 FROM canvas_related_requests WHERE message_id=? AND canvas_id=? AND item_id=?').get(messageId, canvasId, itemId))) return
-    const explicit = mentionedCanvasResponders(message.body)
-    const responders = parseOwnerMentions(message.body).length ? explicit
+    const handles = parseOwnerMentions(message.body)
+    const responders = handles.length ? mentionedCanvasResponders(handles)
       : message.author_kind === 'user' ? inheritedCanvasResponders(message.thread_id, { createdAt: message.created_at, messageId }) : []
     if (!responders.length || canvasSql().prepare('SELECT 1 FROM canvas_reply_jobs WHERE message_id=?').get(messageId)) return
     let session = sessionOf(canvasId)
@@ -172,7 +180,7 @@ export function createCanvasReplyService(host: CanvasReplyHost) {
     const queued = canvasSql().prepare("SELECT * FROM canvas_reply_jobs WHERE status='queued' ORDER BY created_at,rowid").all() as Job[]
     const batches: Job[][] = []
     if (!queued.length) return batches
-    const pass = schedule()
+    const pass = canvasKernel()
     const ids = new Map<string, number>()
     function id(key: string) {
       let value = ids.get(key)

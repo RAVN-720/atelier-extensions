@@ -99,6 +99,29 @@ fn evaluate(
     Some(Verdict::Measured(active, current))
 }
 
+// Deltas are grouped by timestamp so endings and starts at a shared
+// boundary change the active count atomically. Each sample is [start,end).
+fn hourly_peaks(
+    from: f64,
+    events: impl Iterator<Item = (f64, i32)>,
+    mut publish: impl FnMut(f64, i32),
+) {
+    let mut events = events.peekable();
+    let mut active = 0;
+    for i in 0..(WINDOW / HOUR) as u32 {
+        let hour = from + i as f64 * HOUR;
+        while let Some((_, delta)) = events.next_if(|&(at, _)| at <= hour) {
+            active += delta;
+        }
+        let mut peak = active;
+        while let Some((_, delta)) = events.next_if(|&(at, _)| at < hour + HOUR) {
+            active += delta;
+            peak = peak.max(active);
+        }
+        publish(hour, peak);
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
 mod wasm {
     use super::*;
@@ -109,6 +132,9 @@ mod wasm {
 
     #[link(wasm_import_module = "env")]
     extern "C" {
+        fn event_time(i: usize) -> f64;
+        fn delta(i: usize) -> i32;
+        fn publish(hour: f64, peak: i32);
         fn at(i: usize) -> f64;
         fn used(i: usize) -> f64;
         fn has_reset(i: usize) -> bool;
@@ -117,6 +143,14 @@ mod wasm {
         fn gain(i: usize) -> f64;
         fn elapsed(i: usize) -> f64;
         fn emit(at: f64, used: f64, recent: f64, sustainable: f64, ratio: f64, coverage: f64);
+    }
+    #[no_mangle]
+    pub extern "C" fn peaks(from: f64, count: usize) {
+        hourly_peaks(
+            from,
+            (0..count).map(|i| unsafe { (event_time(i), delta(i)) }),
+            |hour, peak| unsafe { publish(hour, peak) },
+        );
     }
     struct Host;
     // Each index addresses the sorted account slice supplied by the caller.

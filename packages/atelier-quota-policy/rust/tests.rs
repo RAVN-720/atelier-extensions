@@ -83,3 +83,56 @@ fn unknowns_do_not_clear_an_alarm_but_cap_does() {
     assert_eq!(evaluate(&mut h, 4, 99., true, None), None);
     assert_eq!(evaluate(&mut h, 4, 9., true, None), Some(Verdict::OverCap));
 }
+
+#[test]
+fn shared_endpoints_and_empty_hours() {
+    let mut peaks = Vec::new();
+    hourly_peaks(
+        0.,
+        [(0., 7), (HOUR, -7), (2. * HOUR, 4), (WINDOW, 9)].into_iter(),
+        |_, peak| peaks.push(peak),
+    );
+    assert_eq!(peaks, [7, 0, 4]);
+}
+
+#[test]
+fn sweep_matches_sampling_each_start() {
+    use std::collections::BTreeMap;
+    let mut seed = 41_u32;
+    let mut position = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        ((seed >> 16) % 20) as i32 - 3
+    };
+    for _ in 0..1000 {
+        let mut events = BTreeMap::new();
+        let mut runs = Vec::new();
+        for _ in 0..40 {
+            let start = position().max(0);
+            let end = position();
+            if end > start {
+                runs.push((start, end));
+                *events.entry(start).or_default() += 1;
+                *events.entry(end).or_default() -= 1;
+            }
+        }
+        let mut samples = Vec::new();
+        hourly_peaks(
+            0.,
+            events
+                .into_iter()
+                .map(|(t, delta)| (t as f64 * HOUR / 4., delta)),
+            |_, peak| samples.push(peak),
+        );
+        for hour in 0..3 {
+            let expected = (hour * 4..hour * 4 + 4)
+                .map(|t| {
+                    runs.iter()
+                        .filter(|&&(start, end)| start <= t && t < end)
+                        .count()
+                })
+                .max()
+                .unwrap();
+            assert_eq!(samples[hour as usize], expected as i32);
+        }
+    }
+}
