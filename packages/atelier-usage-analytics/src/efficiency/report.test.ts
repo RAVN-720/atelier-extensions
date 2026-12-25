@@ -120,6 +120,17 @@ describe('buildTokenEfficiencyReport', () => {
     expect(report).toMatchObject({calibration:{eligible:1,evaluated:1,actual:3000,expected:1000,wape:null,
       rows:[{title:'job-10',step:'Verify',stepTokens:3000,rework:600,retry:400,unclassified:0,excess:2000}],
       active:[{taskId:'job-11',actual:2000,expected:1000,excess:1000}]}})
+
+    // A cost tie retains the first node by ID. A larger unnamed task-chat
+    // cost still contributes to totals but cannot become the displayed step.
+    node('early', 'build', 'Review')
+    stage('stage-early', 'job-10', 'early', 'visit-early')
+    request({id:'tie', task:'job-10', stage:'stage-early', at:AT, input:2900})
+    request({id:'unnamed', task:'job-10', kind:'task_chat', at:AT, input:5000})
+    db().exec("UPDATE model_requests SET is_rework=0 WHERE id IN ('tie','unnamed')")
+    expect(buildTokenEfficiencyReport({days:7},NOW).calibration.rows[0]).toMatchObject({
+      title:'job-10',step:'Review',stepTokens:3000,rework:600,retry:400,unclassified:0,
+    })
   })
 
   const assess = (id: string, uncertainty: number, estimatedSteps: number) => db().prepare('UPDATE tasks SET complexity=? WHERE id=?')
