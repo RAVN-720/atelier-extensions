@@ -1,6 +1,6 @@
 {
   "name": "atelier-slack-triage",
-  "version": "1.13.0",
+  "version": "1.13.1",
   "displayName": "Slack",
   "displayNames": {"zh-TW": "Slack", "en": "Slack"},
   "tags": ["slack", "messages", "sync"],
@@ -36,8 +36,6 @@
         "slot": "settings.page",
         "title": "Slack",
         "procedures": [
-          "atelier-slack-triage.requests",
-          "atelier-slack-triage.review",
           "atelier-slack-triage.list",
           "atelier-slack-triage.channels",
           "atelier-slack-triage.route",

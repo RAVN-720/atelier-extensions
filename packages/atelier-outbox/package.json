@@ -1,6 +1,6 @@
 {
   "name": "atelier-outbox",
-  "version": "2.22.1",
+  "version": "2.23.0",
   "displayName": "Outbox",
   "displayNames": {"zh-TW": "待發送匣", "en": "Outbox"},
   "tags": ["messages", "review"],
@@ -21,6 +21,7 @@
     "background": true,
     "commands": [
       "atelier-outbox.list",
+      "atelier-outbox.reviewService",
       "atelier-outbox.count",
       "atelier-outbox.file",
       "atelier-outbox.save",
@@ -63,6 +64,7 @@
         "style": "./dist/view.css",
         "procedures": [
           "atelier-outbox.list",
+          "atelier-outbox.reviewService",
           "atelier-outbox.count",
           "atelier-outbox.file",
           "atelier-outbox.save",

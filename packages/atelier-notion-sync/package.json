@@ -1,6 +1,6 @@
 {
   "name": "atelier-notion-sync",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "displayName": "Notion",
   "displayNames": {"zh-TW": "Notion", "en": "Notion"},
   "tags": ["notion", "comments", "sync"],
@@ -35,8 +35,6 @@
         "slot": "settings.page",
         "title": "Notion",
         "procedures": [
-          "atelier-notion-sync.requests",
-          "atelier-notion-sync.review",
           "atelier-notion-sync.list",
           "atelier-notion-sync.connect",
           "atelier-notion-sync.configure",

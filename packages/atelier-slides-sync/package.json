@@ -1,6 +1,6 @@
 {
   "name": "atelier-slides-sync",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "displayName": "Google Slides",
   "displayNames": {"zh-TW": "Google 簡報", "en": "Google Slides"},
   "tags": ["google", "slides", "presentations", "comments"],
@@ -41,8 +41,6 @@
           "atelier-slides-sync.configure",
           "atelier-slides-sync.disconnect",
           "atelier-slides-sync.sync",
-          "atelier-slides-sync.requests",
-          "atelier-slides-sync.review",
           "atelier-slides-sync.create"
         ],
         "hostRequests": [

@@ -53,9 +53,9 @@ async function fixture(t) {
 test('the settings procedures answer only the extension\'s own settings page', async t => {
   const h = await fixture(t)
   const [view] = manifest.contributes.views
-  assert.deepEqual(Object.keys(h.host.handlers).filter(name => name !== 'asanaSync.status' && !name.includes('.agent.')).sort(), [...view.procedures].sort())
+  assert.deepEqual(Object.keys(h.host.handlers).filter(name => name !== 'asanaSync.status' && !name.includes('.agent.')).sort(), [...view.procedures, `${manifest.id}.requests`, `${manifest.id}.review`].sort())
   h.host.caller.view = false
-  for (const name of view.procedures) await assert.rejects(h.call(name, {}), /從(?: Asana 的|服務)設定頁操作/)
+  for (const name of view.procedures) await assert.rejects(h.call(name, {}), /從 Asana 的設定頁操作/)
   assert.deepEqual(h.stub.calls, [])
   h.host.caller.view = true
   assert.deepEqual(await h.call(`${manifest.id}.saveRules`, { rules: [] }), { from: 'saveRules' })

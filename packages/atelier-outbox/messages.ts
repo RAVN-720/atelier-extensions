@@ -2,6 +2,15 @@ import { messages } from '../../view-ui/i18n'
 export { getLocale, useLocale } from '../../view-ui/i18n'
 
 export const { t, msg } = messages({
+  "Google 日曆": "Google Calendar",
+  "操作已完成。": "Request completed.",
+  "已拒絕操作。": "Request declined.",
+  "服務拒絕了要求，請檢查權限與內容。": "The service refused this request. Check permissions and input.",
+  "結果尚未確認，請先到服務確認。": "No confirmed result. Check the service before retrying.",
+  "無法更新待確認的操作。": "Could not refresh requests.",
+  "執行一次並將結果提供給此任務。變更可能無法復原。": "This runs once and shares the result with the task. Changes may be irreversible.",
+  "拒絕": "Decline",
+  "執行一次": "Run once",
   "完成編輯": "Done editing",
   "可標註的成員": "People you can mention",
   "找不到符合的成員": "No matching people",

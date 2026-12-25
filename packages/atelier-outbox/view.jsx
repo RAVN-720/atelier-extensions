@@ -153,7 +153,11 @@ function NotionMark(props) {
     <rect x="3.5" y="3.5" width="17" height="17" rx="2.5"/><path d="M8.5 16.5v-9l7 9v-9"/></svg>
 }
 const marks = { slack: Slack, github: Github, asana: AsanaMark, slides: Presentation, notion: NotionMark, other: MessageSquare }
-const sourceName = (source, service) => names[source] || service || uiText('其他')
+const requestSources = {
+  'atelier-slack-triage': 'slack', 'atelier-github-pr': 'github', 'atelier-asana-sync': 'asana',
+  'atelier-notion-sync': 'notion', 'atelier-linear-tools': 'linear', 'atelier-google-calendar': 'calendar', 'atelier-slides-sync': 'slides'
+}
+const sourceName = (source, service) => ({ linear: 'Linear', calendar: uiText('Google 日曆') })[source] || names[source] || service || uiText('其他')
 function SourceMark({ source, name, size = 'md' }) {
   const Icon = marks[source] || MessageSquare
   return <span className="source-mark" data-source={source} data-size={size} title={name} aria-label={name} role="img"><Icon/></span>
@@ -235,12 +239,12 @@ function ThreadRow({ ignore, t, zone, current, onSelect, picked, toggle, selecta
   const message = t.messages[t.messages.length - 1]
   const lead = [...t.drafts].reverse().find(d => d.state === t.state) || t.drafts[t.drafts.length - 1]
   const speaker = context?.recipient && context.recipient !== t.place ? context.recipient + '：' : ''
-  const snippet = !lead || t.state === 'working' || (t.state === 'attention' && message?.attention)
+  const snippet = t.request ? t.task : !lead || t.state === 'working' || (t.state === 'attention' && message?.attention)
     ? (lead && message.author && message.text ? message.author + '：' : '') + message.text
     : context ? speaker + context.context : uiText('新訊息：') + (lead.text || lead.actions?.[0]?.title || '')
   const soon = scheduled && scheduled.sendAt - Date.now() < 6 * 86400000
   return <div className="row-wrap" data-leaving={leaving || undefined}><div className="line row thread-row" data-current={current}>
-    {selectable && (!skip || canSkip(t)) && <Checkbox checked={picked} onChange={() => toggle([t])} aria-label={uiText('選取 ') + t.title}/>}
+    {selectable && !t.request && (!skip || canSkip(t)) && <Checkbox checked={picked} onChange={() => toggle([t])} aria-label={uiText('選取 ') + t.title}/>}
     <Pressable aria-current={current} onClick={() => onSelect(t.id)}>
       <SourceMark source={t.source} name={sourceName(t.source, t.service)}/>
       <span className="identity">
@@ -250,7 +254,7 @@ function ThreadRow({ ignore, t, zone, current, onSelect, picked, toggle, selecta
       </span>
       <span className="row-meta">
         {scheduled && !t.pending ? <small className="line"><CalendarClock/>{soon ? hm(scheduled.sendAt, zone).replace(/^\d+\/\d+（(.+?)）\s*/, '$1 ') : hm(scheduled.sendAt, zone)}</small>
-          : <small>{ago(t.latest)}</small>}
+          : <small>{t.latest ? ago(t.latest) : ''}</small>}
         {t.state === 'working' && <WorkState state={t.tasks[0].state}/>}
         {t.pending > 0 && <em className="count" aria-label={t.pending + uiText(' 則草稿')}>{t.pending}</em>}
       </span>
@@ -628,18 +632,29 @@ function useQueue() {
       return next && next.revision >= row.revision ? next : row
     }) }))
   }
+  function removeRequest(packageId, id) {
+    setData(old => ({ ...old, requests: { ...old.requests,
+      items: old.requests.items.filter(row => row.packageId !== packageId || row.id !== id) } }))
+  }
   async function read() {
     const seq = ++version.current
     try {
-      const next = await call('list')
+      const result = await call('list')
       if (seq !== version.current) return
-      next.core = next.core || []
-      next.messages = next.messages || []
-      setData(old => old && old.canIgnore === next.canIgnore && JSON.stringify(old.messages) === JSON.stringify(next.messages) && JSON.stringify(old.names) === JSON.stringify(next.names) && JSON.stringify(old.learning) === JSON.stringify(next.learning) && old.items.length === next.items.length &&
+      result.core = result.core || []
+      result.messages = result.messages || []
+      setData(old => {
+        let next = result
+        // Keep the last confirmed rows for a provider that failed to refresh.
+        if (next.requests?.failed.length && old?.requests) {
+          next = { ...next, requests: { ...next.requests, items: [...next.requests.items, ...old.requests.items.filter(r => next.requests.failed.includes(r.packageId))] } }
+        }
+        return old && JSON.stringify(old.requests) === JSON.stringify(next.requests) && old.canIgnore === next.canIgnore && JSON.stringify(old.messages) === JSON.stringify(next.messages) && JSON.stringify(old.names) === JSON.stringify(next.names) && JSON.stringify(old.learning) === JSON.stringify(next.learning) && old.items.length === next.items.length &&
         old.items.every((r, i) => matches(r, next.items[i]) && r.state === next.items[i].state && r.eligible === next.items[i].eligible && r.automatic === next.items[i].automatic) &&
-        old.core.length === next.core.length && old.core.every((r, i) => matches(r, next.core[i])) ? old : next)
+        old.core.length === next.core.length && old.core.every((r, i) => matches(r, next.core[i])) ? old : next
+      })
       errors.current = 0; setError('')
-      if (next.namesPending) { clearTimeout(naming.current); naming.current = setTimeout(read, 1500) }
+      if (result.namesPending) { clearTimeout(naming.current); naming.current = setTimeout(read, 1500) }
     } catch (e) { if (seq === version.current && ++errors.current >= 2) setError(failure(e)) }
   }
   useEffect(() => {
@@ -701,7 +716,7 @@ function useQueue() {
     if (now) save(item.id)
     else timers.current.set(item.id, setTimeout(() => save(item.id), 650))
   }
-  return { mobile, data, read, error, put, edits, update, save, revert: id => setDraft(id, null), unsaved: id => drafts.current.has(id) }
+  return { mobile, data, read, error, removeRequest, put, edits, update, save, revert: id => setDraft(id, null), unsaved: id => drafts.current.has(id) }
 }
 
 const accountOf = ({ projectId, service, workspace }) => ({ projectId, service, workspace })
@@ -900,7 +915,7 @@ function Batch({ batch, zone, close, submit, busy, problem, settings }) {
 function Inbox() {
   useUiLocale()
   const [settings, configure] = useState(false)
-  const { mobile, data, error, read, put, edits, save, update, revert, unsaved } = useQueue()
+  const { mobile, data, error, read, removeRequest, put, edits, save, update, revert, unsaved } = useQueue()
   const [tab, setTab] = useState('pending'), [grouping, setGrouping] = useState('project'), [ordering, setOrdering] = useState('activity')
   const [current, choose] = useState(''), [query, search] = useState(''), [source, setSource] = useState('')
   const [picked, pick] = useState(new Set()), [leaving, setLeaving] = useState(new Set())
@@ -931,6 +946,13 @@ function Inbox() {
     const title = talk && talkTitle(t, talkCache.get(talkKey(talk))?.data, data?.names)
     return { ...t, talk, ...(title ? { title } : {}) }
   })
+  for (const row of data?.requests?.items || []) {
+    threads.push({
+      id: row.packageId + ':' + row.id, request: row, source: requestSources[row.packageId],
+      title: row.request.operation, place: row.account, project: row.project, task: row.task, taskId: row.taskId,
+      state: 'pending', latest: row.createdAt || 0, nextSend: Infinity, drafts: [], messages: [], tasks: []
+    })
+  }
   const counts = Object.fromEntries(Object.keys(tabs).map(k => [k, threads.filter(t => t.state === k).length]))
   const needle = query.trim().toLowerCase()
   const rows = threads.filter(t => (t.state === tab || leaving.has(t.id)) && (!source || t.source === source) &&
@@ -946,7 +968,7 @@ function Inbox() {
   } : null
   const skippable = tab === 'working' && !!data?.canSkip
   const selectable = tab === 'pending' || tab === 'scheduled' || skippable
-  const eligible = skippable ? rows.filter(canSkip) : rows
+  const eligible = skippable ? rows.filter(canSkip) : rows.filter(t => !t.request)
   const chosen = eligible.filter(t => picked.has(t.id))
   const barExit = useExit(selectable && chosen.length > 0, 200)
   // Rows name the people of a DM, so the conversations on this tab load one at a time, the newest first.
@@ -1110,6 +1132,19 @@ function Inbox() {
     } catch (e) { fail(e) }
     finally { running.current = false; lock(false) }
   }
+  async function decideRequest({ packageId, id }, approve) {
+    if (running.current) return
+    running.current = true
+    lock(true)
+    try {
+      const { state } = await call('reviewService', { packageId, id, approve })
+      removeRequest(packageId, id)
+      if (state === 'completed') flash(uiText('操作已完成。'))
+      else if (state === 'rejected') flash(uiText('已拒絕操作。'))
+      else fail(new Error(state === 'refused' ? uiText('服務拒絕了要求，請檢查權限與內容。') : uiText('結果尚未確認，請先到服務確認。')))
+    } catch (e) { fail(e) }
+    finally { await read(); running.current = false; lock(false) }
+  }
   const openTask = taskId => bridge.emit('openTask', taskId)
   if (settings === 'voice') return <Voice call={call} initial={item?.projectId} close={() => configure(false)} Modal={Modal} openTask={openTask}/>
   return <div data-part="outbox" className="outbox inbox" data-phone={mobile || undefined}>
@@ -1126,18 +1161,19 @@ function Inbox() {
     {settings === 'learning' && <Learning data={data} read={read} close={() => configure(false)}/>}
     {settings === true && <Connections close={() => configure(false)}/>}
     {error && <div role="alert">{error} <Button onClick={read}>{uiText("重試")}</Button></div>}
+    {!!data.requests?.failed.length && <div role="alert">{uiText('無法更新待確認的操作。')} {data.requests.failed.map(id => sourceName(requestSources[id])).join(', ')} <Button onClick={read}>{uiText("重試")}</Button></div>}
     {failed.length > 0 && <div role="alert">{failed.length} {uiText("則修改尚未儲存")} <Button onClick={() => { setTab('pending'); choose(threads.find(t => t.drafts.some(d => d.id === failed[0].id))?.id || '') }}>{uiText("查看")}</Button></div>}
     {/* A narrow page shows the list or the open thread, not both squeezed. */}
     <main data-pane={selected ? 'detail' : 'list'}>
       <aside>
         <div className="line rail">
-          {selectable && (!skippable || eligible.length > 0) && <Checkbox aria-label={uiText("選取全部")} ref={el => { if (el) el.indeterminate = chosen.length > 0 && chosen.length < eligible.length }}
+          {selectable && eligible.length > 0 && <Checkbox aria-label={uiText("選取全部")} ref={el => { if (el) el.indeterminate = chosen.length > 0 && chosen.length < eligible.length }}
             checked={eligible.length > 0 && chosen.length === eligible.length} disabled={!eligible.length} onChange={() => toggle(eligible)}/>}
           <Search/><Input type="search" placeholder={uiText("搜尋訊息串、專案或內容")} aria-label={uiText("搜尋")} value={query} onChange={e => { search(e.target.value); pick(new Set()) }}/>
         </div>
         <div className="line source-filter" role="group" aria-label={uiText("來源")}>
           <Pressable aria-pressed={!source} onClick={() => setSource('')}>{uiText("全部")}</Pressable>
-          {[...threadsModule.sources, 'other'].filter(s => present.includes(s) || source === s).map(s =>
+          {[...threadsModule.sources, 'linear', 'calendar', 'other'].filter(s => present.includes(s) || source === s).map(s =>
             <Pressable key={s} aria-pressed={source === s} onClick={() => { setSource(source === s ? '' : s); pick(new Set()) }} title={sourceName(s)}>
               <SourceMark source={s} name={sourceName(s)} size="sm"/>{sourceName(s)}</Pressable>)}
           {ignore && <Pressable className="end" aria-haspopup="dialog" onClick={() => configure('ignored')}><EyeOff/>{uiText('忽略規則')}</Pressable>}
@@ -1145,7 +1181,20 @@ function Inbox() {
         <Queue ignore={ignore} rows={rows} zone={zone} current={item?.id} onSelect={choose} grouping={grouping} picked={picked} toggle={toggle} selectable={selectable} leaving={leaving}
           skip={skippable ? skip : null} busy={busy}/>
       </aside>
-      {item ? <Thread ignore={ignore} mobile={mobile} key={item.id} t={item} tab={tab} zone={zone} learning={data.learning} settings={() => configure('learning')} act={act} busy={busy} skip={skippable ? skip : null}
+      {item?.request ? <article className="panel thread service-request" key={item.id}>
+        <header className="line">
+          <Button variant="icon" className="thread-back" aria-label={uiText("返回列表")} onClick={() => choose('')}><ArrowLeft/></Button>
+          <SourceMark source={item.source} name={sourceName(item.source)} size="lg"/>
+          <div><small>{item.project}</small><h2>{item.title}</h2><small>{sourceName(item.source)} · {item.place}</small></div>
+        </header>
+        <Pressable className="line work-task" onClick={() => openTask(item.taskId)}>{item.task}<ArrowRight/></Pressable>
+        <pre dir="ltr">{JSON.stringify(item.request.request, null, 2).replace(/[\u202a-\u202e\u2066-\u2069]/g, c => '\\u' + c.charCodeAt(0).toString(16))}</pre>
+        <p>{uiText('執行一次並將結果提供給此任務。變更可能無法復原。')}</p>
+        <div className="line end">
+          <Button disabled={busy} onClick={() => decideRequest(item.request, false)}>{uiText('拒絕')}</Button>
+          <Button variant="primary" disabled={busy} onClick={() => decideRequest(item.request, true)}>{uiText('執行一次')}</Button>
+        </div>
+      </article> : item ? <Thread ignore={ignore} mobile={mobile} key={item.id} t={item} tab={tab} zone={zone} learning={data.learning} settings={() => configure('learning')} act={act} busy={busy} skip={skippable ? skip : null}
         back={() => choose('')} known={data.names} connections={() => configure(true)}
         update={update} save={save} revert={revert} uploading={setUploads} setBody={setBody} openTask={openTask}/>
         : <div className="panel empty">{query || source ? uiText('沒有符合的訊息串') : uiText('目前沒有') + tabs[tab] + uiText('的訊息')}</div>}

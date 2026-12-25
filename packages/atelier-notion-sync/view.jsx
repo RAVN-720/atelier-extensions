@@ -1,5 +1,4 @@
 import { CommentRules, ruleCount } from '../../view-ui/CommentRules'
-import { Review } from '../../service/Review'
 import { t as uiText, useLocale as useUiLocale } from './messages'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -152,7 +151,6 @@ function App() {
       }
     >
       {notice}
-      <Review call={call} />
     </ConnectionList>
   )
 }

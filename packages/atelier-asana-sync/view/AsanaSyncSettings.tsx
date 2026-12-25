@@ -1,4 +1,3 @@
-import { Review } from '../../../service/Review'
 import { msg, t as uiText, useLocale as useUiLocale } from '../messages'
 import { Button, Pressable } from '../../../view-ui/Controls'
 import { SettingsSection } from '../../../view-ui/Settings'
@@ -30,7 +29,6 @@ export function AsanaSyncSettings({ view }: { view: ViewBridge }) {
     </div>}
   </>
   return <section className="asana-sync" aria-label={uiText("Asana 設定")} aria-busy={!data && !readError} inert={!active || undefined}>
-    {active && data && <Review call={(name: string, input: unknown) => view.call('atelier-asana-sync.' + name, input)} />}
     {data ? <ConnectionPanel sync={sync} alerts={alerts} detail={account =>
       <Rules key={account.id} account={account} drafts={drafts} sync={sync} data={data}/>}>
       {data.accounts.length > 1 && data.rules.length > 1 && <Priority data={data} sync={sync}/>}

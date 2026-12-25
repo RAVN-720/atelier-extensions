@@ -10,7 +10,7 @@ Use `atelier-google-calendar.agent.operations` for accounts and [Google Calendar
 node "$ATELIER_TASK_HELPER" extension atelier-google-calendar.agent.request '{"key":"next-events","operation":"events.list","path":{"calendarId":"primary"},"query":{"maxResults":5,"singleEvents":true,"orderBy":"startTime","fields":"items(id,summary,start,end)"}}'
 ```
 
-Specify `account` if multiple accounts are listed. The person reviews the exact request in 設定 → Google 日曆 before Google receives it, including reads. Check `atelier-google-calendar.agent.result` with the returned `id`. Keep the same key on retry and check Google before repeating an uncertain write. Use the Outbox invitation flow for invitations requiring message review. Only use accounts and calendars you have permission to access.
+Specify `account` if multiple accounts are listed. The person reviews the exact request in Outbox before Google receives it, including reads. Check `atelier-google-calendar.agent.result` with the returned `id`. Keep the same key on retry and check Google before repeating an uncertain write. Use the Outbox invitation flow for invitations requiring message review. Only use accounts and calendars you have permission to access.
 
 ## Timebox
 
