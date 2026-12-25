@@ -4,7 +4,9 @@ import { join } from 'node:path'
 import { MATTER_CLOSE_KEY, MATTER_COLUMNS, appendMatterLog, createMatterStore, lastMatterLogLine, matterTimestamp, type MatterRow } from './matter-store'
 import { buildMatterTimeline, matterLogMarker, parseMatterAgents, parseMatterLog } from './matter-log'
 import { matterTimeZone } from './settings'
-import { MATTER_CLOSE_CHOICE, MATTER_CONTINUE_CHOICE, clampMatterRunAt } from './rules'
+const { MATTER_CLOSE_CHOICE, MATTER_CONTINUE_CHOICE, clampMatterRunAt } = require('../dist/rules.js') as {
+  MATTER_CLOSE_CHOICE: string; MATTER_CONTINUE_CHOICE: string; clampMatterRunAt(at: number, now?: number): number
+}
 import type { CreationReply, MatterHost } from './host'
 import type { MatterAttention, MatterCreateInput, MatterCreated, MatterDetail, MatterSummary, ProjectStatus } from './contracts'
 

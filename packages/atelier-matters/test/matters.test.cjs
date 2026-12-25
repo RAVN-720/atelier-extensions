@@ -289,3 +289,16 @@ for (const project of [
   assert.ok(calls.length > 0)
   for (const line of calls) assert.match(line.toLowerCase(), /x-atelier-agent-run/)
 })
+
+test('list previews preserve the exact UTF-16 suffix of a large UTF-8 log', () => {
+  const { lastMatterLogLine } = require('../dist/matter-store.js')
+  const root = mkdtempSync(join(tmpdir(), 'matter-log-tail-'))
+  try {
+    assert.equal(lastMatterLogLine(root), null)
+    for (const suffix of ['latest\n  \r\n', '查'.repeat(8192), '🚀' + 'x'.repeat(8191), ' '.repeat(8192), '測試\r\n　']) {
+      const text = '前文'.repeat(20000) + '\n' + suffix
+      writeFileSync(join(root, 'log.md'), text)
+      assert.equal(lastMatterLogLine(root), text.slice(-8192).split('\n').map(row => row.trim()).filter(Boolean).at(-1) ?? null)
+    }
+  } finally { rmSync(root, { force: true, recursive: true }) }
+})

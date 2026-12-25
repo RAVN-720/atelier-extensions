@@ -8,7 +8,7 @@ exports.matterMonitorPrompt = matterMonitorPrompt;
 exports.createMatterStore = createMatterStore;
 const node_fs_1 = require("node:fs");
 const node_path_1 = require("node:path");
-const rules_1 = require("./rules");
+const { MATTER_FALLBACK_DELAY_MS } = require('../dist/rules.js');
 const matter_log_1 = require("./matter-log");
 const settings_1 = require("./settings");
 /**
@@ -34,13 +34,30 @@ function appendMatterLog(directory, at, lines, marker) {
         console.warn('[matters] Could not append to log.md:', error instanceof Error ? error.message : error);
     }
 }
-/** The newest non-empty line of log.md, read from its last 8 KB. */
+/** Preserve the last 8,192 UTF-16 units without loading an entire log.
+ * UTF-8 needs at most three bytes per unit, plus a split character at the edge. */
 function lastMatterLogLine(directory) {
     if (!directory)
         return null;
     try {
-        const text = (0, node_fs_1.readFileSync)((0, node_path_1.join)(directory, 'log.md'), 'utf8').slice(-8192);
-        return text.split('\n').map(line => line.trim()).filter(Boolean).at(-1) ?? null;
+        const fd = (0, node_fs_1.openSync)((0, node_path_1.join)(directory, 'log.md'), 'r');
+        try {
+            const { size } = (0, node_fs_1.fstatSync)(fd);
+            const bytes = Buffer.allocUnsafe(Math.min(size, 8192 * 3 + 4));
+            const offset = size - bytes.length;
+            let filled = 0;
+            while (filled < bytes.length) {
+                const count = (0, node_fs_1.readSync)(fd, bytes, filled, bytes.length - filled, offset + filled);
+                if (!count)
+                    break;
+                filled += count;
+            }
+            const text = bytes.toString('utf8', 0, filled).slice(-8192).trimEnd();
+            return text.slice(text.lastIndexOf('\n') + 1).trim() || null;
+        }
+        finally {
+            (0, node_fs_1.closeSync)(fd);
+        }
     }
     catch {
         return null;
@@ -108,7 +125,7 @@ function createMatterStore({ database, dataDir }) {
             return { nextRunAt: armed };
         if (current.nextRunAt != null)
             return { nextRunAt: Math.max(current.nextRunAt, now) };
-        const nextRunAt = now + rules_1.MATTER_FALLBACK_DELAY_MS;
+        const nextRunAt = now + MATTER_FALLBACK_DELAY_MS;
         appendMatterLog(matter.directory, now, [`Atelier：這次監看沒有排下次檢查，已自動排在 24 小時後（${matterTimestamp(nextRunAt)}）。`], 'fallback');
         return { nextRunAt, nextReason: 'fallback: the monitor run ended without matter.scheduleNext; re-armed at +24 h' };
     }
