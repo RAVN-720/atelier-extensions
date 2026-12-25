@@ -1,6 +1,6 @@
 {
   "name": "atelier-owner-avatars",
-  "version": "1.1.3",
+  "version": "1.1.4",
   "displayName": "Owner Avatars",
   "displayNames": {"zh-TW": "負責人頭像", "en": "Owner Avatars"},
   "tags": ["owners", "avatars"],
@@ -18,10 +18,12 @@
   },
   "files": [
     "index.cjs",
+    "emblem.png",
     "README.md"
   ],
   "scripts": {
-    "build": "shasum -a 256 -c rust/limits.sha256 && esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=index.cjs"
+    "test": "node --test test/bounded-decoder.test.cjs",
+    "build": "shasum -a 256 -c rust/limits.sha256 && esbuild src/index.ts --define:PACKAGED=true --bundle --platform=node --target=node22 --format=cjs --outfile=index.cjs"
   },
   "devDependencies": {
     "esbuild": "^0.25.12"

@@ -1,33 +1,47 @@
-import { existsSync, linkSync, mkdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { readFile, realpath, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { AvatarColor, OwnedProject, OwnerAvatar, OwnerAvatarHost, PreparedOwnerAvatar } from './host'
 import { wasm } from './limits-wasm.json'
-import emblemReference from './emblem-reference.json'
+// In a source checkout this module is in src/. The package entry runs at root.
+declare const PACKAGED: boolean
+const referencePath = join(__dirname, typeof PACKAGED === 'undefined' ? '../emblem.png' : 'emblem.png')
 
 export type { OwnerAvatarHost, PreparedOwnerAvatar } from './host'
 
 const TIMEOUT = 10 * 60_000
 const limits = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, 'base64'))).exports as {
   memory: WebAssembly.Memory; scratch(): number; capacity(): number
-  limit(): number; encoded_limit(): number; check(n: number, total: number, last: boolean): number
+  limit(): number; encoded_limit(): number; output(): number
+  decoded_size(total: number, padding: number): number
+  chunk(n: number, total: number, last: boolean): number
 }
 const MAX_BYTES = limits.limit()
 
-// Validate in place without re-encoding the entire decoded image to a second
-// base64 string. UTF-16 preserves non-ASCII code units for strict rejection.
+// No full-input UTF-8 conversion. The guest checks each UTF-16 block for
+// canonical standard Base64 and decodes it into a bounded scratch buffer.
 function preparedBytes(text: string): Buffer {
   if (!text || text.length > limits.encoded_limit()) throw new Error('Prepared avatar exceeds the image limit or is empty')
+  const invalid = () => new Error('Prepared avatar has invalid image encoding')
+  const size = limits.decoded_size(text.length, text.endsWith('==') ? 2 : text.endsWith('=') ? 1 : 0)
+  if (!size) throw invalid()
   const capacity = limits.capacity()
-  const block = Buffer.from(limits.memory.buffer, limits.scratch(), capacity * 2)
+  const input = Buffer.from(limits.memory.buffer, limits.scratch(), capacity * 2)
+  const output = Buffer.from(limits.memory.buffer, limits.output(), capacity / 4 * 3)
+  let bytes: Buffer | undefined
+  let used = 0
   try {
-    for (let i = 0; i < text.length; i += capacity) {
-      const part = text.slice(i, i + capacity)
-      block.write(part, 'utf16le')
-      if (!limits.check(part.length, text.length, i + part.length === text.length)) throw new Error('Prepared avatar has invalid image encoding')
+    for (let start = 0; start < text.length; start += capacity) {
+      const block = text.slice(start, start + capacity)
+      input.write(block, 'utf16le')
+      const count = limits.chunk(block.length, text.length, start + block.length === text.length)
+      if (!count || used + count > size) throw invalid()
+      bytes ??= Buffer.allocUnsafe(size)
+      used += output.copy(bytes, used, 0, count)
     }
-  } finally { block.fill(0) }
-  return Buffer.from(text, 'base64')
+    if (!bytes || used !== size) throw invalid()
+    return bytes
+  } finally { input.fill(0); output.fill(0) }
 }
 const PROMPT_DATA_CHARS = 1500
 interface Job { id: string; status: 'generating' | 'ready' | 'failed'; owner: number; startedAt: number; error?: string }
@@ -122,7 +136,7 @@ export function createOwnerAvatarService(host: OwnerAvatarHost, options: OwnerAv
     try {
       // The approved reference is stored in the local extension package.
       const reference = join(dir, 'reference.png')
-      writeFileSync(reference, Buffer.from(emblemReference.pngBase64, 'base64'), { mode: 0o600, flag: 'wx' })
+      writeFileSync(reference, readFileSync(referencePath), { mode: 0o600, flag: 'wx' })
       const images = [reference]
       if (project?.emblem) {
         const emblem = join(dir, `project-emblem.${project.emblem.extension}`)
