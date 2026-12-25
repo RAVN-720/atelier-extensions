@@ -1,9 +1,8 @@
 import { canvasMaterializer } from '../src/canvas-materialization'
 import Database from 'better-sqlite3'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { afterEach, expect, it, vi } from 'vitest'
-import { createCanvasReplyService } from '../src/canvas-agent'
-import { createCanvasImageStager } from '../src/canvas-agent-images'
+import { createCanvasReplyService, createCanvasImageStager } from '../src/canvas-agent'
 import type { CanvasReplyHost, CanvasRunOptions } from '../src/host'
 import type { CanvasDoc } from '../src/shared/contracts/canvas'
 
@@ -178,6 +177,22 @@ it('stages only verified canvas images, deduplicates attachments and cleans stag
   expect(existsSync(staged.images[0])).toBe(false)
 })
 
+it.each([49152, 49153, 49154, 196609])('stages %i bytes across decoder boundaries with private file permissions', async length => {
+  const data = Buffer.alloc(length)
+  for (let i = 0; i < length; i++) data[i] = i & 255
+  const image = { sha256: 'b'.repeat(64), mime: 'image/png' as const, width: 1, height: 1, bytes: length }
+  const doc: CanvasDoc = { pages: [{ id: 'page', title: 'Page', blocks: [{ id: 'block', nature: 'source', image }] }] }
+  const { host } = fixture({
+    canvasImage: () => image,
+    readCanvasImage: async () => ({ sha256: image.sha256, mimeType: image.mime, dataBase64: data.toString('base64'), size: 'full' })
+  })
+  const staged = await createCanvasImageStager(host).prepareCanvasImages(canvas('allowed'), doc, [])
+  try {
+    expect(readFileSync(staged.images[0]).equals(data)).toBe(true)
+    if (process.platform !== 'win32') expect(statSync(staged.images[0]).mode & 0o777).toBe(0o600)
+  } finally { staged.dispose() }
+})
+
 it('keeps separate host limits and avoids racing the same pending turns on every wake', async () => {
   const f = fixture()
   for (const id of ['a', 'b', 'c', 'd', 'e']) f.enqueue(id, id)
@@ -257,4 +272,21 @@ it('keeps normalized identities and duplicate numbering stable in producer order
   })
   expect(digest.mock.calls.map(([value]) => value)).toEqual(['first name', 'G\0標題 一'])
   expect(doc.pages.map(page => page.id)).toEqual(['p-0123456789ab-2', 'p-0123456789ab'])
+})
+
+it('keeps simultaneous attachment staging isolated across yields and legacy line breaks', async () => {
+  const image = { sha256: 'c'.repeat(64), mime: 'image/png' as const, width: 1, height: 1, bytes: 1048579 }
+  const doc: CanvasDoc = { pages: [{ id: 'page', title: 'Page', blocks: [{ id: 'block', nature: 'source', image }] }] }
+  await Promise.all([7, 127, 254].map(async value => {
+    const data = Buffer.alloc(image.bytes, value)
+    const encoded = data.toString('base64')
+    const dataBase64 = value === 127 ? encoded.slice(0, 1048580) + '\n' + encoded.slice(1048580) : encoded
+    const { host } = fixture({
+      canvasImage: () => image,
+      readCanvasImage: async () => ({ sha256: image.sha256, mimeType: image.mime, dataBase64, size: 'full' })
+    })
+    const staged = await createCanvasImageStager(host).prepareCanvasImages(canvas('allowed'), doc, [])
+    try { expect(readFileSync(staged.images[0]).equals(data)).toBe(true) }
+    finally { staged.dispose() }
+  }))
 })
