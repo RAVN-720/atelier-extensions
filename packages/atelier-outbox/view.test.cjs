@@ -604,8 +604,10 @@ test('learning waits for confirmation, keeps the guide through refresh failures 
   assert.equal(profile.learning,null)
   ;(await waitFor(()=>button('開始學習'))).click()
   const editor=await waitFor(()=>$('.voice-result')&&$('.prompt-editor'))
-  refresh(()=>Promise.reject(Error('Retry')))
-  await waitFor(()=>$('[role=alert]'))
+  let failed=false
+  refresh(()=>{failed=true;return Promise.reject(Error('Retry'))})
+  await waitFor(()=>failed)
+  assert.equal($('[role=alert]'),null)
   assert.equal($('.prompt-editor'),editor)
   assert.equal(editor.textContent,'Start here.')
   profile.learning={id:'one',status:'ready',text:'New suggestion',sources:[{channel:'Notion',count:4}]}

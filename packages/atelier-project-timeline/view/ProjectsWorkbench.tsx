@@ -1,3 +1,4 @@
+import { readConfirmed, saveConfirmed, trackRead } from '../../../view-ui/confirmed'
 import { rules } from './status.json'
 import viewCatalog from '../messages.compiled.json'
 import { compiledMessages, useLocale as useUiLocale } from '../../../view-ui/catalog'
@@ -217,6 +218,17 @@ function useTimelineData(host: ViewBridge, state: ViewState): { data: TimelineDa
   const key = `${state.revision ?? ''}\n${deleted}\n${completedRevision}`
   const [loadedKey, setLoadedKey] = useState<string | null>(null)
   useEffect(() => {
+    if (!state.active || data) return
+    let disposed = false
+    void readConfirmed<TimelineData>(['projectTimeline.read', deleted]).then(value => {
+      const saved = timelineData(value)
+      if (disposed || track.current.settled || !saved) return
+      setData(saved)
+      setCompleted(saved.completed ?? [])
+    })
+    return () => { disposed = true }
+  }, [state.active, data, deleted])
+  useEffect(() => {
     const current = track.current
     // Calls are refused while the view is inactive; the same key is tried again once it is active.
     if (!state.active || current.key === key) return
@@ -226,11 +238,12 @@ function useTimelineData(host: ViewBridge, state: ViewState): { data: TimelineDa
     const withCompleted = current.loaded !== completedRevision
     const input: { completed?: true; deleted: string[] } = { deleted: parseIds(deleted) }
     if (withCompleted) input.completed = true
-    host.call('projectTimeline.read', input).then(result => {
+    trackRead(host.call('projectTimeline.read', input), 'projectTimeline.read').then(result => {
       if (serial !== current.serial) return
       const next = timelineData(result)
       if (!next) { current.key = undefined; setFailed(true); return }
       if (withCompleted && next.completed) { current.loaded = completedRevision; setCompleted(next.completed) }
+      saveConfirmed(['projectTimeline.read', deleted], { ...next, completed: next.completed ?? completed })
       current.settled = true
       setData(next); setLoadedKey(key); setFailed(false)
     }, () => { if (serial === current.serial) { current.key = undefined; setFailed(true) } })
@@ -550,7 +563,7 @@ function Chart({ projects, range, now, dayPx, mode, density, folded, expanded, f
             else list[list.length - 1]?.rest.push(lane)
             return list
           }, [])
-          return <section key={project.id} className="projects-block" aria-label={project.name} data-grouped
+          return <section key={project.id} data-append-key={project.id} className="projects-block" aria-label={project.name} data-grouped
             style={{ height: `calc(${laneTop({ groups: layout.groups, rows: layout.rows })} + var(--block-pad) / 2)` }}>
             {label(sections.map(({ head, rest, id }) => <GroupLabel key={head.key} lane={head} id={id} controls={rest.length > 0} mode={mode} onToggle={() => onToggleGroup(head.key)}/>))}
             <div className="projects-track">
@@ -568,7 +581,7 @@ function Chart({ projects, range, now, dayPx, mode, density, folded, expanded, f
         const rows = isFolded ? NO_ROWS : layout.kind === 'flat' ? layout.packed : NO_ROWS
         // A folded or empty project is one short row; one row of compact pills is too short for two lines of label.
         const short = isFolded || rows.rows === 0 || (density === 'compact' && rows.rows === 1)
-        return <section key={project.id} className="projects-block" aria-label={project.name} data-short={short || undefined} data-folded={isFolded || undefined}
+        return <section key={project.id} data-append-key={project.id} className="projects-block" aria-label={project.name} data-short={short || undefined} data-folded={isFolded || undefined}
           style={{ '--rows': Math.max(1, rows.rows) } as CSSProperties}>
           {label()}
           <div className="projects-track" role="list">
@@ -592,7 +605,7 @@ function PackedRows({ packed: { pills, dots }, base, handlers: { expanded, openT
   return <>
     {trees([...pills, ...dots]).map(({ parent, last }) => <span key={`tree:${parent.id}`} className="projects-tree" aria-hidden="true"
       style={{ left: parent.left + TREE_X, top: `calc(${base} + ${rowsDown(parent.row)} + var(--pill-h))`, height: `calc(${rowsDown(last - parent.row)} - var(--pill-h) / 2)` }}/>)}
-    {pills.map(pill => <div key={pill.task.id} role="listitem" className="projects-slot" data-child={pill.parent ? true : undefined}
+    {pills.map(pill => <div key={pill.task.id} data-append-key={pill.task.id} role="listitem" className="projects-slot" data-child={pill.parent ? true : undefined}
       style={{ left: pill.left, top: `calc(${base} + ${rowsDown(pill.row)})`, width: pill.reach, '--bar-w': `${pill.width}px`, '--branch': branch(pill) } as CSSProperties}
       data-x={pill.left} data-shift-max={pill.shift || undefined}>
       <Pill pill={pill} expanded={expanded.has(pill.task.id)} open={pill.task.id === openTaskId} described={pill.task.id === cardTaskId}
@@ -776,7 +789,7 @@ function HiddenTray({ entries, width, mode, onShow, onContext, onManage }: {
   const shown = overflow ? entries.slice(0, fit - 1) : entries
   return <div className="projects-tray" role="group" aria-label={uiText("已隱藏的專案")}>
     <EyeOff className="projects-tray-mark" size={16} aria-hidden="true"/>
-    {shown.map(({ project }) => <Pressable key={project.id} type="button" className="projects-tray-logo" aria-label={msg`顯示「${project.name}」`} title={msg`顯示「${project.name}」`}
+    {shown.map(({ project }) => <Pressable key={project.id} data-append-key={project.id} type="button" className="projects-tray-logo" aria-label={msg`顯示「${project.name}」`} title={msg`顯示「${project.name}」`}
       onClick={() => onShow(project.id)} onContextMenu={event => { event.preventDefault(); onContext(project.id, event.currentTarget, { x: event.clientX, y: event.clientY }) }}
       onKeyDown={contextKeys(element => onContext(project.id, element))}>
       <ProjectIcon project={project} size={24}/>
@@ -839,7 +852,7 @@ function TaskList({ tasks, projects, openTask, covered, cardTaskId, onOpen, onCl
     <PageHeader className="projects-side-head"><h2>{uiText("任務清單")}</h2><CloseButton label={uiText("關閉任務清單")} onClose={onClose}/></PageHeader>
     <Digest projects={projects}/>
     {!tasks.length ? <EmptyState className="projects-list-empty">{uiText("沒有符合的任務")}</EmptyState>
-    : <ViewList onScroll={() => onTip(null)}>{tasks.map(task => <ListItem key={task.id} data-status={task.status}>
+    : <ViewList onScroll={() => onTip(null)}>{tasks.map(task => <ListItem key={task.id} data-append-key={task.id} data-status={task.status}>
       <Pressable type="button" aria-current={task.id === openTask || undefined} aria-describedby={task.id === cardTaskId ? TASK_CARD_ID : undefined} onClick={() => onOpen(task.id)}
         onPointerEnter={event => onTip(task, event.currentTarget)} onPointerLeave={() => onTip(null)} onPointerDown={() => onTip(null)}
         onFocus={event => { if (focusVisible(event.currentTarget)) onTip(task, event.currentTarget, true) }} onBlur={() => onTip(null)}>
@@ -896,7 +909,7 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
 }) {
   useUiLocale()
   const { active, params } = state
-  const { data, completed, failed, isSettled } = useTimelineData(host, state)
+  const { data, completed, isSettled } = useTimelineData(host, state)
   const [mountedAt] = useState(() => Date.now())
   const now = fixedNow ?? data?.sampledAt ?? mountedAt
   const send = useCallback((name: string, value?: unknown) => { try { host.emit(name, value ?? null) } catch { /* the host is gone */ } }, [host])
@@ -1415,7 +1428,7 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
             onChange={event => setHidden(event.target.checked ? [] : allIds)}/>
           <span className="projects-check-icon"><Layers size={15} aria-hidden="true"/></span>{uiText("全部")}
         </label>
-        {timeline.map(({ project }) => <label key={project.id} className="projects-check">
+        {timeline.map(({ project }) => <label key={project.id} data-append-key={project.id} className="projects-check">
           <Checkbox checked={!effectiveHidden.has(project.id)} onChange={() => effectiveHidden.has(project.id) ? showProject(project.id) : hideProject(project.id)}/>
           <span className="projects-check-icon"><ProjectIcon project={project} size={15}/></span>{project.name}
         </label>)}
@@ -1505,9 +1518,8 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
     style={{ '--side-w': `${panelW}px`, height: pageHeight } as CSSProperties}>
     {toolbar}
     {projectError && <p className="projects-empty" role="alert">{projectError}</p>}
-    {requestKey && handledRequest.current !== requestKey && failed && data && <p className="projects-empty" role="alert">{uiText("暫時無法讀取指定專案，連線恢復後會再試。")}</p>}
     <div className="projects-body">
-      <div ref={stage} className="projects-stage" style={{ '--label-w': `${labelW}px` } as CSSProperties}>
+      <div ref={stage} data-append-scope={JSON.stringify([needle, mode, grouping, ...statuses])} className="projects-stage" style={{ '--label-w': `${labelW}px` } as CSSProperties}>
         <div ref={scroller} className="projects-chart" role="region" tabIndex={0} aria-label={uiText("專案時間軸")} aria-keyshortcuts="+ - 0" onKeyDown={zoomKey}
           onScroll={event => {
             const left = event.currentTarget.scrollLeft
@@ -1515,7 +1527,7 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
             if (followers.current) followScroll(followers.current, left)
             if (card) hideCard()
           }}>
-          {!data ? failed ? <p className="projects-empty" role="status">{uiText("暫時無法讀取專案，稍後會再試。")}</p> : <LoadingSkeleton label={uiText("專案時間軸")}/>
+          {!data ? <LoadingSkeleton label={uiText("專案時間軸")}/>
           : !timeline.length ? <EmptyState className="projects-empty">{uiText("還沒有專案。")}</EmptyState>
           : !chosen.length ? <EmptyState className="projects-empty">{uiText("沒有顯示的專案。")}<Button type="button" onClick={() => setHidden([])}>{uiText("全部顯示")}</Button></EmptyState>
           : !shown.length ? <EmptyState className="projects-empty">{uiText("找不到符合的專案或任務。")}<Button type="button" onClick={() => search('')}>{uiText("顯示全部")}</Button></EmptyState>

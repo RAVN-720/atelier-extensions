@@ -571,3 +571,23 @@ button.projects-logo:is(:hover, :focus-visible) .projects-logo-fold { opacity: 1
   .projects-popover, .projects-tip, .projects-task-card { animation: none; }
   .projects-pill, .projects-logo-fold, .projects-separator::after { transition: none; }
 }
+
+/* Wrapped phone tools share one menu anchor so the first and last buttons
+   can both open the full filter without clipping its opposite edge. */
+@media (max-width: 680px) {
+  .projects-toolbar { position: relative; z-index: var(--z-popover); }
+  .projects-toolbar .projects-tool { position: static; }
+  .projects-toolbar .projects-popover {
+    min-width: 0;
+    width: min(320px, 100%);
+    max-width: 100%;
+    max-height: min(52dvh, 420px);
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+  }
+  .projects-status-chips { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .projects-status-chip { padding-inline: 6px; min-width: 0; }
+  .projects-check-icon { flex-shrink: 0; }
+  .projects-side[data-mode='drawer'] { max-width: 100%; }
+  .projects-search input[data-control] { font-size: var(--text-md); }
+}

@@ -13,7 +13,7 @@ function MetricRow({ metric }: { metric: OwnerMetric }) {
   const today = metricToday(metric)
   const retired = metric.status === 'retired'
   const dateLabel = retired ? metric.samples.at(-1)?.date ?? uiText('最近') : uiText('今日')
-  return <ListItem className="owner-metric" aria-label={metric.label}>
+  return <ListItem data-append-key={metric.id} className="owner-metric" aria-label={metric.label}>
     <span className="owner-metric-label">{metric.label}</span>
     <MetricSparkline metric={metric}/>
     <span className="owner-metric-values">

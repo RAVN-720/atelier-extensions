@@ -1,3 +1,4 @@
+import { readConfirmed, saveConfirmed, trackRead } from '../../../view-ui/confirmed'
 import { useEffect, useRef, useState } from 'react'
 import { createRefreshChannel } from '../../../view-ui/reads'
 import type { DesignMockImage, DesignMockList, DesignMockView } from '@atelier-shared/contracts/design-mocks'
@@ -12,15 +13,19 @@ function reader<T>(limit: number, read: (view: ViewBridge, taskId: string, id: s
   const history = new Map<string, Snapshot>()
   const live = new Map<string, ReturnType<typeof connect>>()
   function connect(taskId: string, id: string, snapshot: Snapshot) {
+    const cacheKey = ['design', snapshot.slot]
     const clients = new Map<(next: Snapshot) => void, ViewBridge>()
     let pending = false
     const query = { clients, snapshot, get pending() { return pending }, channel: createRefreshChannel(
-      () => { pending = true; return read(clients.values().next().value!, taskId, id) },
+      () => { pending = true; return trackRead(read(clients.values().next().value!, taskId, id), cacheKey) },
       next => {
         const { slot, version, value } = query.snapshot
         query.snapshot = { slot, version: next.version, value: value && version === next.version ? value : next.value, failures: 0 }
         history.delete(slot)
-        if (remember(next.value)) history.set(slot, query.snapshot)
+        if (remember(next.value)) {
+          history.set(slot, query.snapshot)
+          if (!value || version !== next.version) saveConfirmed(cacheKey, next)
+        }
         if (history.size > limit) history.delete(history.keys().next().value!)
         notify()
       },
@@ -30,11 +35,18 @@ function reader<T>(limit: number, read: (view: ViewBridge, taskId: string, id: s
       pending = false
       for (const client of clients.keys()) client(query.snapshot)
     }
+    if (!snapshot.value) void readConfirmed<{version: string; value: T}>(cacheKey).then(saved => {
+      if (!saved || !clients.size || query.snapshot.value || typeof saved.version !== 'string') return
+      if (id ? typeof saved.value !== 'string' || !/^data:image\/(png|jpeg|webp);base64,/.test(saved.value)
+        : !Array.isArray((saved.value as DesignMockList)?.pages) || (saved.value as DesignMockList).taskId !== taskId) return
+      query.snapshot = { ...query.snapshot, version: saved.version, value: saved.value }
+      for (const client of clients.keys()) client(query.snapshot)
+    }).catch(() => {})
     return query
   }
   function useRead(view: ViewBridge, taskId: string | null, mock: DesignMockView | null, revision: unknown, active: boolean) {
     const id = mock?.id ?? '', sha = mock?.sha256
-    const slot = JSON.stringify([taskId, id]), key = slot + (sha ?? '')
+    const slot = JSON.stringify([taskId, id]), key = slot + (sha ?? "")
     const [last, setLast] = useState<Snapshot>()
     const previous = useRef<string | null>(null)
     const snapshot = live.get(key)?.snapshot ?? (last?.slot === slot ? last : history.get(slot))

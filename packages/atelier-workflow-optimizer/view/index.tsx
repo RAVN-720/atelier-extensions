@@ -23,7 +23,7 @@ function App(){
  if(!state)return null
  const p=JSON.parse(state.params.prompt??'{}'),locales=p.locales??[]
  const write=async(path:string,input:object,requestId=crypto.randomUUID())=>{await flushDrafts();return bridge.call(path,{...input,requestId,locales},requestId)}
- const api:any={url:p.url,view:(target:unknown)=>bridge.call('workflowPrompt.view',{target,locales})}
+ const api:any={url:p.url,locales,view:(target:unknown)=>bridge.call('workflowPrompt.view',{target,locales})}
  for(const name of ['decide','saveDraft','discardDraft','optimize','applyProposal','dismissProposal','seeDropped','undo'])api[name]=(input:object,id?:string)=>write('workflowPrompt.'+name,input,id)
  const props={...p,api,text:pageMessages(locales),on:state.active,wanted:state.active,onChanged:()=>bridge.emit('changed'),onLanguage:(value:string)=>bridge.emit('language',value)}
  return <div ref={root} className={`ui-surface wfp ${p.phone ? "wfp-phone-skill" : "wfp-pane"}`} data-in="" data-kind={p.target.kind} data-fitted={p.fitted ? "" : undefined} data-device={p.phone?'phone':'desktop'}>{error&&<p role="alert">{error}<Pressable onClick={()=>void flushDrafts().then(()=>{setError(null);if(!ready)void initializeDrafts().then(()=>setReady(true))},e=>setError(e.message))}>{uiText("重試儲存")}</Pressable></p>}{ready&&(p.phone?<PhonePrompt {...props}/>:<PromptPane {...props}/>)}</div>

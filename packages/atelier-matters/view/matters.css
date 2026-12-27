@@ -108,3 +108,10 @@ body { margin: 0; font: var(--text-md)/1.5 var(--font-reading); color: var(--ink
 @media (prefers-reduced-motion: reduce) {
   .matters-row, .btn { transition: none; }
 }
+
+.matter-entry-notice, .matter-facts dt, .matter-reason { overflow-wrap: anywhere; }
+@container (max-width: 380px) {
+  .matters-row { grid-template-columns: auto minmax(0, 1fr); row-gap: 4px; }
+  .matters-row-when { grid-column: 2; white-space: normal; }
+  .matter-entry-head { flex-wrap: wrap; }
+}

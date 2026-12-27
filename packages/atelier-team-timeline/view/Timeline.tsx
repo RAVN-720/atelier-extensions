@@ -160,7 +160,7 @@ export default function Timeline({ sprints: input, tasks, open, showMetrics }: P
   const foldedAll = people.length > 0 && people.every(p => folded.has(p.id))
   const todayX = x(today + .5)
   const inRange = today >= first && today < last
-  return <div className="projects-page team-timeline">
+  return <div className="projects-page team-timeline" data-append-scope={JSON.stringify([query,team,work,done,carry,unassigned,list,...folded])}>
     <div className="projects-toolbar">
       <Pressable className="projects-icon-btn" onClick={showMetrics}><ChartLine size={15}/>{uiText("每月 KPI")}</Pressable>
       <label className="team-search"><Search size={15}/><Input type="search" aria-label={uiText("搜尋成員或任務")} placeholder={uiText("搜尋成員或任務")} value={query} onChange={e => setQuery(e.target.value)}/></label>
@@ -189,7 +189,7 @@ export default function Timeline({ sprints: input, tasks, open, showMetrics }: P
       onScroll={e => e.currentTarget.style.setProperty('--scroll-x', e.currentTarget.scrollLeft + 'px')}>
       {list ? <div className="team-backlog">
         {!backlog.length && <EmptyState as="div" className="projects-empty">{uiText("沒有未排程或期間外的任務")}</EmptyState>}
-        {backlog.map(({task, tip, when}) => <Pressable key={task.gid} title={tip} data-status={tone(task)} onClick={() => open(task.url)}>
+        {backlog.map(({task, tip, when}) => <Pressable key={task.gid} data-append-key={task.gid} title={tip} data-status={tone(task)} onClick={() => open(task.url)}>
           <span>{person(task)}</span><strong>{teamName(task)}</strong><span>{task.completed && '✓ '}{task.name}</span><span>{when}</span>
         </Pressable>)}
       </div> : !people.length ? <EmptyState as="div" className="projects-empty">{uiText("這段期間沒有符合條件的任務")}
@@ -216,7 +216,7 @@ export default function Timeline({ sprints: input, tasks, open, showMetrics }: P
           </div>
           {people.map(({id, name, entries, pills, rows}) => {
             const closed = folded.has(id)
-            return <div key={id} className="projects-block" style={css({'--rows': closed ? 1 : rows + 1})}>
+            return <div key={id} data-append-key={'team:'+id} className="projects-block" style={css({'--rows': closed ? 1 : rows + 1})}>
               <div className="projects-block-label">
                 <Pressable className="team-person" aria-expanded={!closed} title={name} onClick={() => {
                   const next = new Set(folded)
@@ -238,7 +238,7 @@ export default function Timeline({ sprints: input, tasks, open, showMetrics }: P
                   return <span className="team-effort" key={s.gid} title={summary} style={{ left:x(day(s.start))+4, width:(day(s.end)+1-day(s.start))*px-8 }}>{summary}</span>
                 })}
                 {!closed && pills.map(({task, kind, tip, outside, left, row, bar, reach, reverse}) =>
-                  <div key={task.gid} className="projects-slot" style={{ left, top:46+34*row, width:reach }}>
+                  <div key={task.gid} data-append-key={task.gid} className="projects-slot" style={{ left, top:46+34*row, width:reach }}>
                     <div className="projects-pill" data-status={tone(task)} data-kind={kind} data-reverse={reverse || undefined} data-label={bar < reach ? 'overflow' : 'inside'}
                       style={css({'--bar-w':bar+'px','--pill-x':left+'px','--shift-max':Math.max(0,bar-400)+'px'})}>
                       <span className="projects-pill-bar"/>

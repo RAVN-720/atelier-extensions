@@ -400,3 +400,10 @@ body{margin:0;color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,sans
 }
 .wf-retry-btn:hover { background: var(--hover-wash); }
 .wf-add-btn,.wf-retry-btn,.icon-btn{min-height:44px}.icon-btn{min-width:44px}
+
+@media (max-width: 480px) {
+  .skill-inline { flex-wrap: wrap; }
+  .stage-skill-panel { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+  .optimization-dialog { padding: 14px; }
+  .wfp-figures { grid-template-columns: repeat(3, minmax(0, 1fr)); overflow-wrap: anywhere; }
+}

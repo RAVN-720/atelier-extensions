@@ -1,3 +1,5 @@
+import { readConfirmed, saveConfirmed, trackRead } from '../../../../../../view-ui/confirmed'
+import { CallError } from '../transport'
 import viewCatalog from '../../../../messages.compiled.json'
 import { compiledMessages } from '../../../../../../view-ui/catalog'
 const { t: uiText } = compiledMessages(viewCatalog)
@@ -56,6 +58,7 @@ export function loadCanvasImage(client: WorkspaceClient, canvasId: string, image
     .then(asset => {
       if (!asset?.dataBase64) throw new Error(uiText('無法讀取截圖'))
       const src = `data:${asset.mimeType};base64,${asset.dataBase64}`
+      if (size === 'preview') saveConfirmed(['canvas.asset', canvasId, key], src)
       const known = touch(size, key)
       if (known) return known
       images[size].set(key, src)
@@ -86,10 +89,22 @@ export function useCanvasImage(client: WorkspaceClient, canvasId: string, image:
   useEffect(() => {
     if (!image || !enabled || images[size].has(key)) return
     let live = true
-    const read = (which: Size) => loadCanvasImage(client, canvasId, image, which).then(() => { if (live) setVersion(version => version + 1) })
+    if (!images.preview.has(key)) void readConfirmed<string>(['canvas.asset', canvasId, key]).then(src => {
+      if (!live || !src || !/^data:image\/(png|jpeg|webp);base64,/.test(src) || images.preview.has(key)) return
+      images.preview.set(key, src)
+      held.preview += src.length
+      trim('preview')
+      setVersion(version => version + 1)
+    })
+    const read = (which: Size) => trackRead(loadCanvasImage(client, canvasId, image, which), ['canvas.asset', canvasId, key, which]).then(() => { if (live) setVersion(version => version + 1) })
     if (size === 'full' && !images.preview.has(key)) void read('preview').catch(() => {})
-    read(size).then(() => { if (live) setFailedKey('') }, () => { if (live) setFailedKey(key) })
-    return () => { live = false }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    read(size).then(() => { if (live) setFailedKey('') }, error => {
+      if (!live) return
+      if (error instanceof CallError && error.definitive) setFailedKey(key)
+      else timer = setTimeout(() => setAttempt(n => n + 1), 5000)
+    })
+    return () => { live = false; clearTimeout(timer) }
     // The picture's identity is captured through key.
   }, [client, canvasId, key, size, enabled, attempt]) // eslint-disable-line react-hooks/exhaustive-deps
   const src = shownSize ? images[shownSize].get(key)! : null

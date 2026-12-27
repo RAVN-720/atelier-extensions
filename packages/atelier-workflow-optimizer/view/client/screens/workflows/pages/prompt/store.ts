@@ -1,3 +1,4 @@
+import { readConfirmed, saveConfirmed, trackRead } from '../../../../../../../../view-ui/confirmed'
 import type { PromptDecision, PromptTarget, PromptView, PromptWriteResult } from '../../../../../../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
 import { sentenceSpan, promptSentences } from '../../../../../shared/prompt-spans'
 import { flushDrafts } from './drafts'
@@ -62,6 +63,8 @@ const edits = (op: Op) => op.kind === 'draft' || op.kind === 'discard'
 
 export class PromptStore {
   private confirmed: PromptView | null = null
+  private readonly cacheKey: unknown
+  private restoring = false
   private ops: Pending[] = []
   private busy: Pending | null = null
   private timer: ReturnType<typeof setTimeout> | undefined
@@ -84,6 +87,7 @@ export class PromptStore {
   private state: PromptState = { view: null, failure: null, message: null, note: null, readFailed: false, applied: false, undoable: null, unsent: [], held: [], clash: null, unread: 0 }
 
   constructor(private api: WorkflowPagesAPI, readonly target: PromptTarget, key: string, window: Windowed = thisWindow()) {
+    this.cacheKey = ['workflowPrompt.view', target, api.locales ?? []]
     this.shelf = new Shelf(api.url, key, window)
     this.fromFirst()
     this.ready = this.adopt()
@@ -245,11 +249,23 @@ export class PromptStore {
   read = async (): Promise<void> => {
     await this.ready
     const turn = ++this.reads, before = this.answered
+    if (!this.confirmed && !this.restoring) {
+      this.restoring = true
+      void readConfirmed<PromptView>(this.cacheKey).then(saved => {
+        if (!saved || this.confirmed || before !== this.answered) return
+        // Restore a display snapshot. Revalidate before replaying any pending edits.
+        this.stale = true
+        this.confirmed = saved
+        this.texts.set(saved.rev, sentencesOf(saved))
+        this.set({ view: this.over(saved) })
+      })
+    }
     try {
-      const [view] = await Promise.all([this.api.view(this.target), this.adopt()])
+      const [view] = await Promise.all([trackRead(this.api.view(this.target), 'workflowPrompt.view'), this.adopt()])
       // A read that began before a write was answered may not have seen it.
       if (before !== this.answered) { if (!this.ops.some(item => item.state === 'waiting')) void this.read(); return }
       if (turn < this.lastRead) return
+      saveConfirmed(this.cacheKey, view)
       this.lastRead = turn
       this.stale = false
       this.show(view, { readFailed: false, ...(this.state.failure === 'waiting' && !this.ops.some(item => item.state === 'waiting') ? { failure: null, message: null } : {}) })

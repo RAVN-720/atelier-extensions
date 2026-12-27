@@ -5,7 +5,6 @@ import { Pressable } from '../../../view-ui/Controls'
 import { LoadingSkeleton } from '../../../view-ui/LoadingSkeleton'
 import { List, ListItem } from '../../../view-ui/Layout'
 import { useEffect, useRef, useState } from 'react'
-import { ImageOff } from 'lucide-react'
 import type { DesignMockList, DesignMockView } from '@atelier-shared/contracts/design-mocks'
 import type { ViewBridge, ViewMediaRequest, ViewState } from './bridge'
 import { useList, usePreview } from './reads'
@@ -48,10 +47,9 @@ export function DesignMocksPanel({ view }: { view: ViewBridge }) {
   const state = useViewState(view)
   const taskId = state?.params.taskId ?? null
   const revision = state?.revision
-  const { value: list, failures } = useList(view, taskId, null, revision, !!state?.active)
+  const { value: list } = useList(view, taskId, null, revision, !!state?.active)
   const opening = useRef(false)
   if (!taskId || !list || list.pages.length === 0) return null
-  const stale = failures >= 2
   const open = (mock: DesignMockView, target: HTMLElement) => {
     if (opening.current) return
     opening.current = true
@@ -60,26 +58,25 @@ export function DesignMocksPanel({ view }: { view: ViewBridge }) {
       target.focus({ preventScroll: true })
     })
   }
-  return <section className="card mobile-stack design-mocks" aria-label={uiText("設計稿")}>
+  return <section className="card mobile-stack design-mocks" data-append-scope={taskId} aria-label={uiText("設計稿")}>
     <h2 className="section-label">{uiText("設計稿")}</h2>
     {list.pages.map(page => {
       const mocks = [...(page.current ? [page.current] : []), ...page.candidates]
-      return <div className="design-mocks-page" key={page.page} role="group" aria-label={page.page}>
+      return <div className="design-mocks-page" key={page.page} data-append-key={page.page} role="group" aria-label={page.page}>
         <h3 className="design-mocks-page-name">{page.page}</h3>
         <List className="design-mocks-strip">
-          {mocks.map(mock => <ListItem key={mock.id}>
+          {mocks.map(mock => <ListItem key={mock.id} data-append-key={mock.id}>
             <DesignMockThumb view={view} taskId={taskId} mock={mock} page={page.page} retryKey={revision} onOpen={target => open(mock, target)}/>
           </ListItem>)}
         </List>
       </div>
     })}
-    {stale && <p className="design-mocks-stale" role="status">{uiText("設計稿暫時無法更新")}</p>}
   </section>
 }
 
 function DesignMockThumb({ view, taskId, mock, page, retryKey, onOpen }: { view: ViewBridge; taskId: string; mock: DesignMockView; page: string; retryKey?: unknown; onOpen: (target: HTMLElement) => void }) {
   useUiLocale()
-  const { value: src, failures } = usePreview(view, taskId, mock, retryKey, true)
+  const { value: src } = usePreview(view, taskId, mock, retryKey, true)
   const candidate = mock.status === 'candidate'
   const name = designMockName({ page, mock })
   const ratio = mock.width > 0 && mock.height > 0 ? `${mock.width} / ${mock.height}` : undefined
@@ -87,7 +84,6 @@ function DesignMockThumb({ view, taskId, mock, page, retryKey, onOpen }: { view:
     onClick={event => onOpen(event.currentTarget)}>
     <span className="design-mocks-frame" data-design-mock-thumb={mock.id} style={ratio ? { aspectRatio: ratio } : undefined}>
       {src ? <img src={src} alt="" draggable={false}/>
-        : failures > 0 ? <span className="design-mocks-missing"><ImageOff size={18} aria-hidden="true"/><span>{uiText("無法顯示")}</span></span>
         : <LoadingSkeleton lines={2} label={msg`${name} 縮圖`}/>}
     </span>
     {(mock.label || candidate) && <span className="design-mocks-tags">

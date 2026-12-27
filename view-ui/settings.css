@@ -102,3 +102,24 @@ body:has([data-settings-root]) {
   [data-part="settings-plate"] > label > :is(input[data-control="input"]:not([type="number"]), textarea),
   [data-part="settings-plate"] > .atelier-field[data-part="select"] > .atelier-select-trigger { width: 100%; }
 }
+
+/* Narrow frames also occur in the desktop settings pane. Let text wrap
+   inside each control rather than forcing the host to scroll sideways. */
+@media (max-width: 480px) {
+  [data-settings-root] :is(.btn, [data-part="connection-row"], [data-part="connection-back"], [data-part="connection-state"], [data-part="section-actions"]) {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  [data-settings-root] :is(.atelier-field, .atelier-select-trigger, input[data-control="input"], textarea) {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
+  }
+  [data-settings-root] :is(.atelier-select-trigger, input[data-control="input"], textarea) {
+    min-height: 48px;
+    font-size: var(--text-md);
+  }
+}

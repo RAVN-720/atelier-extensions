@@ -54,3 +54,9 @@ export function AccountSelect({ label, value, options, onChange }: {
   return <SelectField className="analytics-account-field" aria-label={label} value={value} onChange={onChange}
     placeholder={uiText("帳號")} options={options} icon={color && <i style={accountStyle(color)} aria-hidden="true"/>}/>
 }
+
+// Keep only the labels and selection data used by the charts.
+export function accountSnapshot(value: unknown): ProviderAccountList {
+  const { accounts } = value as ProviderAccountList
+  return { accounts: accounts.map(({ id, vendor, status, inUse, name, color }) => ({ id, vendor, status, inUse, name, color })) }
+}

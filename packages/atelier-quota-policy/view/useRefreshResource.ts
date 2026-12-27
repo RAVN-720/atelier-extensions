@@ -1,3 +1,4 @@
+import { readConfirmed, saveConfirmed, trackRead } from '../../../view-ui/confirmed'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRefreshChannel, pollInForeground } from '../../../view-ui/reads'
 
@@ -18,6 +19,7 @@ function settingsEntry(client: object) {
 
 /** Mutation receipts fence older reads, including reads from another mount. */
 export function useRefreshResource<T>(read: () => Promise<T>, active: boolean, settingsClient?: object) {
+  const cacheKey = settingsClient ? 'system.quotaSettings' : 'system.budget'
   const cached = settingsClient && settingsEntry(settingsClient)
   const owner = useMemo(() => ({}), [read, cached])
   const current = useRef({ owner, active })
@@ -36,6 +38,10 @@ export function useRefreshResource<T>(read: () => Promise<T>, active: boolean, s
     if (!active) return
     if (cached) cached.subscribers++
     let generation = 0, sequence = 0
+    let disposed = false
+    if (!valueNow()) void readConfirmed<T>(cacheKey).then(value => {
+      if (!disposed && current.current.owner === owner && value != null && !valueNow() && !cached?.applied) publish(value, null)
+    })
     const next = createRefreshChannel(() => {
       generation = cached?.generation ?? 0
       if (cached?.pending?.generation === generation) {
@@ -43,7 +49,7 @@ export function useRefreshResource<T>(read: () => Promise<T>, active: boolean, s
         return cached.pending.promise as Promise<T>
       }
       sequence = cached ? ++cached.sequence : 0
-      const promise = read()
+      const promise = trackRead(read(), cacheKey)
       if (cached) {
         const pending = { generation, sequence, promise }
         cached.pending = pending
@@ -58,6 +64,7 @@ export function useRefreshResource<T>(read: () => Promise<T>, active: boolean, s
         if (sequence >= cached.applied) { cached.value = value; cached.applied = sequence }
         else value = cached.value as T
       }
+      saveConfirmed(cacheKey, value)
       publish(value, null)
     }, error => {
       if (current.current.owner !== owner) return
@@ -68,6 +75,7 @@ export function useRefreshResource<T>(read: () => Promise<T>, active: boolean, s
     publish(valueNow(), null)
     const stopForeground = pollInForeground({ onForegroundChange: next.setEnabled, read: async () => { void next.refresh(); return null } })
     return () => {
+      disposed = true
       next.stop(); stopForeground()
       if (channel.current === next) channel.current = null
       if (cached) {
@@ -77,7 +85,7 @@ export function useRefreshResource<T>(read: () => Promise<T>, active: boolean, s
         queueMicrotask(() => { if (cached.subscribers === 0) cached.pending = undefined })
       }
     }
-  }, [owner, active, read, cached, publish, valueNow])
+  }, [owner, active, read, cached, publish, valueNow, cacheKey])
   const refresh = useCallback(() => {
     if (!isCurrent()) return
     if (cached) cached.generation++
@@ -88,8 +96,9 @@ export function useRefreshResource<T>(read: () => Promise<T>, active: boolean, s
     if (!isCurrent()) return
     channel.current!.invalidate()
     if (cached) { cached.generation++; cached.value = value; cached.applied = ++cached.sequence }
+    saveConfirmed(cacheKey, value)
     publish(value, null)
     void channel.current!.refresh()
-  }, [isCurrent, cached, publish])
+  }, [isCurrent, cached, publish, cacheKey])
   return { value: valueNow(), error: snapshot.owner === owner ? snapshot.error : null, refresh, commit }
 }

@@ -72,3 +72,10 @@
   .team-person { padding: 0 4px; gap: 3px; }
   .team-timeline .projects-time-corner { padding-inline: 2px; }
 }
+
+@media (max-width: 480px) {
+  .team-timeline .projects-toolbar { min-width:0; max-width:100%; box-sizing:border-box }
+  .team-timeline .projects-toolbar :is(button,.team-search) { min-height:44px }
+  .team-search input { min-width:0; font-size:16px }
+  .team-timeline .team-backlog button { grid-template-columns:repeat(2,minmax(0,1fr)) }
+}

@@ -37,3 +37,27 @@ test('settings use a host credential picker and retain confirmed content through
   assert.ok(w.document.body.textContent.includes('#11'))
   assert.equal(w.document.querySelector('[role=alert]'),null)
 })
+
+test('restores account rows during a pending refresh, without storing grants or replacing an unchanged row', async t => {
+  const w = new JSDOM('<div id="root"></div>',{runScripts:'outside-only',pretendToBeVisual:true}).window
+  t.after(() => w.close())
+  const cached = { connections: [{id:'10', name:'Demo', project:'Example', routes:[], options:[]}] }
+  let refresh, saved, tracked = 0
+  w.atelierView = {
+    onState(fn){fn({active:true,locale:'zh-TW'});return ()=>{}},
+    async readConfirmed(){return cached},
+    async saveConfirmed(_, data){saved = data},
+    trackRead(read){tracked++;return read},
+    call(){return new Promise(done => {refresh = done})}
+  }
+  w.eval(view)
+  const row = await wait(() => w.document.querySelector('[data-part=connection-row]'))
+  assert.match(row.textContent,/Demo/)
+  assert.equal(tracked,1)
+  assert.equal(w.document.querySelector('[aria-busy=true], [role=alert]'), null)
+  refresh({connections:[{...cached.connections[0],name:'Updated',credential:{id:'sensitive',name:'Sample'},pending:{url:'sensitive'}}]})
+  await wait(() => saved && row.textContent.includes('Updated'))
+  assert.equal(w.document.querySelector('[data-part=connection-row]'),row)
+  assert.doesNotMatch(JSON.stringify(saved),/sensitive/)
+  assert.equal(saved.connections[0].name,'Updated')
+})

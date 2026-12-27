@@ -110,3 +110,31 @@ it('retains a confirmed detail offstage and delegates chat and back actions in d
   fireEvent.click(screen.getByRole('button', { name: '返回臨時事項' }))
   expect(emit).toHaveBeenCalledWith('back')
 })
+
+it('restores a local timeline before a slow read without marking cached events as seen', async () => {
+  const [saved] = fixtures()
+  const readConfirmed = vi.fn(async () => saved)
+  const saveConfirmed = vi.fn(async () => {})
+  vi.stubGlobal('atelierView', { readConfirmed, saveConfirmed })
+  try {
+    let finish!: (value: MatterDetail) => void
+    const call = vi.fn((path: string) => path === 'matter.get'
+      ? new Promise<MatterDetail>(resolve => { finish = resolve })
+      : Promise.resolve({ ok: true }))
+    const view: ViewBridge = { call, emit: vi.fn(), onState(listener) {
+      listener({ active: true, params: { mode: 'detail', projectId: saved.projectId } })
+      return () => {}
+    } }
+    render(<MattersPanel view={view}/>)
+    const entry = (await screen.findByText('客服回信核准。')).closest('[data-append-key]')
+    expect(entry).not.toBeNull()
+    expect(readConfirmed).toHaveBeenCalledWith('matter.get:refund')
+    expect(call).toHaveBeenCalledTimes(1)
+    const current = { ...saved, title: '已更新' }
+    await act(async () => finish(current))
+    expect(await screen.findByRole('heading', { name: current.title })).toBeVisible()
+    expect(screen.getByText('客服回信核准。').closest('[data-append-key]')).toBe(entry)
+    expect(call).toHaveBeenCalledWith('matter.markSeen', { projectId: saved.projectId })
+    expect(saveConfirmed).toHaveBeenCalledWith('matter.get:refund', current)
+  } finally { vi.unstubAllGlobals() }
+})

@@ -1,9 +1,10 @@
+import { useRefreshResource } from './useRefreshResource'
 import viewCatalog from '../messages.compiled.json'
 import { compiledMessages, useLocale as useUiLocale } from '../../../view-ui/catalog'
 const { t: uiText } = compiledMessages(viewCatalog)
 import { Button } from '../../../view-ui/Controls'
 import { QuotaProperties } from './QuotaProperties'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { LoadingSkeleton } from '../../../view-ui/LoadingSkeleton'
 import type { QuotaSettings } from '../src/shared/quota'
 import { quotaSettingsPatch, validateQuotaSettings, type QuotaSettingsUpdate } from '../src/shared/quota'
@@ -13,24 +14,20 @@ const message = (error: unknown) => error instanceof Error ? error.message : Str
 // receipt and payload; retry cannot accidentally submit a different operation.
 type SettingsHost = Pick<ExternalViewBridge, 'call'>
 function useSettings(client: SettingsHost) {
-  const [value, setValue] = useState<QuotaSettings | null>(null)
+  const read = useCallback(() => client.call('system.quotaSettings') as Promise<QuotaSettings>, [client])
+  const { value, commit } = useRefreshResource(read, true, client)
   const [error, setError] = useState('')
-  const [busy, setBusy] = useState(true)
+  const [busy, setBusy] = useState(false)
   const [saved, setSaved] = useState(false)
-  const [retry, setRetry] = useState(0)
   const [uncertain, setUncertain] = useState(false)
   const revision = useRef(0)
   const locked = useRef(false)
   const pending = useRef<{ id: string; value: QuotaSettingsUpdate } | null>(null)
   useEffect(() => {
-    const token = ++revision.current
-    setBusy(true); setValue(null); setError(''); setSaved(false)
-    pending.current = null; locked.current = false; setUncertain(false)
-    void client.call('system.quotaSettings').then(result => { if (token === revision.current) setValue(result as QuotaSettings) })
-      .catch(error => { if (token === revision.current) setError(message(error)) })
-      .finally(() => { if (token === revision.current) setBusy(false) })
+    ++revision.current
+    pending.current = null; locked.current = false; setUncertain(false); setSaved(false); setError(''); setBusy(false)
     return () => { ++revision.current }
-  }, [client, retry])
+  }, [client])
   async function save(next: QuotaSettingsUpdate) {
     if (locked.current) return
     locked.current = true
@@ -40,7 +37,7 @@ function useSettings(client: SettingsHost) {
     setBusy(true); setError(''); setSaved(false)
     try {
       const result = await client.call('system.saveQuotaSettings', request.value, request.id) as QuotaSettings
-      if (token === revision.current) { setValue(result); setSaved(true); setUncertain(false); pending.current = null }
+      if (token === revision.current) { commit(result); setSaved(true); setUncertain(false); pending.current = null }
     } catch (error) {
       if (token === revision.current) {
         const unknown = !(error instanceof Error && 'definitive' in error && error.definitive === true)
@@ -52,8 +49,7 @@ function useSettings(client: SettingsHost) {
   const feedback = <>
     {error && <p className="mobile-error" role="alert">{error}</p>}
     {uncertain && <><p>{uiText("主機可能已收到變更。請重試確認結果。")}</p><Button disabled={busy} onClick={() => pending.current && void save(pending.current.value)}>{uiText("確認上次變更")}</Button></>}
-    {!value && !busy && <Button onClick={() => setRetry(value => value + 1)}>{uiText("重試讀取")}</Button>}
-    {busy && !value ? <LoadingSkeleton label={uiText("設定")}/> : (busy || saved) && <p className="page-subtitle" role="status">{busy ? uiText('正在儲存…') : uiText('已儲存')}</p>}
+    {!value ? <LoadingSkeleton label={uiText("設定")}/> : (busy || saved) && <p className="page-subtitle" role="status">{busy ? uiText('正在儲存…') : uiText('已儲存')}</p>}
   </>
   return { value, busy: busy || uncertain, save, feedback }
 }

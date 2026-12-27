@@ -10,7 +10,7 @@ const NO_OPS: CanvasOp[] = [], NO_DRAFTS: CanvasDraft[] = []
 export function useCanvas(store: CanvasStore, canvasId: string): { detail: CanvasDetail | null; ops: CanvasOp[]; drafts: CanvasDraft[]; error: string } {
   useEffect(() => { store.open(canvasId) }, [store, canvasId])
   return {
-    detail: useCanvasState(store, useCallback((state: CanvasState) => state.details[canvasId] ?? null, [canvasId])),
+    detail: useCanvasState(store, useCallback((state: CanvasState) => state.details[canvasId] ?? (state.detailErrors[canvasId] ? null : state.previews?.[canvasId]) ?? null, [canvasId])),
     ops: useCanvasState(store, useCallback((state: CanvasState) => state.ops[canvasId] ?? NO_OPS, [canvasId])),
     drafts: useCanvasState(store, useCallback((state: CanvasState) => state.drafts[canvasId] ?? NO_DRAFTS, [canvasId])),
     error: useCanvasState(store, useCallback((state: CanvasState) => state.detailErrors[canvasId] ?? '', [canvasId]))

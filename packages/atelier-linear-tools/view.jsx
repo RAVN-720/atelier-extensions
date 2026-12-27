@@ -1,3 +1,4 @@
+import { useConnectionRead } from '../../view-ui/connection-read'
 import viewCatalog from './messages.compiled.json'
 import { compiledMessages, useLocale as useUiLocale } from '../../view-ui/catalog'
 const { msg, t: uiText } = compiledMessages(viewCatalog)
@@ -19,51 +20,8 @@ const pickTitle = '選擇 Linear API 金鑰'
 
 /** Reads one procedure while the view is shown and keeps the last answer on screen during refreshes. */
 function useReading(active, read, deps) {
-  const [value, setValue] = useState(undefined)
-  const [warning, warn] = useState('')
-  const refresh = useRef(() => {})
-  useEffect(() => {
-    // The host refuses calls from a view it does not show.
-    if (!active) return
-    let closed = false,
-      reading = false,
-      pending = false,
-      failures = 0,
-      last
-    const run = async () => {
-      if (closed) return
-      if (reading) return void (pending = true)
-      reading = true
-      try {
-        const next = await read()
-        if (closed) return
-        failures = 0
-        warn('')
-        const text = JSON.stringify(next)
-        if (text !== last) {
-          last = text
-          setValue(next)
-        }
-      } catch {
-        // Offline means repeated failure, not one slow read.
-        if (!closed && (last === undefined || ++failures >= 2)) warn(uiText('目前無法讀取 Linear 建單。'))
-      } finally {
-        reading = false
-        if (pending) {
-          pending = false
-          run()
-        }
-      }
-    }
-    refresh.current = run
-    run()
-    const timer = setInterval(run, 15000)
-    return () => {
-      closed = true
-      clearInterval(timer)
-    }
-  }, [active, ...deps])
-  return [value, warning, () => refresh.current()]
+  const [value, refresh] = useConnectionRead(read, deps.length ? ['task', ...deps] : 'connections', active)
+  return [value, refresh]
 }
 
 /** Runs one write at a time; the controls lock only once a write takes a while. */
@@ -167,7 +125,7 @@ function Connection({ active, data, projects, busy, run, report, back, notice })
         ) : rules.length ? (
           <ul role="list">
             {rules.map(r => (
-              <li key={r.id}>
+              <li key={r.id} data-append-key={r.id}>
                 <Pressable data-part="connection-row" data-id={r.id} onClick={() => edit(r.id)}>
                   <span data-part="connection-row-text">
                     <strong>{sourceName(r)}</strong>
@@ -188,34 +146,22 @@ function Connection({ active, data, projects, busy, run, report, back, notice })
 // Read available teams and projects only when a person opens the editor.
 // Keep the selected value visible even if access has changed or the request fails.
 function Options({ active, id, teamKey, value, fallback, onPick }) {
-  const [rows, setRows] = useState([])
-  const [failed, fail] = useState(false)
-  const [retry, again] = useState(0)
-  useEffect(() => {
-    if (!active) return
-    let closed = false
-    async function read() {
-      const options = []
-      let cursor
-      do {
-        const page = await call('sources', { id, teamKey, cursor })
-        if (closed) return
-        options.push(...page.options)
-        cursor = page.cursor
-      } while (cursor)
-      setRows(options)
-      fail(false)
-    }
-    read().catch(() => { if (!closed) fail(true) })
-    return () => { closed = true }
-  }, [active, id, teamKey, retry])
+  const [rows = []] = useConnectionRead(async () => {
+    const options = []
+    let cursor
+    do {
+      const page = await call('sources', { id, teamKey, cursor })
+      options.push(...page.options)
+      cursor = page.cursor
+    } while (cursor)
+    return options
+  }, ['sources', id, teamKey], active)
   return (
     <>
       <SelectField label={teamKey ? uiText('Linear 專案') : uiText('Linear 團隊')} placeholder={uiText('選擇團隊')} value={value} onChange={onPick}
         options={[...(teamKey ? [{ value: '', label: uiText('不限專案') }] : []),
           ...(value && !rows.some(r => r.id === value) ? [{ value, label: fallback || value }] : []),
           ...rows.map(row => ({ value: row.id, label: teamKey ? row.name : [row.id, row.name].join(' · ') }))]} />
-      {failed && <footer><small role="alert">{uiText('無法取得 Linear 來源。')}</small><Button onClick={() => again(x => x + 1)}>{uiText('重試')}</Button></footer>}
     </>
   )
 }
@@ -277,11 +223,11 @@ function Fields({ active, id, rule, projects, busy, run, close }) {
 
 function Settings({ active }) {
   useUiLocale()
-  const [data, warning, refresh] = useReading(active, () => call('list', {}), [])
+  const [data, refresh] = useReading(active, () => call('list', {}), [])
   const { busy, error, report, run } = useWriting(refresh)
   const nav = useConnectionNav(data ? data.connections.map((c) => c.id) : [])
-  if (data === undefined) return warning ? <p role="alert">{warning}</p> : <LoadingSkeleton label="Linear" />
-  const notice = (warning || error) && <p role="alert">{uiText(warning || error)}</p>
+  if (data === undefined) return <LoadingSkeleton label="Linear" />
+  const notice = error && <p role="alert">{uiText(error)}</p>
   const current = data.connections.find((c) => c.id === nav.selected)
   if (current)
     return (
@@ -325,7 +271,7 @@ function Link({ taskId, teamKey, sourceId, run, busy, close }) {
   const [ticket, setTicket] = useState('')
   const [found, setFound] = useState(null)
   return (
-    <div data-part="link">
+    <div data-part="link" data-append-scope={JSON.stringify([taskId, sourceId])}>
       <div data-part="row">
         <Input aria-label={uiText("工單編號")} placeholder={teamKey + '-12'} value={ticket} onChange={(e) => setTicket(e.target.value)} />
         <Button variant="primary" disabled={busy || !ticket.trim()} onClick={() => run('decide', { taskId, sourceId, action: 'link', ticket }, close)}>
@@ -337,7 +283,7 @@ function Link({ taskId, teamKey, sourceId, run, busy, close }) {
       </div>
       {found && !found.length && <small>{uiText("沒有標題相近的工單。")}</small>}
       {found?.map((issue) => (
-        <Button key={issue.ticket} data-part="candidate" aria-pressed={ticket === issue.ticket} onClick={() => setTicket(issue.ticket)}>
+        <Button key={issue.ticket} data-append-key={issue.ticket} data-part="candidate" aria-pressed={ticket === issue.ticket} onClick={() => setTicket(issue.ticket)}>
           <strong>{issue.ticket}</strong>
           <span>{issue.title}</span>
         </Button>
@@ -348,7 +294,7 @@ function Link({ taskId, teamKey, sourceId, run, busy, close }) {
 
 function TaskSection({ active, taskId }) {
   useUiLocale()
-  const [data, , refresh] = useReading(active, () => call('task', { taskId }), [taskId])
+  const [data, refresh] = useReading(active, () => call('task', { taskId }), [taskId])
   const { busy, error, run } = useWriting(refresh)
   const [linking, setLinking] = useState(false)
   const [choice, choose] = useState('')

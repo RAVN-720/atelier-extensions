@@ -6,9 +6,8 @@ import { Button } from '../../../../view-ui/Controls'
 import { EmptyState } from '../../../../view-ui/Layout'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { LoadingSkeleton } from '../../../../view-ui/LoadingSkeleton'
-import { AccountName, accountLabel, type ProviderAccountList } from '../accounts'
+import { AccountName, accountLabel, accountSnapshot } from '../accounts'
 import type { ViewBridge, ViewState } from '../../../../view-ui/bridge'
-import { useSustainedText } from '../../../../view-ui/useSustainedText'
 import { useViewResource } from '../../../../tools/view-reads/resource'
 import type { EfficiencyDays, EfficiencyDimension } from '@atelier-shared/contracts/efficiency'
 import type { Report } from '../../src/efficiency/report'
@@ -38,24 +37,21 @@ export function EfficiencyReport({ view }: { view: ViewBridge }) {
   const [days, setDays] = useState<EfficiencyDays>(14)
   const [dimension, setDimension] = useState<EfficiencyDimension>('tier')
   const read = useCallback(() => view.call('efficiency.tokens', { days }) as Promise<Report>, [view, days])
-  const readAccounts = useCallback(() => view.call('providerAccount.list') as Promise<ProviderAccountList>, [view])
-  const { value: current, error } = useViewResource(read, active, revision, { scope: view, key: `efficiency:${days}` })
-  const { value: accounts } = useViewResource(readAccounts, active, revision)
+  const readAccounts = useCallback(() => view.call('providerAccount.list').then(accountSnapshot), [view])
+  const { value: current } = useViewResource(read, active, revision, { scope: view, key: `efficiency:${days}` })
+  const { value: accounts } = useViewResource(readAccounts, active, revision, { scope: view, key: 'providerAccount.list' })
   const names = Array.isArray(accounts?.accounts) ? accounts : null
   const account = (id: string) => accountLabel(names, id)
   const [shown, setShown] = useState<Report | null>(null)
   useEffect(() => { if (current) setShown(current) }, [current])
   const report = current ?? shown
-  const shownError = useSustainedText(report ? error : null)
-  return <section className="mobile-stack efficiency-report" data-mode={params.mode ?? 'desktop'} aria-label={uiText("效率")} aria-busy={!report && !error}>
+  return <section className="mobile-stack efficiency-report" data-append-scope={JSON.stringify([days, dimension])} data-mode={params.mode ?? 'desktop'} aria-label={uiText("效率")} aria-busy={!report}>
     <div className="usage-ranking-controls">
       <h2 className="section-label"><Gauge size={17} aria-hidden="true"/>{uiText("交付效率")}</h2>
       <div className="usage-ranking-segment" role="group" aria-label={uiText("時間範圍")}>{WINDOWS.map(window => <Button key={window.days} type="button" aria-pressed={days === window.days} onClick={() => setDays(window.days)}>{window.label}</Button>)}</div>
     </div>
-    {!report && error && <p className="mobile-error" role="alert">{uiText("讀不到效率資料：")}{error}</p>}
-    {!report && !error && <LoadingSkeleton label={uiText("效率")}/>}
+    {!report && <LoadingSkeleton label={uiText("效率")}/>}
     {report && <>
-      {shownError && <p className="mobile-error" role="alert">{uiText("最新效率資料讀取失敗，顯示的是上次結果：")}{shownError}</p>}
       {report.totals.tasksDelivered === 0
         ? <EmptyState className="empty">{uiText("這段時間沒有交付的任務")}</EmptyState>
         : <>
@@ -120,7 +116,7 @@ function Table({ label, head, rows }: { label: string; head: string[]; rows: Arr
   return <div className="efficiency-table-scroll">
     <table className="efficiency-table" aria-label={label}>
       <thead><tr>{head.map(title => <th key={title} scope="col">{title}</th>)}</tr></thead>
-      <tbody>{rows.map(row => <tr key={row.key} data-thin={row.thin || undefined}>
+      <tbody>{rows.map(row => <tr data-append-key={row.key} key={row.key} data-thin={row.thin || undefined}>
         <td>{row.label}{row.thin && <em className="efficiency-thin">{uiText("樣本不足")}</em>}</td>
         {row.cells.map((cell, index) => <td key={index}>{cell}</td>)}
       </tr>)}</tbody>

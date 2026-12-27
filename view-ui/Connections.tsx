@@ -98,13 +98,13 @@ export function ConnectionList({ title, rows, onOpen, add, focus, children, adva
     row?.focus()
   }, [])
   return (
-    <SettingsPage title={title} data-part="connection-list">
+    <SettingsPage title={title} data-part="connection-list" data-append-scope="connections">
       {children}
       <SettingsSection title={uiText('連線帳號')} action={rows.length > 0 ? add : undefined}>
         {rows.length > 0 ? (
           <ul role="list" ref={list}>
             {rows.map((row) => (
-              <li key={row.id}>
+              <li key={row.id} data-append-key={row.id}>
                 <Pressable data-part="connection-row" data-id={row.id} onClick={() => onOpen(row.id)}>
                   <UserRound size={19} aria-hidden="true" />
                   <span data-part="connection-row-text">
@@ -149,7 +149,7 @@ export function ConnectionDetail({ title, name, state, attention, alerts, remove
   const backButton = useRef<HTMLButtonElement>(null)
   useEffect(() => backButton.current?.focus(), [])
   return (
-    <main data-part="connection-detail" data-settings-root="">
+    <main data-part="connection-detail" data-settings-root="" data-append-scope="connection-detail">
       <PageHeader>
         {onBack ? <Pressable ref={backButton} data-part="connection-back" aria-label={uiText('返回') + uiText('連線帳號')} onClick={onBack}>
           <ChevronLeft aria-hidden="true" size={18} />

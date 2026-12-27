@@ -250,3 +250,12 @@ test('index.json lists SDK and managed packages together', t => {
   writeTree(out, { 'index.json': { extensions: ['demo', 'kit'] } })
   assert.deepEqual(verify({ root, out }), [])
 })
+
+test('every active network screen ships cache, quiet refresh, keyed motion and narrow layout support', async () => {
+  const { viewContract } = await import('../view-contract.mjs')
+  const view = { id:'sample.tasks', procedures:['sample.read'] }
+  assert.equal(viewContract(view, '', '').length, 5)
+  const js = 'bridge.readConfirmed(); bridge.saveConfirmed(); bridge.trackRead(); row.dataset.appendKey = id'
+  assert.deepEqual(viewContract(view, js, '@media (max-width: 480px) {}'), [])
+  assert.deepEqual(viewContract({ id:'sample.local' }, '', 'main {max-width:100%}'), [])
+})

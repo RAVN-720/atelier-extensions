@@ -65,7 +65,7 @@ export function QuotaSprintControls({ snapshot, scope, provider, onChange }: {
             className={`btn ${current === mode ? 'primary' : ''}`} aria-pressed={current === mode}
             disabled={busy} onClick={() => void choose(mode, selected)}>{label}</Pressable>)}
         </div>
-        <div className="quota-sprint-status" aria-live="polite">{providers.map(account => <p key={account.id}>{quotaSprintLabel(account)}</p>)}</div>
+        <div className="quota-sprint-status" aria-live="polite">{providers.map(account => <p key={account.id} data-append-key={account.id}>{quotaSprintLabel(account)}</p>)}</div>
       </section>
     })}
     <p className="page-subtitle">{uiText("開啟後可超過一般額度上限，直到帳號重置。關閉會恢復一般限制，包含消耗過快煞車。")}</p>

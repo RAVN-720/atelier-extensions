@@ -1,6 +1,6 @@
 {
   "name": "atelier-discord",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "displayName": "Discord",
   "category": "integration",
   "description": "連接 Discord 公告頻道，將求助與意見轉為專案任務，透過訊息匣審核公告和回覆。",

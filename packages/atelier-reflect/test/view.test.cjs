@@ -77,16 +77,19 @@ test('the panel refreshes a slow manual review after the receipt and follows hos
   const running = { ...view, state: 'running', revision: 'running' }
   answer = running
   state(2)
-  finish(running)
   await tick()
   assert.equal(reads, 2)
+  assert.match(document.body.textContent, /正在整理/)
+  finish(running)
+  await tick()
+  assert.equal(reads, 3)
   assert.match(document.body.textContent, /正在整理/)
   assert.deepEqual([...timers.values()], [3000])
   state(3, false)
   assert.equal(timers.size, 0)
   state(3)
   await tick()
-  assert.equal(reads, 3)
+  assert.equal(reads, 4)
   const [poll] = timers.keys()
   answer = { ...view, state: 'deferred', revision: 'setup', error: '請前往設定 → 帳號' }
   poll()
@@ -103,4 +106,29 @@ test('the panel refreshes a slow manual review after the receipt and follows hos
   await tick()
   assert.equal(timers.size, 0)
   assert.equal(document.body.textContent, '')
+})
+
+test('restores local rows before a slow live read and retains unchanged controls', async t => {
+  const dom = new JSDOM('<main id="root"></main>', { runScripts: 'outside-only' })
+  t.after(() => dom.window.close())
+  const row = { id: 'a', what: 'Review', rule: 'Check', reason: 'Example', layer: 'step_goal', sentAt: null, selected: false }
+  const cached = { taskId: 'task', state: 'ready', items: [row], revision: 'cached' }
+  let receive, finish, saved
+  dom.window.atelierView = {
+    onState(fn) { receive = fn },
+    async readConfirmed(key) { assert.deepEqual([...key], ['reflect.get', 'task']); return cached },
+    async saveConfirmed(key, value) { saved = value },
+    call() { return new Promise(resolve => { finish = resolve }) }
+  }
+  dom.window.eval(readFileSync(require.resolve('../panel.js'), 'utf8'))
+  receive({ active: true, params: { taskId: 'task' }, revision: 1 })
+  await tick()
+  const { document } = dom.window
+  const first = document.querySelector('input')
+  assert.ok(first)
+  finish({ ...cached, revision: 'live', items: [row, { ...row, id: 'b' }] })
+  await tick()
+  assert.equal(saved.revision, 'live')
+  assert.equal(document.querySelector('input'), first)
+  assert.equal(document.querySelectorAll('[data-append-key]').length, 2)
 })

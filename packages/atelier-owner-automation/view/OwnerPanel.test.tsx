@@ -40,7 +40,7 @@ it('hides the section when the daemon has no owner procedures', async () => {
   expect(screen.queryByText(/主機版本尚未支援/)).toBeNull()
 })
 
-it('keeps the confirmed owner state when a refresh fails and reports only a lasting failure', async () => {
+it('keeps the confirmed owner state when a refresh fails and delegates the sustained hint to the host', async () => {
   const owner = ownerMock(ownerStatusFixture())
   vi.useFakeTimers()
   let view!: ReturnType<typeof panel>
@@ -54,7 +54,7 @@ it('keeps the confirmed owner state when a refresh fails and reports only a last
   expect(screen.getByRole('listitem', { name: /改善項目：退役孤兒 workflow/ })).toBeVisible()
   expect(screen.queryByText(/Owner 狀態暫時無法讀取/)).toBeNull()
   await act(async () => { await vi.advanceTimersByTimeAsync(4000) })
-  expect(screen.getByText('Owner 狀態暫時無法讀取：daemon offline。以下是上次讀到的內容。')).toBeVisible()
+  expect(screen.queryByText(/Owner 狀態暫時無法讀取/)).toBeNull()
   expect(screen.getByRole('listitem', { name: /改善項目：Review stage/ })).toBeVisible()
 })
 

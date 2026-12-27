@@ -35,8 +35,10 @@ export function TaskPage({ store, page, shown, head, onFile, file }: {
   /** A file opened from this page (an ext page's output paths). */
   file?: ReactNode
 }) {
-  const detail = useCanvasState(store, useCallback((state: CanvasState) => state.details[page.id], [page.id]))
+  const live = useCanvasState(store, useCallback((state: CanvasState) => state.details[page.id], [page.id]))
+  const preview = useCanvasState(store, useCallback((state: CanvasState) => state.previews?.[page.id], [page.id]))
   const error = useCanvasState(store, useCallback((state: CanvasState) => state.detailErrors[page.id] ?? '', [page.id]))
+  const detail = live ?? (error ? undefined : preview)
   const view = pageView(page)
   const fill = view === 'canvas' || view === 'html'
   useEffect(() => {
@@ -45,7 +47,7 @@ export function TaskPage({ store, page, shown, head, onFile, file }: {
     return () => bridge.emit('layout', { fill: false })
   }, [fill])
   useEffect(() => { store.open(page.id) }, [store, page.id])
-  const rev = detail?.canvas.rev
+  const rev = live?.canvas.rev
   // On screen it counts as looked at: seen, and no longer named by a refused decision.
   useEffect(() => { if (shown && rev !== undefined && view !== 'canvas') { store.markSeen(page.id, BODY_PAGE, rev); store.markShown(page.id, rev, null) } }, [store, page.id, shown, rev, view])
   // The bar comes from the list; what is below it waits for the page's own read.

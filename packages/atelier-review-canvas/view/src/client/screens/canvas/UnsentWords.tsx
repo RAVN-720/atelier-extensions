@@ -35,7 +35,7 @@ export function UnsentActions({ store, state, word, addFeedback = state.decision
 export function UnsentRow({ store, state, word, addFeedback }: { store: CanvasStore; state: CanvasState; word: Unsent; addFeedback?: (text: string) => void }) {
   useUiLocale()
   const note = word.error || (tooLong(word.text) ? msg`最多 ${MAX_BODY} 字，這一則有 ${word.text.trim().length} 字。` : '')
-  return <ListItem className="cv-word" data-state={word.op?.state ?? 'draft'}>
+  return <ListItem data-append-key={word.key} className="cv-word" data-state={word.op?.state ?? 'draft'}>
     <span className="cv-item-text"><b lang={textLang(word.text)}>{word.text}</b>{wordPlace(state, word) && <small>{wordPlace(state, word)}</small>}{note && <small className="cv-word-error" role="alert">{note}</small>}</span>
     <UnsentActions store={store} state={state} word={word} addFeedback={addFeedback}/>
   </ListItem>

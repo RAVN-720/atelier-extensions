@@ -43,7 +43,7 @@ export function CanvasThreads({ store, detail, ops, pageId, activeId, openId, on
   if (opened) return <ThreadDetail key={opened.id} store={store} detail={detail} thread={opened} ops={ops} pageId={pageId} onBack={() => onOpen(null)} onWrite={onWrite}/>
   const current = all.filter(thread => isCurrent(thread, detail.canvas.rev)), history = all.filter(thread => !current.includes(thread))
   const card = (thread: CanvasThread) => <ThreadCard key={thread.id} store={store} detail={detail} thread={thread} ops={ops} active={thread.id === activeId} onPick={onPick} onOpen={onOpen} onWrite={onWrite} pageId={pageId}/>
-  return <div className="cv-threads">
+  return <div className="cv-threads" data-append-scope={JSON.stringify([detail.canvas.id, pageId])}>
     {current.length > 0 && <List ordered className="cv-thread-list">{current.map(card)}</List>}
     {history.length > 0 && <>
       <Pressable type="button" className="cv-history" aria-expanded={historyOpen} onClick={() => setHistoryOpen(value => !value)}><ChevronDown size={15} aria-hidden="true"/>{uiText("之前的")} {history.length} {uiText("則")}</Pressable>
@@ -100,7 +100,7 @@ function ThreadCard({ store, detail, thread, ops, active, pageId, onPick, onOpen
   const { item, where, standing, chip, actions } = threadParts(store, detail, thread, ops, pageId, onWrite)
   const [first, ...replies] = thread.messages
   const unread = unreadReplies(thread), start = replyStart(thread, detail.canvas.id, ops)
-  return <ListItem className="cv-thread" data-active={active || undefined} data-state={item?.handledByAgent ? undefined : item?.state} onClick={() => onPick(thread.id)}>
+  return <ListItem data-append-key={thread.id} className="cv-thread" data-active={active || undefined} data-state={item?.handledByAgent ? undefined : item?.state} onClick={() => onPick(thread.id)}>
     <MessageAvatar message={first}/>
     <div className="cv-thread-body">
       <MessageHead message={first} number={thread.number} screen={isPageAnchor(thread.anchor)}>{chip}</MessageHead>
@@ -156,7 +156,7 @@ function ThreadDetail({ store, detail, thread, ops, pageId, onBack, onWrite }: {
       {replies.length > 0 && <ListItem className="cv-rule" role="separator"><span>{replies.length} {uiText("則回覆")}</span></ListItem>}
       {replies.map((message, index) => [
         index === fresh && <ListItem key="new" className="cv-rule cv-new-line" role="separator"><span>{uiText("以下是新回覆")}</span></ListItem>,
-        <ListItem key={message.id} className="cv-message">
+        <ListItem key={message.id} data-append-key={message.id} className="cv-message">
           <MessageAvatar message={message}/>
           <div className="cv-thread-body"><MessageHead message={message}/><MessageBody store={store} detail={detail} message={message}/></div>
         </ListItem>,

@@ -1,3 +1,4 @@
+import { readConfirmed, saveConfirmed, trackRead } from '../../../../../../view-ui/confirmed'
 import viewCatalog from '../../../../messages.compiled.json'
 import { compiledMessages, getLocale } from '../../../../../../view-ui/catalog'
 const { msg, t: uiText } = compiledMessages(viewCatalog)
@@ -28,6 +29,8 @@ export interface CanvasView { canvasId: string; pageId: string | null; /** Broug
 /** What the screens read; a new object only when something in it changed. */
 export interface CanvasState {
   list: CanvasList | null
+  // Display only. Cached documents cannot settle operations or approve a decision.
+  previews?: Record<string, CanvasDetail>
   /** off: this host has no canvases (an older version, or switched off there). unknown: not answered yet. */
   host: 'unknown' | 'on' | 'off'
   /** Canvases that can be shown, with pending writes on top. */
@@ -163,40 +166,69 @@ export class CanvasStore {
     })
   }
 
+  private async restoreList(key: unknown) {
+    const list = await readConfirmed<CanvasList>(key)
+    if (this.state.list || this.state.host !== 'unknown' || !Array.isArray(list?.canvases) || typeof list.revision !== 'string') return
+    this.set({ list })
+    for (const id of this.wanted) void this.restoreDetail(id)
+  }
+
+  private async restoreDetail(id: string) {
+    const detail = await readConfirmed<CanvasDetail>(['canvas.get', this.scope, id])
+    if (this.state.host === 'off' || this.state.details[id] || this.state.detailErrors[id] || !this.state.list?.canvases.some(c => c.id === id)) return
+    const listed = this.state.list.canvases.find(c => c.id === id)
+    if (!listed || detail?.canvas?.id !== id || detail.canvas.kind !== listed.kind || !detail.doc || !Array.isArray(detail.threads)) return
+    this.set({ previews: { ...this.state.previews, [id]: detail } })
+  }
+
   private async read(): Promise<Error | null> {
     const seq = ++this.seq
     void this.loadLocal()
+    const key = ['canvas.list', this.scope]
+    if (seq === 1) void this.restoreList(key)
     let list: CanvasList
     // A task's list asks for every kind of page (docs/task-pages.md); other hosts show canvases only.
     try {
-      list = await new Promise<CanvasList>(resolve => resolve(this.client.call<CanvasList>('canvas.list', this.canvasHost.kind === 'task' ? { taskId: this.canvasHost.id, kinds: true } : { host: this.canvasHost })))
+      list = await trackRead(new Promise<CanvasList>(resolve => resolve(this.client.call<CanvasList>('canvas.list', this.canvasHost.kind === 'task' ? { taskId: this.canvasHost.id, kinds: true } : { host: this.canvasHost }))), key)
       // A host that answers something else does not know the question.
       if (!list || !Array.isArray(list.canvases) || typeof list.revision !== 'string') throw new CallError('canvas.list', true, 'canvas_off')
     } catch (error) {
       if (!isUnavailable(error)) { this.set({ failures: this.state.failures + 1, listError: plainFailure(error) }); return asError(error) }
       this.offUntil = Date.now() + OFF_RETRY_MS
-      this.set({ host: 'off', failures: 0, listError: '' })
+      saveConfirmed(key, null)
+      this.set({ host: 'off', list: null, previews: {}, failures: 0, listError: '' })
       return null
     }
     this.offUntil = 0
     const present = (id: string) => list.canvases.some(canvas => canvas.id === id)
     // A canvas that can no longer be listed cannot be looked at either.
     const changed = this.state.changed.every(entry => present(entry.canvasId)) ? this.state.changed : this.state.changed.filter(entry => present(entry.canvasId))
+    if (this.state.list?.revision !== list.revision) saveConfirmed(key, list)
     this.set({ host: 'on', list: shareStructure(this.state.list, list), listError: '', changed })
     for (const canvas of list.canvases) if (canvas.decisionVisitId || canvas.counts.open) this.wanted.add(canvas.id)
     const stale = [...this.wanted].filter(id => present(id) && (!this.upToDate(id) || (this.state.ops[id] ?? []).some(op => op.state === 'acked')))
     let failed: Error | null = null, lost = false
     await Promise.all(stale.map(async id => {
       try {
-        const detail = await this.client.call<CanvasDetail>('canvas.get', { canvasId: id })
+        const detailKey = ['canvas.get', this.scope, id]
+        const detail = await trackRead(this.client.call<CanvasDetail>('canvas.get', { canvasId: id }), detailKey)
         if (!detail?.doc || !Array.isArray(detail.threads)) throw new Error(uiText('讀不到畫布的內容'))
-        this.confirmed.set(id, { detail: shareStructure(this.confirmed.get(id)?.detail, detail), seq })
+        // Executable HTML and opaque extension outputs always require a fresh response.
+        if ([undefined, null, 'canvas', 'doc', 'blocks'].includes(detail.canvas.kind)) saveConfirmed(detailKey, detail)
+        this.confirmed.set(id, { detail: shareStructure(this.confirmed.get(id)?.detail ?? this.state.previews?.[id], detail), seq })
+        if (this.state.previews?.[id]) {
+          const { [id]: _, ...previews } = this.state.previews
+          this.settleOps(id)
+          this.set({ previews })
+        } else this.settleOps(id)
         if (this.state.detailErrors[id]) { const { [id]: _, ...rest } = this.state.detailErrors; this.set({ detailErrors: rest }) }
-        this.settleOps(id)
       } catch (error) {
         failed = asError(error)
         lost ||= !(error instanceof CallError && error.definitive)
-        this.set({ detailErrors: { ...this.state.detailErrors, [id]: plainFailure(error) } })
+        if (error instanceof CallError && error.definitive) {
+          saveConfirmed(['canvas.get', this.scope, id], null)
+          this.set({ detailErrors: { ...this.state.detailErrors, [id]: plainFailure(error) } })
+        }
       }
     }))
     // A canvas the host cannot read is no lost connection.
@@ -219,7 +251,11 @@ export class CanvasStore {
   }
 
   /** Read a canvas that is about to be shown. */
-  open(id: string) { this.wanted.add(id); if (!this.confirmed.has(id)) void this.refresh() }
+  open(id: string) {
+    if (this.state.list && !this.wanted.has(id) && !this.confirmed.has(id)) void this.restoreDetail(id)
+    this.wanted.add(id)
+    if (!this.confirmed.has(id)) void this.refresh()
+  }
 
   private project(id: string) {
     const confirmed = this.confirmed.get(id)?.detail

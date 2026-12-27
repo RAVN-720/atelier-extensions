@@ -62,7 +62,7 @@ export function StageSkillPanel({
             </div>
           </dl>
           {latest.missing.map((reason) => (
-            <p className="skill-note" key={reason}>
+            <p className="skill-note" key={reason} data-append-key={reason}>
               {reason}
             </p>
           ))}

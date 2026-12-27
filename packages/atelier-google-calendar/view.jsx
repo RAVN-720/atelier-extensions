@@ -1,3 +1,5 @@
+import { readConfirmed, saveConfirmed, trackRead } from '../../view-ui/confirmed'
+import { useConnectionRead } from '../../view-ui/connection-read'
 import viewCatalog from './messages.compiled.json'
 import { compiledMessages, useLocale as useUiLocale } from '../../view-ui/catalog'
 const { msg, t: uiText } = compiledMessages(viewCatalog)
@@ -26,29 +28,33 @@ function Sources({ data, pending, run }) {
   const latest = useRef(0)
   const reload = useRef(null)
   useEffect(() => {
-    let active = false, failures = 0, retry
+    let active = false, live = false, retry
+    const scope = ['sources', id]
+    void readConfirmed(scope).then(saved => {
+      if (active && !live && saved) setResult(old => old ?? saved)
+    })
     const failed = () => {
-      if (++failures >= 2) setUnavailable(true)
-      else retry = setTimeout(() => active && load(), 3000)
+      retry = setTimeout(() => active && load(), 5000)
     }
     const load = async () => {
       clearTimeout(retry)
       const ticket = ++latest.current
       try {
-        const next = await call('sources', { id })
+        const next = await trackRead(call('sources', { id }).then(value => {
+          if (value.stale) {
+            if (ticket === latest.current && value.calendars.length) setResult(old => old ?? value)
+            throw new Error('Stale calendar sources')
+          }
+          return value
+        }), scope)
         if (ticket !== latest.current) return
         if (next.state !== 'connected') {
           setResult(next)
           setUnavailable(true)
           return
         }
-        // A failed list keeps the last confirmed options, including local edits.
-        if (next.stale) {
-          failed()
-          if (next.calendars.length) setResult(old => old ?? next)
-          return
-        }
-        failures = 0
+        live = true
+        saveConfirmed(scope, next)
         setUnavailable(false)
         setResult(old => JSON.stringify(old) === JSON.stringify(next) ? old : next)
       } catch {
@@ -61,7 +67,7 @@ function Sources({ data, pending, run }) {
       active = state.active
     })
     const timer = setInterval(() => active && load(), 60000)
-    return () => { latest.current++; clearTimeout(retry); stop(); clearInterval(timer) }
+    return () => { active = false; latest.current++; clearTimeout(retry); stop(); clearInterval(timer); void trackRead(Promise.resolve(), scope) }
   }, [id])
   const calendars = result?.calendars ?? []
   const selected = calendars.filter(c => c.selected).map(c => c.id)
@@ -74,6 +80,7 @@ function Sources({ data, pending, run }) {
     if (response) {
       latest.current++
       setResult(response)
+      saveConfirmed(['sources', id], response)
       setDraft(null)
       setUnavailable(false)
     }
@@ -87,7 +94,7 @@ function Sources({ data, pending, run }) {
       {!result && !unavailable && <LoadingSkeleton label={uiText('日曆來源')} />}
       {result?.error && !result.stale && !unavailable && <p role="alert">{uiText(result.error)}</p>}
       {result && !calendars.length && !unavailable && <p>{uiText('找不到可用的日曆。')}</p>}
-      {calendars.map(c => <label key={c.id}>
+      {calendars.map(c => <label key={c.id} data-append-key={c.id}>
         <Checkbox value={c.id} checked={checked.includes(c.id)} disabled={pending}
           onChange={e => setDraft(e.target.checked ? [...checked, c.id] : checked.filter(key => key !== c.id))}/>
         <span>{c.name}{c.busyOnly && <small> · {uiText('只顯示忙碌時段')}</small>}</span>
@@ -115,31 +122,9 @@ function Sources({ data, pending, run }) {
 
 function App() {
   useUiLocale()
-  const [data, setData] = useState(null), [error, setError] = useState(''), [pending, setPending] = useState(false)
-  const [unavailable, setUnavailable] = useState(false)
-  const latest = useRef(0), failures = useRef(0)
-  async function load() {
-    const id = ++latest.current
-    try {
-      const next = await call('status', { all: true })
-      if (id !== latest.current) return
-      failures.current = 0
-      setUnavailable(false)
-      setData((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next))
-    } catch {
-      if (id === latest.current && ++failures.current >= 2) setUnavailable(true)
-    }
-  }
-  useEffect(() => {
-    // Calls are refused until the host marks the view active, so the first read waits for that.
-    let active = false
-    const stop = globalThis.atelierView.onState((state) => {
-      if (state.active && !active) load()
-      active = state.active
-    })
-    const timer = setInterval(() => active && load(), 15000)
-    return () => (stop(), clearInterval(timer))
-  }, [])
+  const [data, load] = useConnectionRead(() => call('status', { all: true }))
+  const [error, setError] = useState('')
+  const [pending, setPending] = useState(false)
   async function run(op, input) {
     setPending(true)
     setError('')
@@ -153,13 +138,10 @@ function App() {
       setPending(false)
     }
   }
-  const notice = <>
-    {unavailable && <p role="alert">{uiText('無法讀取設定。')}</p>}
-    {error && <p role="alert">{error}</p>}
-  </>
+  const notice = error && <p role="alert">{error}</p>
   const connections = data?.connections ?? []
   const nav = useConnectionNav(connections.map(c => c.id))
-  if (!data) return unavailable ? notice : <LoadingSkeleton label={uiText(title)} />
+  if (!data) return <LoadingSkeleton label={uiText(title)} />
   const current = connections.find(c => c.id === nav.selected)
   const connect = (
     <ConnectAccountButton

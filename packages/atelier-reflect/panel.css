@@ -10,3 +10,12 @@ select, button { max-width: 100%; min-height: 38px; font: inherit; border-radius
 button { margin: 10px 8px 0 0; font-weight: 600; color: var(--accent, #2565cf); }
 [role=alert] { color: var(--danger, #bf3939); }
 [aria-busy=true] :is(select, input, button) { cursor: wait; }
+section:not(:has(article, button, h3, [role=alert]:not(:empty))) { display: none; }
+article { grid-template-columns: minmax(0, 1fr); }
+label strong { min-width: 0; }
+button, select { box-sizing: border-box; margin-inline-end: 0; }
+footer { display: flex; flex-wrap: wrap; column-gap: 8px; }
+@media (max-width: 560px) {
+  label, button { min-height: 44px; }
+  select { min-height: 48px; font-size: var(--text-md, 16px); }
+}

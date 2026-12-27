@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ExternalViewBridge, ViewState } from '../../view-ui/bridge'
 import { useSustained } from '../../view-ui/useSustained'
-import { useSustainedText } from '../../view-ui/useSustainedText'
+import { readConfirmed, saveConfirmed, trackRead } from '../../view-ui/confirmed'
+import { settingsPreview } from '../../view-ui/connection-read'
 import { message, useChannel } from './channel'
 import policy from './receipts.json'
 
@@ -12,7 +13,15 @@ export function useSettings<T>(view: ExternalViewBridge, kind: 'disk' | 'asana',
   const [{ active, revision }, setFrame] = useState<ViewState>({ active: false, params: {} })
   useEffect(() => view.onState(setFrame), [view])
   const [data, setData] = useState<T | null>(null)
-  const [readError, setReadError] = useState<string | null>(null)
+  const [retry, schedule] = useState(false)
+  useEffect(() => {
+    if (!active) return
+    let closed = false
+    void readConfirmed<T>(path).then(saved => {
+      if (!closed && saved != null) setData(old => old ?? saved)
+    })
+    return () => { closed = true }
+  }, [active, path, view])
   const [writeError, setWriteError] = useState<string | null>(null)
   const [writing, setWriting] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
@@ -20,13 +29,21 @@ export function useSettings<T>(view: ExternalViewBridge, kind: 'disk' | 'asana',
   const pending = useRef<Request | null>(null)
   const busy = useRef(false)
   const query = useMemo(() => ({
-    read: () => view.call(path) as Promise<T>,
-    apply(value: T) { setData(value); setReadError(null) },
-    fail(error: unknown) { setReadError(message(error)) }
+    read: () => trackRead(view.call(path) as Promise<T>, path),
+    apply(value: T) {
+      schedule(false)
+      setData(old => JSON.stringify(old) === JSON.stringify(value) ? old : value)
+      saveConfirmed(path, settingsPreview(value))
+    },
+    fail() { schedule(true) }
   }), [view, path])
   const reader = useChannel(query, active, revision)
   const refresh = useCallback(() => { void reader.current?.refresh() }, [reader])
-  const retryRead = useCallback(() => { setReadError(null); refresh() }, [refresh])
+  useEffect(() => {
+    if (!active || !retry) return
+    const timer = setInterval(refresh, 5000)
+    return () => clearInterval(timer)
+  }, [active, retry, refresh])
 
   // An omitted path requests replay. Never mint a second id for a lost answer.
   const send = async <R>(path?: string, input?: unknown): Promise<R | undefined> => {
@@ -62,6 +79,5 @@ export function useSettings<T>(view: ExternalViewBridge, kind: 'disk' | 'asana',
   const retryWrite = () => send()
   const clearWriteError = () => { if (!uncertain) setWriteError(null) }
   const lockedLook = useSustained(!!writing, 1000)
-  const staleError = useSustainedText(data ? readError : null)
-  return { active, data, readError, staleError, writeError, writing, lockedLook, saved, uncertain, send, retryWrite, clearWriteError, refresh, retryRead }
+  return { active, data, writeError, writing, lockedLook, saved, uncertain, send, retryWrite, clearWriteError, refresh }
 }

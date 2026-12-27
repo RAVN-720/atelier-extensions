@@ -13,8 +13,8 @@ export function useAsanaSync(view: ViewBridge) {
   const { active, data, refresh, send } = settings
   useEffect(() => {
     if (!data?.running || !active) return
-    const timer = setTimeout(refresh, 3000)
-    return () => clearTimeout(timer)
+    const timer = setInterval(refresh, 3000)
+    return () => clearInterval(timer)
   }, [data, active, refresh])
 
   const write = <T = SyncView>(name: string, input: unknown = {}) => send<T>(ns + '.' + name, input)

@@ -38,10 +38,9 @@ export function OwnerKpi({ client, owner, variant, onClose }: {
 }) {
   useUiLocale()
   const atelier = owner.kind === 'atelier'
-  const { value: metrics, error: profileError } = useOwnerMetrics(client, atelier ? null : owner.id)
+  const { value: metrics } = useOwnerMetrics(client, atelier ? null : owner.id)
   const board = useScoreboard(client, atelier ? 'board' : null)
   const series = atelier ? board.value && scoreboardKpiSeries(board.value) : metrics && metricKpiSeries(metrics)
-  const error = atelier ? board.error : profileError
   const close = variant === 'panel'
     ? <Button variant="icon" type="button" aria-label={uiText("關閉 KPI 趨勢")} onClick={onClose}><X size={18}/></Button>
     : <Button variant="icon" type="button" aria-label={uiText("返回對話")} onClick={onClose}><ArrowLeft size={20}/></Button>
@@ -52,11 +51,10 @@ export function OwnerKpi({ client, owner, variant, onClose }: {
       <div className="owner-chat-title"><h2>{uiText("KPI 趨勢")}</h2><small>{owner.name} {uiText("· 近")} {KPI_DAYS} {uiText("天")}</small></div>
       {variant === 'panel' && close}
     </PageHeader>
-    {error && series && <p className="owner-chat-stale" role="status">{uiText("暫時無法更新：")}{error}{uiText("。以下是上次讀到的內容。")}</p>}
     <div className="owner-kpi-body" aria-busy={!series}>
-      {!series && (error ? <p role="alert" className="mobile-error">{error}</p> : <LoadingSkeleton label={uiText("KPI 趨勢")}/>)}
+      {!series && <LoadingSkeleton label={uiText("KPI 趨勢")}/>}
       {series && !series.length && <EmptyState className="empty owner-chat-empty">{owner.name} {uiText("還沒有指標。")}</EmptyState>}
-      {series && series.length > 0 && <List className="owner-kpi-list" aria-label="KPI">{series.map((item, index) => <KpiCard key={item.id} series={item} initiallyOpen={index === 0}/>)}</List>}
+      {series && series.length > 0 && <List data-append-scope={owner.id} className="owner-kpi-list" aria-label="KPI">{series.map((item, index) => <KpiCard key={item.id} series={item} initiallyOpen={index === 0}/>)}</List>}
       {atelier && board.value?.kpi && <AtelierNotes board={board.value}/>}
     </div>
   </Drawer>
@@ -70,7 +68,7 @@ function KpiCard({ series, initiallyOpen }: { series: KpiSeries; initiallyOpen: 
   const today = series.points.at(-1)?.date
   const Direction = series.direction === 'up' ? ArrowUp : ArrowDown
   const Chevron = open ? ChevronDown : ChevronRight
-  return <ListItem className="owner-kpi-card" aria-label={series.label}>
+  return <ListItem data-append-key={series.id} className="owner-kpi-card" aria-label={series.label}>
     <h3><Pressable className="owner-kpi-summary" aria-expanded={open} onClick={() => setOpen(value => !value)}>
       <Chevron size={14} aria-hidden="true"/>
       <span>{series.label}</span>

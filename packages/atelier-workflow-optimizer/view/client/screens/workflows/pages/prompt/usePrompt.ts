@@ -25,7 +25,7 @@ export function usePrompt(api: WorkflowPagesAPI, target: PromptTarget, { wanted,
   }, [store, offline])
   useEffect(() => { addEventListener('online', store.retry); return () => removeEventListener('online', store.retry) }, [store])
   // A run that ends without an event is still noticed, and so is a first read that failed.
-  const running = view?.proposal?.state === 'running', translating = view?.translation?.state === 'running', scoring = view?.scoreState === 'running', unread = !view && shown.readFailed
+  const running = view?.proposal?.state === 'running', translating = view?.translation?.state === 'running', scoring = view?.scoreState === 'running', unread = shown.readFailed
   useEffect(() => {
     if (!wanted || !active || !(running || translating || scoring || unread)) return
     const timer = setInterval(() => void store.read(), running ? 700 : unread ? 4000 : 2500)

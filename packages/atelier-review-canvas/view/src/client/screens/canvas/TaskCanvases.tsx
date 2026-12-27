@@ -26,7 +26,7 @@ export function TaskCanvases({ store, canvases }: { store: CanvasStore; canvases
       const waiting = detail ? roundItems(detail).filter(({ item }) => isWaiting(item)).length : canvas.counts.sent + canvas.counts.done + canvas.counts.not_done
       const unread = (detail?.canvas ?? canvas).counts.unread ?? 0
       const facts = [unread ? msg`${unread} 則新回覆` : '', msg`${canvas.pageCount} 頁`, canvas.rev > 1 ? msg`第 ${canvas.rev} 版` : '', waiting ? msg`上一輪的意見 ${waiting}` : ''].filter(Boolean)
-      return <Pressable type="button" key={canvas.id} className="card cv-card" data-canvas-card={canvas.id}
+      return <Pressable type="button" key={canvas.id} className="card cv-card" data-append-key={canvas.id} data-canvas-card={canvas.id}
         onClick={event => store.openView({ canvasId: canvas.id, pageId: null, mode: 'auto', from: event.currentTarget })}>
         <span className="cv-card-head"><CanvasIcon size={18}/><b>{canvas.title}</b>{detail && updatedPages(detail).length > 0 && <i className="cv-new">{uiText("有更新")}</i>}<CountBadge count={open} label={detail?.threads.some(thread => thread.items.some(item => item.pendingReply)) ? msg`意見 ${open} 則` : undefined}/></span>
         {canvas.thumbs.length > 0 && <span className="cv-strip">{canvas.thumbs.slice(0, 4).map((image, index) => <ImageFace key={`${index}:${image.sha256}`} client={store.client} canvasId={canvas.id} image={image}/>)}</span>}

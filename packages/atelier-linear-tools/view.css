@@ -23,3 +23,16 @@
   color: var(--danger, var(--hud-danger, #c0392b));
   margin: 0;
 }
+[data-part='linear-task'], [data-part='link'] {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+[data-part='linear-task'] :is(button, input, span, strong) {
+  max-width: 100%;
+  min-width: 0;
+  white-space: normal;
+}
+@media (max-width: 560px) {
+  [data-part='linear-task'] button { min-height: 44px; }
+  [data-part='linear-task'] input { min-height: 48px; font-size: var(--text-md); }
+}

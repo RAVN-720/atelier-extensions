@@ -20,8 +20,8 @@ export function UserDayCard({ client, onOpenTask, onOpenChat, onAsk }: {
   onAsk?: (ask: AgentInteractionSummary) => void
 }) {
   useUiLocale()
-  const { value: today, error } = useUserDay(client)
-  const { value: yesterday, error: yesterdayError } = useUserDay(client, true, -1)
+  const { value: today } = useUserDay(client)
+  const { value: yesterday } = useUserDay(client, true, -1)
   const [openError, setOpenError] = useState('')
   const latest = useRef(0), mounted = useRef(false)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; latest.current++ } }, [client])
@@ -52,12 +52,11 @@ export function UserDayCard({ client, onOpenTask, onOpenChat, onAsk }: {
       {today.moodPending > 0 && <p className="owner-profile-note">{today.moodPending} {uiText("則訊息還在判斷心情")}</p>}
       {today.deductions.length ? <List className="user-deductions" aria-label={uiText("今天的扣分原因")}>{today.deductions.map((row, index) => {
         const body = <><span className="user-deduction-detail"><span>{row.label}</span><small>{row.at !== null && <time dateTime={new Date(row.at).toISOString()}>{time(row.at)}</time>}{!today.final && (row.kind === 'frequency' || row.kind === 'effort') && <span>{uiText("尚未結算")}</span>}</small></span><strong>−{row.points}</strong></>
-        return <ListItem key={`${row.kind}:${row.at}:${index}`}>{canOpen(row.ref)
+        return <ListItem key={`${row.kind}:${row.at}:${index}`} data-append-key={JSON.stringify([row.kind, row.at, row.ref])}>{canOpen(row.ref)
           ? <Pressable type="button" className="user-deduction" onClick={() => void open(row.ref!)}>{body}<ChevronRight size={16} aria-hidden="true"/></Pressable>
           : <div className="user-deduction">{body}</div>}</ListItem>
       })}</List> : <EmptyState className="owner-profile-note">{uiText("今天還沒有扣分")}</EmptyState>}
     </>}
-    {(error || yesterdayError) && <p className="owner-profile-note" role="status">{uiText("暫時無法更新分數：")}{error || yesterdayError}</p>}
     {openError && <p className="mobile-error" role="alert">{openError}</p>}
   </section>
 }

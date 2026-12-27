@@ -27,7 +27,7 @@ it('keeps task controls through failures and refreshes in place', async () => {
   await act(()=>vi.advanceTimersByTimeAsync(300000))
   expect(screen.queryByRole('status')).toBeNull()
   await act(()=>vi.advanceTimersByTimeAsync(30000))
-  expect(screen.getByRole('status').textContent).toContain('上次')
+  expect(screen.queryByRole('status')).toBeNull()
   fireEvent.click(button)
   expect(emit).toHaveBeenCalledWith('openAsana',task.url)
   await act(()=>vi.advanceTimersByTimeAsync(30000))

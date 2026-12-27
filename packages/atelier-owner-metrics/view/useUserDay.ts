@@ -1,3 +1,4 @@
+import { readConfirmed, saveConfirmed, trackRead } from '../../../view-ui/confirmed'
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { UserDayReport } from '@atelier-shared/contracts/owners'
 import type { WorkspaceClient } from './transport'
@@ -64,14 +65,19 @@ function openQuery<T>(client: WorkspaceClient, key: string, plan: Plan, read: Re
     snapshot = next
     for (const listener of [...listeners]) listener()
   }
+  const cacheKey = [plan === display.reads.day ? 'owners.userDay' : plan === display.reads.board ? 'owner.scoreboard' : 'owners.get.metrics', key]
+  if (snapshot.value === undefined) void readConfirmed<T>(cacheKey).then(value => {
+    if (listeners.size && snapshot.value === undefined && value !== undefined) publish({ ...snapshot, value })
+  })
   const reload = () => {
     const intent = ++generation
     stopPoll()
     if (!listeners.size || !nativeActive) return
     const poll = pollInForeground({ read: async signal => {
       try {
-        const value = await read(client, key, signal)
+        const value = await trackRead(read(client, key, signal), cacheKey)
         if (signal.aborted || intent !== generation || !listeners.size) return null
+        saveConfirmed(cacheKey, value)
         publish({ value, error: null })
       } catch (error) {
         if (signal.aborted || intent !== generation || !listeners.size) return null

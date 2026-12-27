@@ -268,3 +268,10 @@
 @media (prefers-reduced-motion: reduce) {
   .inspiration-panel, .inspiration-panel > *, .inspiration-result { animation: none; }
 }
+
+@media (max-width: 560px) {
+  .inspiration-panel { overflow-wrap: anywhere; }
+  .inspiration-actions, .inspiration-foot { flex-wrap: wrap; }
+  .inspiration-close { width: 44px; height: 44px; }
+  .inspiration-actions button, .inspiration-snooze { min-height: 44px; height: auto; max-width: 100%; white-space: normal; }
+}

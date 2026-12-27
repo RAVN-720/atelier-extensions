@@ -20,9 +20,8 @@ export function AsanaSyncSettings({ view }: { view: ViewBridge }) {
   useUiLocale()
   const sync = useAsanaSync(view)
   const [drafts] = useState(() => new Map<string, Selection>())
-  const { data, active, readError, staleError, writeError, uncertain, writing } = sync
+  const { data, active, writeError, uncertain, writing } = sync
   const alerts = <>
-    {staleError && <p className="as-error" role="alert">{uiText("最新同步資料讀取失敗，顯示的是上次結果：")}{staleError}</p>}
     {writeError && <div className="as-error" role="alert">
       <span>{writeError}</span>
       {uncertain
@@ -30,13 +29,11 @@ export function AsanaSyncSettings({ view }: { view: ViewBridge }) {
         : <Pressable type="button" className="as-link" onClick={sync.clearWriteError}>{uiText("知道了")}</Pressable>}
     </div>}
   </>
-  return <section className="asana-sync" aria-label={uiText("Asana 設定")} aria-busy={!data && !readError} inert={!active || undefined}>
+  return <section className="asana-sync" aria-label={uiText("Asana 設定")} aria-busy={!data} inert={!active || undefined}>
     {data ? <ConnectionPanel sync={sync} alerts={alerts} detail={account =>
       <Rules key={account.id} account={account} drafts={drafts} sync={sync} data={data}/>}>
       {data.accounts.length > 1 && data.rules.length > 1 && <Priority data={data} sync={sync}/>}
-    </ConnectionPanel> : readError
-      ? <><p className="as-error" role="alert">{uiText("讀不到 Asana 設定：")}{readError}</p><Button onClick={sync.retryRead}>{uiText("重試讀取")}</Button></>
-      : <LoadingSkeleton label={uiText("Asana 設定")}/>}
+    </ConnectionPanel> : <LoadingSkeleton label={uiText("Asana 設定")}/>}
   </section>
 }
 
@@ -61,7 +58,7 @@ function Priority({ data, sync }: { data: SyncView; sync: AsanaSync }) {
     <div className="as-list">
       {rules.map((rule, i) => {
         const owner = accounts.find(account => account.id === rule.accountId)
-        return <Pressable key={rule.id} className="rule" aria-pressed={position === i} onClick={() => choose(rule.id)}>
+        return <Pressable key={rule.id} data-append-key={rule.id} className="rule" aria-pressed={position === i} onClick={() => choose(rule.id)}>
           <span>{i + 1}</span>
           <span className="rule-text">
             <strong>{ruleTitle(rule, rules)}</strong>
@@ -138,7 +135,7 @@ function Rules({ sync, data, account, drafts }: { sync: AsanaSync; data: SyncVie
         const current = rule.id === draft.id
         const result = data.lastRun?.rules[rule.id]
         const problem = rule.enabled && result ? failureText(result.failure, result.httpStatus) ?? failureText(result.mentionFailure, result.mentionStatus) : null
-        return <Pressable type="button" className="rule" key={rule.id} aria-current={current} onClick={() => { if (!current) guard(() => setSelection(select(rule))) }}>
+        return <Pressable type="button" className="rule" key={rule.id} data-append-key={rule.id} aria-current={current} onClick={() => { if (!current) guard(() => setSelection(select(rule))) }}>
           <span className="rule-ico">{rule.writeback ? <ArrowLeftRight aria-hidden="true"/> : <ArrowRight aria-hidden="true"/>}</span>
           <span className="rule-text">
             <strong>{ruleTitle(rule, rules)}</strong>

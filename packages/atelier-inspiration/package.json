@@ -3,7 +3,7 @@
   "displayName": "Break Ideas",
   "displayNames": {"zh-TW": "休息靈感", "en": "Break Ideas"},
   "tags": ["breaks"],
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "A desktop utility that draws small chores between work sessions",
   "private": true,
   "engines": {

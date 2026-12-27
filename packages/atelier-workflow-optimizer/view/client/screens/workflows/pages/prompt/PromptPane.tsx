@@ -226,7 +226,7 @@ export function PromptPane({ api, target, on, wanted, covered = false, titles, l
   useEscape(ESCAPE.prompt, on && editing, () => { stop(); root.current?.querySelector<HTMLElement>('.wfp-edit')?.focus({ preventScroll: true }) })
   useEscape(ESCAPE.card, on && !!(selected || shown || lost || merging), close)
 
-  if (!view) return <div ref={root} className="wfp-prompt">{on && <div className="wfp-article" data-in="">{document_.readFailed ? <p role="alert">{text.promptUnread} <Button type="button" onClick={store.retry}>{text.retry}</Button></p> : <LoadingSkeleton label={text.prompt}/>}</div>}</div>
+  if (!view) return <div ref={root} className="wfp-prompt">{on && <div className="wfp-article" data-in=""><LoadingSkeleton label={text.prompt}/></div>}</div>
 
   const choose = (place: Place, choice: Choice | null, part: Unsent['part'] | null) => {
     if (place.kind !== 'span') pin(place)

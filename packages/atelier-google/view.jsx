@@ -1,7 +1,8 @@
+import { useConnectionRead } from '../../view-ui/connection-read'
 import viewCatalog from './messages.compiled.json'
 import { compiledMessages, getLocale, useLocale as useUiLocale } from '../../view-ui/catalog'
 const { t: uiText } = compiledMessages(viewCatalog)
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Button, Checkbox, Input } from '../../view-ui/Controls'
 import { ConnectionDetail, ConnectionList, RemoveConnection, useConnectionNav } from '../../view-ui/Connections'
@@ -147,7 +148,7 @@ function Fields({ data, projects, disabled, run, begin, link, onError }) {
       </SettingsSection>
       {projects.length > 0 && <SettingsSection title={uiText('可寄送日曆邀請的專案')}>
         {projects.map(p => (
-          <label key={p.id}>
+          <label key={p.id} data-append-key={p.id}>
             <Checkbox value={p.id} checked={projectIds.includes(p.id)} disabled={disabled}
               onChange={e => setProjects(e.target.checked ? [...projectIds, p.id] : projectIds.filter(k => k !== p.id))} />
             {p.name}
@@ -164,32 +165,10 @@ function Fields({ data, projects, disabled, run, begin, link, onError }) {
 
 function App() {
   useUiLocale()
-  const [data, setData] = useState(null), [error, setError] = useState(''), [pending, setPending] = useState(false)
-  const [unavailable, setUnavailable] = useState(false)
-  const latest = useRef(0), failures = useRef(0)
+  const [data, load] = useConnectionRead(() => call('list'))
+  const [error, setError] = useState('')
+  const [pending, setPending] = useState(false)
   const nav = useConnectionNav(data ? [...data.connections.map((c) => c.id), ...(data.pending ? [adding] : [])] : [])
-  async function load() {
-    const id = ++latest.current
-    try {
-      const next = await call('list')
-      if (id !== latest.current) return
-      failures.current = 0
-      setUnavailable(false)
-      setData((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next))
-    } catch {
-      if (id === latest.current && ++failures.current >= 2) setUnavailable(true)
-    }
-  }
-  useEffect(() => {
-    // Calls are refused until the host marks the view active, so the first read waits for that.
-    let active = false
-    const stop = globalThis.atelierView.onState((state) => {
-      if (state.active && !active) load()
-      active = state.active
-    })
-    const timer = setInterval(() => active && load(), 15000)
-    return () => (stop(), clearInterval(timer))
-  }, [])
   async function run(op, input) {
     setPending(true)
     setError('')
@@ -211,11 +190,8 @@ function App() {
     const result = await run('link', input)
     if (result?.id) nav.open(result.id)
   }
-  const notice = <>
-    {unavailable && <p role="alert">{uiText('無法讀取設定。')}</p>}
-    {error && <p role="alert">{error}</p>}
-  </>
-  if (!data) return unavailable ? notice : <LoadingSkeleton label={uiText("Google 帳號")} />
+  const notice = error && <p role="alert">{error}</p>
+  if (!data) return <LoadingSkeleton label={uiText("Google 帳號")} />
   if (nav.selected === adding && data.pending)
     return (
       <ConnectionDetail

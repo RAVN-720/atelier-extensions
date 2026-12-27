@@ -1,4 +1,5 @@
-import { useCallback, useMemo, useState } from 'react'
+import { readConfirmed, saveConfirmed, trackRead } from '../../view-ui/confirmed'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { message, useChannel } from './channel'
 
 type ResourceIdentity = { scope: object; key: string }
@@ -21,18 +22,34 @@ function remember(identity: ResourceIdentity | undefined, value: unknown) {
 export function useViewResource<T>(read: () => Promise<T>, active: boolean, revision?: number, identity?: ResourceIdentity) {
   const scope = identity?.scope, key = identity?.key
   const query = useMemo(() => ({ read, id: scope && key !== undefined ? { scope, key } : undefined }), [read, scope, key])
-  const [snapshot, setSnapshot] = useState<{ query: typeof query; value: T | null; error: string | null }>()
+  const [snapshot, setSnapshot] = useState<{ query: typeof query; value: T | null; error: string | null; live: boolean }>()
   const callbacks = useMemo(() => ({
-    read: query.read,
-    apply(value: T) { remember(query.id, value); setSnapshot({ query, value, error: null }) },
+    read: () => trackRead(query.read(), key?.split(':', 1)[0]),
+    apply(value: T) {
+      remember(query.id, value)
+      if (query.id) saveConfirmed(query.id.key, value)
+      setSnapshot(previous => previous?.query === query && previous.live && previous.error === null &&
+        JSON.stringify(previous.value) === JSON.stringify(value) ? previous : { query, value, error: null, live: true })
+    },
     fail(error: unknown) {
       setSnapshot(previous => ({
         query,
         value: previous?.query === query ? previous.value : remembered<T>(query.id),
+        live: previous?.query === query && previous.live,
         error: message(error)
       }))
     }
   }), [query])
+  useEffect(() => {
+    if (!active || !query.id || remembered(query.id) !== null) return
+    let disposed = false
+    void readConfirmed<T>(query.id.key).then(value => {
+      if (disposed || value == null || remembered(query.id) !== null) return
+      setSnapshot(previous => previous?.query === query && previous.value !== null ? previous :
+        { query, value, error: previous?.query === query ? previous.error : null, live: false })
+    })
+    return () => { disposed = true }
+  }, [active, query])
   const channel = useChannel(callbacks, active, revision)
   const refreshAfterWrite = useCallback(() => {
     channel.current?.invalidate()
@@ -40,5 +57,5 @@ export function useViewResource<T>(read: () => Promise<T>, active: boolean, revi
   }, [channel])
 
   const current = snapshot?.query === query ? snapshot : undefined
-  return { refreshAfterWrite, value: current?.value ?? (current ? null : remembered<T>(identity)), error: current?.error ?? null }
+  return { live: current?.live ?? false, refreshAfterWrite, value: current?.value ?? (current ? null : remembered<T>(identity)), error: current?.error ?? null }
 }

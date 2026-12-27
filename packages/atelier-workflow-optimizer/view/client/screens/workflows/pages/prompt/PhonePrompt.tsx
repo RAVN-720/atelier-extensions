@@ -62,7 +62,7 @@ export function PhonePrompt({ api, target, language: wanted, onLanguage, revisio
   useEffect(() => { if (merging && !draftBehind(prompt)) setMerging(null) })
   const stop = useCallback(() => { const typed = editor.current?.flush() ?? false; if (!typed) store.again(); setPage(null); return typed }, [store])
   useEscape(ESCAPE.prompt, editing, stop)
-  if (!view || !draft) return <div className="wfp-prompt wfp-phone-prompt">{prompt.readFailed ? <p role="alert">{text.promptUnread} <Button type="button" onClick={store.retry}>{text.retry}</Button></p> : <LoadingSkeleton label={text.prompt}/>}{children}</div>
+  if (!view || !draft) return <div className="wfp-prompt wfp-phone-prompt"><LoadingSkeleton label={text.prompt}/>{children}</div>
 
   const plan = planCount(view), problem = promptProblem(prompt, text), both = hasTranslation(view)
   const offer = editable && offersOptimize(prompt), behind = draftBehind(prompt)

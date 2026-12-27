@@ -16,7 +16,6 @@ import { answerable, hasDraftBody, GONE_PAGE, isCurrent, type DraftTarget, isLis
 import type { CanvasState, CanvasStore, CanvasView } from '../../canvas/canvas-store'
 import { useCanvas } from '../../canvas/useCanvas'
 import { useCanvasState } from '../../canvas/useCanvases'
-import { useSustained } from '../../../../../../../view-ui/useSustained'
 import { reducedMotion } from '../viewer-springs'
 import { CanvasPageRail } from './CanvasPageRail'
 import { CanvasRoundItem, CanvasRoundList, roundStats } from './CanvasRound'
@@ -61,11 +60,9 @@ function Viewer({ store, view, closing, parked }: { store: CanvasStore; view: Ca
   const canvases = useMemo(() => listed.every(canvas => (canvas.kind ?? 'canvas') === 'canvas') ? listed : listed.filter(canvas => (canvas.kind ?? 'canvas') === 'canvas'), [listed])
   const decision = useCanvasState(store, useCallback((state: CanvasState) => state.decision, []))
   const notice = useCanvasState(store, useCallback((state: CanvasState) => state.notice, []))
-  const failures = useCanvasState(store, useCallback((state: CanvasState) => state.failures, []))
   const sheetOpen = useCanvasState(store, useCallback((state: CanvasState) => !!state.sheet, []))
   // A recording ends in the composer it was started in: only its pages can be turned meanwhile.
   const voice = useCanvasState(store, selectVoice)
-  const stale = useSustained(failures >= 2, 1500)
   const [place, setPlace] = useState<Place>(() => ({ canvasId: view.canvasId, mode: 'pages', pageId: view.pageId, itemId: null }))
   const { detail: fresh, ops, drafts, error } = useCanvas(store, place.canvasId)
   const [drawing, setDrawing] = useState(false)
@@ -315,7 +312,7 @@ function Viewer({ store, view, closing, parked }: { store: CanvasStore; view: Ca
     </PageHeader>
     {menuOpen && <PhoneMenu>
       {items.length > 0 && <Pressable type="button" role="menuitem" onClick={() => { setMenuOpen(false); if (voice) return; leave(); setPlace({ ...place, mode: round ? 'pages' : 'round', itemId: null }) }}>{round ? msg`全部 ${pages.length} 頁` : msg`上一輪的意見 ${items.length}`}</Pressable>}
-      {tabs && canvases.map(canvas => <Pressable type="button" role="menuitem" key={canvas.id} aria-current={canvas.id === place.canvasId || undefined} onClick={() => openCanvas(canvas.id)}><CanvasIcon/>{canvas.title}<CountBadge count={canvas.counts.open}/></Pressable>)}
+      {tabs && canvases.map(canvas => <Pressable type="button" role="menuitem" key={canvas.id} data-append-key={canvas.id} aria-current={canvas.id === place.canvasId || undefined} onClick={() => openCanvas(canvas.id)}><CanvasIcon/>{canvas.title}<CountBadge count={canvas.counts.open}/></Pressable>)}
     </PhoneMenu>}
     {!detail ? <main className="cv-first" aria-busy={!error || undefined}>{error
       ? <p className="cv-failed" role="alert">{error}<Pressable type="button" className="cv-act" onClick={() => void store.refresh()}>{uiText("重試")}</Pressable></p>
@@ -356,7 +353,7 @@ function Viewer({ store, view, closing, parked }: { store: CanvasStore; view: Ca
         {round && <Pressable type="button" className="cv-pill" disabled={itemIndex >= items.length - 1} onClick={() => go(1)}>{uiText("下一項")}<ChevronRight size={17} aria-hidden="true"/></Pressable>}
       </footer>
         : <footer className="test-report-viewer-foot cv-foot">{stat}{choices}</footer>}
-    {(problem || stale) && <p className="cv-toast" role={problem ? 'alert' : 'status'}>{problem || uiText('暫時無法更新')}{notice && <Pressable type="button" className="cv-x" aria-label={uiText("關閉")} onClick={store.clearNotice}><X size={15} aria-hidden="true"/></Pressable>}</p>}
+    {problem && <p className="cv-toast" role="alert">{problem}{notice && <Pressable type="button" className="cv-x" aria-label={uiText("關閉")} onClick={store.clearNotice}><X size={15} aria-hidden="true"/></Pressable>}</p>}
     {phone && listOpen && detail && page && <PhoneSheet label={decisionsOpen ? uiText('決定紀錄') : uiText('這一頁的意見')} onClose={() => { setListOpen(false); setDecisionsOpen(false) }}>
       {decisionsOpen ? <CanvasDecisions store={store} detail={detail}/> : threadList}
       {!decisionsOpen && openThread && opening !== null

@@ -1,3 +1,5 @@
+import { readConfirmed, saveConfirmed, trackRead } from '../../view-ui/confirmed'
+import { useConnectionRead } from '../../view-ui/connection-read'
 import viewCatalog from './messages.compiled.json'
 import { compiledMessages, useLocale as useUiLocale } from '../../view-ui/catalog'
 const { msg, t: uiText } = compiledMessages(viewCatalog)
@@ -62,18 +64,29 @@ function ChannelPicker({ data, channel, onChange }) {
   const [kind, select] = useState('public')
   const [reading, setReading] = useState(false)
   const [failed, setFailed] = useState(false)
+  const revision = useRef(0)
   const page = pages[kind]
+  useEffect(() => () => {
+    void trackRead(Promise.resolve(), ['channels', data.id, kind])
+  }, [data.id, kind])
   async function load(nextKind, cursor = '') {
     if (reading) return
     select(nextKind)
     setReading(true)
     setFailed(false)
+    const scope = ['channels', data.id, nextKind]
+    const ticket = ++revision.current
+    if (!cursor && !pages[nextKind]) void readConfirmed(scope).then(value => {
+      if (value && revision.current === ticket) setPages(old => old[nextKind] ? old : { ...old, [nextKind]: value })
+    })
     try {
-      const result = await call('channels', { slot: data.id, privateChannels: nextKind === 'private', cursor })
+      const result = await trackRead(call('channels', { slot: data.id, privateChannels: nextKind === 'private', cursor }), scope)
       const options = [...(cursor ? pages[nextKind].options : []), ...result.options]
-      setPages({ ...pages, [nextKind]: { options: [...new Map(options.map(row => [row.id, row])).values()], cursor: result.cursor } })
-    } catch {
-      setFailed(true)
+      const fresh = { options: [...new Map(options.map(row => [row.id, row])).values()], cursor: result.cursor }
+      setPages(old => ({ ...old, [nextKind]: fresh }))
+      saveConfirmed(scope, { options: fresh.options })
+    } catch (error) {
+      setFailed(!!error?.definitive)
     } finally {
       setReading(false)
     }
@@ -84,7 +97,7 @@ function ChannelPicker({ data, channel, onChange }) {
       <Button disabled={reading} onClick={() => load('private')}>{uiText('私人頻道')}</Button>
       {page?.cursor && <Button disabled={reading} onClick={() => load(kind, page.cursor)}>{uiText('載入更多')}</Button>}
     </footer>
-    {reading && <small role="status">{uiText('正在讀取頻道…')}</small>}
+    {reading && !page && <small role="status">{uiText('正在讀取頻道…')}</small>}
     {failed && <small role="alert">{uiText('無法讀取頻道，請確認權杖權限或輸入頻道 ID。')}</small>}
     {page && <SelectField label={uiText('選擇頻道')} placeholder={uiText('選擇頻道')}
       value={page.options.some(row => row.id === channel) ? channel : ''} onChange={onChange}
@@ -304,7 +317,7 @@ function Connection({ data, run, report, busy, back, notice }) {
             {!channel && !adding && channels.length > 0 && (
               <ul role="list">
                 {channels.map((route) => (
-                  <li key={route.channel}>
+                  <li key={route.channel} data-append-key={route.channel}>
                     <Pressable data-part="connection-row" data-id={route.channel} onClick={() => edit(route.channel)}>
                       <span data-part="connection-row-text">
                         <strong># {route.channel}</strong>
@@ -326,61 +339,11 @@ function Connection({ data, run, report, busy, back, notice }) {
 
 function App() {
   useUiLocale()
-  const [data, show] = useState(null)
-  const [warning, warn] = useState('')
+  const [data, load] = useConnectionRead(() => call('list', {}))
   const [notice, report] = useState('')
   const [busy, lock] = useState(false)
   const nav = useConnectionNav(data ? data.connections.map((c) => c.id) : [])
-  const refresh = useRef(() => {})
   const writing = useRef(false)
-  useEffect(() => {
-    let active = false,
-      reading = false,
-      pending = false,
-      failures = 0,
-      closed = false,
-      last = ''
-    const read = async () => {
-      if (!active || closed) return
-      if (reading) {
-        pending = true
-        return
-      }
-      reading = true
-      try {
-        const value = await call('list', {})
-        if (closed) return
-        failures = 0
-        warn('')
-        const text = JSON.stringify(value)
-        if (text !== last) {
-          last = text
-          show(value)
-        }
-      } catch {
-        // Offline means repeated failure, not one slow read.
-        if (!closed && (!last || ++failures >= 2)) warn(uiText('目前無法讀取 Slack 同步設定。'))
-      } finally {
-        reading = false
-        if (pending) {
-          pending = false
-          read()
-        }
-      }
-    }
-    refresh.current = read
-    const off = globalThis.atelierView.onState((state) => {
-      const opened = state.active && !active
-      active = state.active
-      if (opened) read()
-    })
-    const timer = setInterval(read, 15000)
-    return () => {
-      closed = true
-      off?.()
-      clearInterval(timer)
-    }
-  }, [])
   async function run(method, input, after) {
     if (writing.current) return
     writing.current = true
@@ -396,11 +359,11 @@ function App() {
       clearTimeout(timer)
       writing.current = false
       lock(false)
-      refresh.current()
+      load()
     }
   }
-  if (!data) return warning ? <p role="alert">{warning}</p> : <LoadingSkeleton label="Slack" />
-  const alert = (warning || notice) && <p role="alert">{warning || notice}</p>
+  if (!data) return <LoadingSkeleton label="Slack" />
+  const alert = notice && <p role="alert">{notice}</p>
   const current = data.connections.find((c) => c.id === nav.selected)
   if (current)
     return (

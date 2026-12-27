@@ -1,3 +1,4 @@
+import { readConfirmed, saveConfirmed, trackRead } from '../../view-ui/confirmed'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowLeft, Folder, MessageSquarePlus, MessagesSquare, BookOpen, ExternalLink, X, ArrowUp, ArrowDown, PenLine, Plus, Ellipsis, Pause, Trash2 } from 'lucide-react'
 import { PromptEditor, PromptDocumentEditor, documentText, openDocument } from '@atelier/prompt-editor'
@@ -203,18 +204,23 @@ function ProjectVoice({ call, project, select, close, selector, Modal, openTask 
   async function read() {
     const at = ++generation.current
     try {
-      const next = await call('voice', { projectId, guideId:draft.current?.guideId ?? 'default' })
+      const guideId = draft.current?.guideId ?? 'default'
+      const next = await trackRead(call('voice', { projectId, guideId }), 'voice')
       if (at !== generation.current) return
+      saveConfirmed(['voice', projectId, guideId], next)
       stale('')
       if (dirty.current || pending.current || acting.current || editor.current?.focused()) {
         if (draft.current && JSON.stringify(next.learning) !== JSON.stringify(draft.current.learning)) update({ ...draft.current, learning: next.learning })
       } else if (JSON.stringify(next) !== JSON.stringify(draft.current)) update(next)
-    } catch (e) { if (at === generation.current) stale(message(e)) }
+    } catch (e) { if (at === generation.current && e?.definitive) stale(message(e)) }
   }
   useEffect(() => {
+    void readConfirmed(['voice',projectId,'default']).then(value => {
+      if (value && !draft.current && !dirty.current && generation.current === 1) update(value)
+    })
     void read()
     const refresh = () => { if (!document.hidden) void read() }
-    const timer = setInterval(() => { if (draft.current?.learning?.status === 'pending') refresh() }, 4000)
+    const timer = setInterval(() => { if (!draft.current || draft.current.learning?.status === 'pending') refresh() }, 4000)
     document.addEventListener('visibilitychange', refresh)
     return () => { clearInterval(timer); generation.current++; document.removeEventListener('visibilitychange', refresh) }
   }, [])
@@ -340,8 +346,15 @@ function ProjectVoice({ call, project, select, close, selector, Modal, openTask 
 
 export function Voice({ call, initial, close, ...props }) {
   const [projects, set] = useState(), [id, select] = useState(initial), [error, warn] = useState('')
-  const read = () => call('voiceProjects').then(set).catch(e => warn(message(e)))
-  useEffect(() => { void read() }, [])
+  const read = () => trackRead(call('voiceProjects'), 'voiceProjects').then(value => {
+    set(value); saveConfirmed('voiceProjects', value); warn('')
+  }).catch(e => { if (e?.definitive) warn(message(e)) })
+  useEffect(() => {
+    void readConfirmed('voiceProjects').then(saved => { if (saved) set(old => old ?? saved) })
+    void read()
+    const timer = setInterval(() => { if (!document.hidden) void read() }, 30000)
+    return () => clearInterval(timer)
+  }, [])
   const project = projects?.find(p => p.id === id) || projects?.[0]
   return <div className="outbox voice" data-part="outbox-voice">
     {!project ? <>

@@ -9,7 +9,6 @@ import { LoadingSkeleton } from '../../../view-ui/LoadingSkeleton'
 import { AccountName, AccountSelect, accountChoices, accountLabel, accountStyle, type AccountLabel, type ProviderAccountList } from './accounts'
 import type { ViewBridge } from '../../../view-ui/bridge'
 import type { UsageAccount, UsageRankEntry, UsageRanking as Ranking, UsageRankKind } from '@atelier-shared/contracts/system'
-import { useSustainedText } from '../../../view-ui/useSustainedText'
 import { useViewResource } from '../../../tools/view-reads/resource'
 import './usage-ranking.css'
 
@@ -48,29 +47,26 @@ export function UsageRanking({ view, active, revision, list, openTask, openChat 
   if (value) last.current = value
   else if (error) last.current = null
   const ranking = value ?? last.current
-  const shownError = useSustainedText(ranking ? error : null)
   const label = useCallback((id: string) => accountLabel(list, id), [list])
   // Largest first; what no account was recorded for comes last.
   const accountRows = [...ranking?.allAccounts ?? ranking?.accounts ?? []].sort((a, b) => Number(a.account === 'unknown') - Number(b.account === 'unknown') || b.weightedTokens - a.weightedTokens)
   const entries = ranking?.entries.filter(entry => kind === 'all' || entry.kind === kind) ?? []
   const open = (entry: UsageRankEntry) => entry.kind === 'task' ? openTask(entry.id) : openChat(entry.id)
-  return <section className="mobile-stack usage-ranking" aria-label={uiText("用量排行")} aria-busy={!ranking && !error}>
+  return <section className="mobile-stack usage-ranking" data-append-scope={JSON.stringify([days, account, kind])} aria-label={uiText("用量排行")} aria-busy={!ranking}>
     <div className="usage-ranking-controls">
       <h2 className="section-label"><ChartBar size={17} aria-hidden="true"/>{uiText("用量排行")}</h2>
       <div className="usage-ranking-segment" role="group" aria-label={uiText("時間範圍")}>{WINDOWS.map(window => <Button key={window.days} type="button" aria-pressed={days === window.days} onClick={() => setDays(window.days)}>{window.label}</Button>)}</div>
       <AccountSelect label={uiText("帳號")} value={account} onChange={value => setAccount(value as UsageAccount | 'all')} options={[{ value: 'all', label: uiText('全部帳號') }, ...accountChoices(list)]}/>
     </div>
-    {!ranking && error && <p className="mobile-error" role="alert">{uiText("讀不到用量：")}{error}</p>}
-    {!ranking && !error && <LoadingSkeleton label={uiText("用量排行")}/>}
+    {!ranking && <LoadingSkeleton label={uiText("用量排行")}/>}
     {ranking && <>
-      {shownError && <p className="mobile-error" role="alert">{uiText("最新用量讀取失敗，顯示的是上次結果：")}{shownError}</p>}
-      {accountRows.length > 1 && <List className="usage-ranking-accounts" aria-label={uiText("各帳號用量")}>{accountRows.map(row => <ListItem key={row.account} style={accountStyle(label(row.account).color)}>
+      {accountRows.length > 1 && <List className="usage-ranking-accounts" aria-label={uiText("各帳號用量")}>{accountRows.map(row => <ListItem data-append-key={row.account} key={row.account} style={accountStyle(label(row.account).color)}>
         <AccountName {...label(row.account)}/><meter min={0} max={100} value={row.share} aria-label={msg`${label(row.account).name} 佔 ${row.share}%`}/><strong>{formatTokens(row.weightedTokens)}</strong><small>{row.share}%</small>
       </ListItem>)}</List>}
       <div className="usage-ranking-segment" role="group" aria-label={uiText("類別")}>{KINDS.map(option => <Button key={option.id} type="button" aria-pressed={kind === option.id} onClick={() => setKind(option.id)}>{option.label}</Button>)}</div>
       {entries.length === 0
         ? <EmptyState className="empty">{uiText("這段時間沒有")}{kind === 'all' ? '' : KINDS.find(option => option.id === kind)!.label}{uiText("用量紀錄。")}</EmptyState>
-        : <List ordered className="usage-ranking-list" aria-label={uiText("用量排行清單")}>{entries.map((entry, index) => <ListItem key={`${entry.kind}:${entry.id}`}>
+        : <List ordered className="usage-ranking-list" aria-label={uiText("用量排行清單")}>{entries.map((entry, index) => <ListItem data-append-key={`${entry.kind}:${entry.id}`} key={`${entry.kind}:${entry.id}`}>
           <UsageRow entry={entry} rank={index + 1} label={label} onOpen={entry.openable ? () => open(entry) : undefined}/>
         </ListItem>)}</List>}
       <p className="page-subtitle usage-ranking-note">{uiText("依加權 token 排序。快取輸入 ×0.1，輸出依 Codex ×8、Claude ×5 計算。標示「估算」的紀錄缺少快取資料，數字偏高。")}</p>

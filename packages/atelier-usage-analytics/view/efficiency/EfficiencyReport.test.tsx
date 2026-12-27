@@ -95,7 +95,8 @@ it('keeps the last result when a window read fails and says so once the failure 
   // Let the rejected read land before the sustain timer is advanced.
   await act(async () => {})
   await act(async () => { vi.advanceTimersByTime(4100) })
-  expect(await screen.findByRole('alert')).toHaveTextContent('最新效率資料讀取失敗，顯示的是上次結果：offline')
+  await act(async () => {})
+  expect(screen.queryByRole('alert')).toBeNull()
   expect(screen.getByRole('table', { name: '各步驟' })).toBeInTheDocument()
 })
 

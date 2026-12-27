@@ -1,3 +1,5 @@
+import { readConfirmed, saveConfirmed, trackRead } from '../../view-ui/confirmed'
+import { useConnectionRead } from '../../view-ui/connection-read'
 import viewCatalog from './messages.compiled.json'
 import { compiledMessages, getLocale, useLocale as useUiLocale } from '../../view-ui/catalog'
 const { t: uiText } = compiledMessages(viewCatalog)
@@ -108,7 +110,7 @@ function loadTalk(ref) {
   const key = talkKey(ref)
   if (talkReads.has(key)) return talkReads.get(key)
   setTalk(key, { loading: true })
-  const read = call('conversation', { origin: ref.origin, id: ref.id })
+  const read = trackRead(call('conversation', { origin: ref.origin, id: ref.id }), 'conversation')
     .then(data => setTalk(key, { data: mergeTalk(talks.get(key)?.data, data), error: null, failures: 0, loading: false }),
       error => setTalk(key, { error, failures: (talks.get(key)?.failures || 0) + 1, loading: false }))
     .finally(() => talkReads.delete(key))
@@ -258,14 +260,14 @@ function savePreview(threads, data) {
     tasks:t.tasks.slice(0,1).map(({state}) => ({state})), messages:[],
     drafts:t.drafts.filter(d => d.state === 'scheduled').slice(0,1).map(({state,sendAt}) => ({state,sendAt}))
   }))
-  const raw = JSON.stringify({ previews, canSkip:data.canSkip, canIgnore:data.canIgnore })
+  const summary = { previews, canSkip:data.canSkip, canIgnore:data.canIgnore }
+  if (bridge.saveConfirmed) return saveConfirmed(previewKey, summary)
+  const raw = JSON.stringify(summary)
   bridge.setDrafts?.({[previewKey]:raw.length <= 512000 ? raw : null})?.catch(() => {})
 }
 
 async function restorePreview() {
-  const raw = (await bridge.getDrafts?.())?.[previewKey]
-  if (!raw) return
-  const value = JSON.parse(raw)
+  const value = bridge.readConfirmed ? await readConfirmed(previewKey) : JSON.parse((await bridge.getDrafts?.())?.[previewKey] || 'null')
   if (!Array.isArray(value?.previews) || !value.previews.every(t => typeof t?.id === 'string' &&
     typeof t.project === 'string' && typeof t.preview === 'string' && Array.isArray(t.tasks) &&
     (t.state !== 'working' || t.tasks[0]) && Array.isArray(t.drafts) && Array.isArray(t.messages))) return
@@ -585,9 +587,15 @@ function Conversation({ talk: ref, zone, known, connections }) {
   const all = useTalks()
   const key = talkKey(ref), entry = all.get(key)
   const [expanded, expand] = useState(false)
-  useEffect(() => { loadTalk(ref) }, [key])
+  useEffect(() => {
+    loadTalk(ref)
+    const timer = setInterval(() => {
+      if (!document.hidden && talks.get(key)?.error && !needsAccount(talks.get(key).error)) loadTalk(ref)
+    }, 6000)
+    return () => clearInterval(timer)
+  }, [key])
   if (!entry?.data) {
-    if (entry?.error && !entry.loading) return needsAccount(entry.error)
+    if (entry?.error && !entry.loading && (entry.error.definitive || needsAccount(entry.error) || !bridge.trackRead)) return needsAccount(entry.error)
       ? <div className="line talk-note" role="status" data-part="conversation-missing">{failure(entry.error)}<Button onClick={connections}>{uiText("直接送出設定")}</Button></div>
       : <div className="line warning" role="alert" data-part="conversation-error">{failure(entry.error)}<Button onClick={() => loadTalk(ref)}>{uiText("重試")}</Button></div>
     return <LoadingSkeleton label={uiText("對話")}/>
@@ -603,7 +611,7 @@ function Conversation({ talk: ref, zone, known, connections }) {
   if (expanded) start = head
   const hidden = start - head
   const name = m => m.mine ? uiText('我') : m.bot || people[m.user] || uiText('Slack 成員')
-  const line = m => <div key={m.ts} className={'msg talk-msg' + (m.mine ? ' mine' : '')} data-part="conversation-message" data-mine={m.mine || undefined} data-target={m.ts === talk.target || undefined}>
+  const line = m => <div key={m.ts} data-append-key={m.ts} className={'msg talk-msg' + (m.mine ? ' mine' : '')} data-part="conversation-message" data-mine={m.mine || undefined} data-target={m.ts === talk.target || undefined}>
     <span className="avatar" aria-hidden="true">{[...name(m)][0]}</span>
     <div><div className="line"><strong>{name(m)}</strong><small>{hm(Number(m.ts) * 1000, zone)}</small>
       {m.edited && <small>{uiText("已編輯")}</small>}{m.ts === talk.target && <small className="talk-target">{uiText("回覆這則")}</small>}</div>
@@ -621,7 +629,7 @@ function Conversation({ talk: ref, zone, known, connections }) {
       {start + i === upto + 1 && <small className="talk-divider">{uiText("之後的訊息")}</small>}
       {line(m)}
     </Fragment>)}
-    {entry.failures >= 2 && <div className="line warning" role="alert">{failure(entry.error)}<Button onClick={() => loadTalk(ref)}>{uiText("重試")}</Button></div>}
+    {entry.error?.definitive && <div className="line warning" role="alert">{failure(entry.error)}<Button onClick={() => loadTalk(ref)}>{uiText("重試")}</Button></div>}
   </section>
 }
 
@@ -648,7 +656,7 @@ function Thread({ t, tab, zone, learning, skip, ignore, back, known, connections
     {(t.talk || working.length > 0 || contexts.length > 0 || sent.length > 0) && <div className="timeline">
       {t.talk && <Conversation talk={t.talk} zone={zone} known={known} connections={connections}/>}
       {contexts.map(d => <blockquote key={d.key}>{d.recipient && <strong>{d.recipient}</strong>}{d.context}</blockquote>)}
-      {working.map(m => <blockquote key={m.id}><strong>{m.author}<small>{hm(m.postedAt, zone)}</small></strong>{m.text}</blockquote>)}
+      {working.map(m => <blockquote key={m.id} data-append-key={m.id}><strong>{m.author}<small>{hm(m.postedAt, zone)}</small></strong>{m.text}</blockquote>)}
       {sent.map(d => <Draft key={d.key} d={d} zone={zone} {...rest}/>)}
     </div>}
     {open.map(d => <Draft key={d.key} d={d} zone={zone} rule={rule(d)} {...rest}/>)}
@@ -717,7 +725,7 @@ function useQueue() {
     }
     const stop = bridge.onState(state => {
       setMobile(state.params?.mode === "mobile")
-      if (state.active && state.params?.mode === 'mobile' && !restored) {
+      if (state.active && (bridge.readConfirmed || state.params?.mode === 'mobile') && !restored) {
         restored = true
         restorePreview().then(value => {
           if (active && value) setData(old => old ?? value)
@@ -797,11 +805,10 @@ function Account({ account, project, disabled, connect, onError }) {
 
 function Connections({ close }) {
   useUiLocale()
-  const [data, setData] = useState(null), [problem, warn] = useState('')
+  const [data, load] = useConnectionRead(() => call('connections'))
+  const [problem, warn] = useState('')
   const [projectId, setProject] = useState(''), [service, setService] = useState(''), [domain, setDomain] = useState('')
   const [busy, lock] = useState(false)
-  async function load() { setData(await call('connections')) }
-  useEffect(() => { load().catch(() => warn(uiText('無法讀取連線。'))) }, [])
   async function connect(input) {
     warn(''); lock(true)
     try {
@@ -855,13 +862,19 @@ function IgnoreRules({ target, close, changed }) {
   const messageId = target?.messageId
   useEffect(() => {
     let disposed = false
+    const key = ['ignore', messageId]
+    void readConfirmed(key).then(saved => {
+      if (!disposed && saved) setRows(old => old ?? saved)
+    })
     const result = messageId ? call('ignoreOptions', { messageId }) : call('ignored')
-    result.then(value => {
+    const timer = setInterval(() => { if (!disposed && !document.hidden) retry(n => n + 1) }, 30000)
+    trackRead(result, 'ignore').then(value => {
       if (disposed) return
+      saveConfirmed(key, value)
       setRows(value)
       warn('')
-    }, e => { if (!disposed) warn(failure(e)) })
-    return () => { disposed = true }
+    }, e => { if (!disposed && e?.definitive) warn(failure(e)) })
+    return () => { disposed = true; clearInterval(timer) }
   }, [messageId, attempt])
   async function apply(rule) {
     if (!rule || pending.current) return
@@ -902,7 +915,7 @@ function IgnoreRules({ target, close, changed }) {
         </footer>
       </> : <>
         <p>{uiText('取消忽略後會恢復同步新訊息。既有任務不受影響。')}</p>
-        {rows.map(rule => <section className="line" key={rule.id}>
+        {rows.map(rule => <section className="line" key={rule.id} data-append-key={rule.id}>
           <div><small>{rule.project} · {rule.service}</small><p>{rule.label}</p></div>
           <Button className="end" disabled={busy} aria-label={uiText('取消忽略') + ' ' + rule.label} onClick={() => apply(rule)}>{uiText('取消忽略')}</Button>
         </section>)}
@@ -930,7 +943,7 @@ function Learning({ data, read, close }) {
     <div className="learning" data-part="dm-learning">
       <p>{uiText("各工作區分開計算。開啟後，同類原稿連續 3 次直接送出，第 4 次起可自動核准下列短回覆或指定任務的連結通知，60 秒後核對來源再執行。可在「已排程」取消。")}</p>
       <small>{uiText("短回覆限一小時內的有效來源，簡報自建稿起算，批次核准同類只算一次。修改、排程或取消會重算該類次數。需要決策、含敏感內容或附件的草稿仍需本人核准。")}</small>
-      {(data.learning || []).map(rule => <section key={rule.projectId + ':' + rule.workspace}>
+      {(data.learning || []).map(rule => <section data-append-key={rule.projectId + rule.workspace} key={rule.projectId + ':' + rule.workspace}>
         <h3>{data.items.find(x => x.projectId === rule.projectId)?.project || rule.projectId}</h3>
         <small>{rule.workspace.replace(':notify:', uiText(' → 任務 '))}</small>
         {Object.entries(rule.streaks).filter(([k]) => k !== 'availability' || !rule.workspace.includes(':')).map(([key, n]) => <div key={key} className="line">
@@ -1012,7 +1025,7 @@ function Inbox() {
     })
   }
   useEffect(() => {
-    if (mobile && data && !data.previews && !edits.size && !coreBodies.size && !data.requests?.failed.length) {
+    if ((mobile || bridge.saveConfirmed) && data && !data.previews && !edits.size && !coreBodies.size && !data.requests?.failed.length) {
       savePreview(threads, data)
     }
   }, [mobile, data, edits, coreBodies])

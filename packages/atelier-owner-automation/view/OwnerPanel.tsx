@@ -1,3 +1,4 @@
+import { readConfirmed, saveConfirmed, trackRead } from '../../../view-ui/confirmed'
 import viewCatalog from '../messages.compiled.json'
 import { compiledMessages, getLocale, useLocale as useUiLocale } from '../../../view-ui/catalog'
 const { msg, t: uiText } = compiledMessages(viewCatalog)
@@ -7,7 +8,6 @@ import { useEffect, useRef, useState } from 'react'
 import { Bot, MessageSquare, CircleCheck, CircleHelp, CircleMinus, Clock, TrendingDown } from 'lucide-react'
 import { LoadingSkeleton } from '../../../view-ui/LoadingSkeleton'
 import { pollInForeground } from '../../../view-ui/reads'
-import { useSustainedText } from '../../../view-ui/useSustained'
 import type { OwnerBet, OwnerBetTarget, OwnerRate, OwnerStatus } from '@atelier-shared/contracts/atelier-owner'
 import panel from './panel.json'
 
@@ -67,22 +67,29 @@ const message = (e: unknown) => e instanceof Error ? e.message : String(e)
 export function OwnerPanel({ owner, disabled, revision, onOpenChat }: { owner: OwnerAPI; disabled: boolean; revision: number; onOpenChat?: (conversationId: string) => void }) {
   useUiLocale()
   const [status, setStatus] = useState<OwnerStatus | null>(null)
-  const [settled, setSettled] = useState(false), [error, setError] = useState('')
+  const [settled, setSettled] = useState(false)
   const [opening, setOpening] = useState(false), [openError, setOpenError] = useState('')
   const mounted = useRef(false)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  useEffect(() => {
+    let disposed = false
+    void readConfirmed<OwnerStatus>('owner.status').then(value => {
+      if (!disposed && isOwnerStatus(value)) setStatus(old => old ?? value)
+    })
+    return () => { disposed = true }
+  }, [owner])
   useEffect(() => pollInForeground({ read: async signal => {
     try {
-      const value = await owner.status()
+      const value = await trackRead(owner.status(), 'owner.status')
       if (!signal.aborted) {
-        if (isOwnerStatus(value)) { setStatus(value); setError('') } else setError(uiText('主機回傳的 Owner 狀態格式無法辨識'))
+        if (isOwnerStatus(value)) { setStatus(value); saveConfirmed('owner.status', value) }
         setSettled(true)
       }
-    } catch (e) { if (!signal.aborted) { setError(message(e)); setSettled(true) } }
+    } catch (e) {
+      if (!signal.aborted && e && typeof e === 'object' && 'definitive' in e && e.definitive) setSettled(true)
+    }
     return 15000
   } }), [owner, revision])
-  // Stale only once a confirmed status exists and the failure persists.
-  const staleError = useSustainedText(status ? error : '', 4000)
   async function openChat() {
     if (opening || disabled) return
     setOpening(true); setOpenError('')
@@ -100,7 +107,6 @@ export function OwnerPanel({ owner, disabled, revision, onOpenChat }: { owner: O
       <p className="page-subtitle">{uiText("目標：KPI 持續提升")}</p>
     </PageHeader>
     {openError && <p role="alert">{openError}</p>}
-    {staleError && <p role="status" className="owner-note">{uiText("Owner 狀態暫時無法讀取：")}{staleError}{uiText("。以下是上次讀到的內容。")}</p>}
     {settings.enabled ? <List className="owner-facts" aria-label={uiText("Owner 狀態")}>
       <ListItem><span>{uiText("今日喚醒")}</span><strong>{status.wakesToday}/{settings.maxDailyWakes}</strong></ListItem>
       <ListItem><span>{uiText("上次喚醒")}</span><strong>{lastWake ? `${ownerDateTime(lastWake.at)} · ${label(panel.reasons, lastWake.reason)}${lastWake.outcome === 'sent' ? '' : ` · ${label(panel.outcomes, lastWake.outcome)}`}` : uiText('尚未喚醒')}</strong></ListItem>
@@ -124,7 +130,7 @@ function OwnerBetRow({ bet }: { bet: OwnerBet }) {
   const verdict = measurement ? panel.verdicts[measurement.verdict] : undefined
   const Icon = verdict && icons[verdict.icon as keyof typeof icons]
   const counter = Object.hasOwn(panel.targets, bet.counter) ? uiText(panel.targets[bet.counter].label) : bet.counter
-  return <ListItem className="owner-bet" aria-label={msg`改善項目：${bet.title}`}>
+  return <ListItem data-append-key={bet.id} className="owner-bet" aria-label={msg`改善項目：${bet.title}`}>
     <div className="owner-bet-head">
       <span className="owner-bet-title">{bet.title}</span>
       {verdict && Icon && <span className="owner-verdict" data-tone={verdict.tone}><Icon size={14} aria-hidden="true"/>{uiText(verdict.label)}</span>}

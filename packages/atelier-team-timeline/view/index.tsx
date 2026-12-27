@@ -1,3 +1,4 @@
+import { readConfirmed, saveConfirmed, trackRead } from '../../../view-ui/confirmed'
 import viewCatalog from '../messages.compiled.json'
 import { compiledMessages, useLocale as useUiLocale } from '../../../view-ui/catalog'
 const { t: uiText } = compiledMessages(viewCatalog)
@@ -26,22 +27,26 @@ export function App({ host }: { host: Host }) {
   const [error, setError] = useState('')
   const [attempt, retry] = useState(0)
   useEffect(() => {
-    let active = false, disposed = false, busy = false, failures = 0, confirmed = Boolean(data)
+    let active = false, disposed = false, busy = false, failures = 0
     let timer: ReturnType<typeof setTimeout>
+    void readConfirmed<Snapshot>('timeline').then(saved => {
+      if (!disposed && saved) setData(current => current ?? saved)
+    })
     async function read() {
       if (!active || busy || disposed) return
       busy = true
       try {
-        const next = await host.call('atelier-team-timeline.read')
+        const next = await trackRead(host.call('atelier-team-timeline.read'), 'timeline')
         if (disposed) return
         setData(old => JSON.stringify(old) === JSON.stringify(next) ? old : next)
-        confirmed = true
+        saveConfirmed('timeline', next)
         failures = 0
         setError('')
       } catch (e) {
         if (disposed) return
         const message = e instanceof Error && e.message.startsWith('團隊時間軸') ? e.message : uiText('無法更新 Asana 資料。')
-        if (++failures >= 2 || !confirmed) setError(message)
+        failures++
+        if ((e as { definitive?: boolean })?.definitive) setError(message)
       } finally {
         busy = false
         if (active && !disposed) timer = setTimeout(read, failures ? 30000 : 300000)

@@ -13,7 +13,7 @@ import { errorText, FirstRead, Notice } from './settings-parts'
 export function QuotaReminders({ client }: { client: Pick<ExternalViewBridge, 'call'> }) {
   useUiLocale()
   const read = useCallback(() => client.call('system.quotaSettings') as Promise<QuotaSettings>, [client])
-  const { value, error, refresh, commit } = useRefreshResource(read, true, client)
+  const { value, commit } = useRefreshResource(read, true, client)
   const [failed, setFailed] = useState<{ reason: string; retry: () => void } | null>(null)
   const sending = useRef(Promise.resolve())
   const [pending, setPending] = useState<Partial<QuotaSettings>>({})
@@ -29,7 +29,7 @@ export function QuotaReminders({ client }: { client: Pick<ExternalViewBridge, 'c
       finally { setPending(current => Object.fromEntries(Object.entries(current).filter(([key, item]) => patch[key as keyof QuotaSettings] !== item))) }
     })
   }
-  if (!value) return error ? <Notice tone="bad" onRetry={refresh}>{msg`讀不到額度提醒：${error}`}</Notice> : <FirstRead label={uiText("額度提醒")}/>
+  if (!value) return <FirstRead label={uiText("額度提醒")}/>
   return <>
     {failed && <Notice tone="bad" onRetry={failed.retry}>{msg`額度提醒沒有存到：${failed.reason}`}</Notice>}
     <QuotaProperties value={{ ...value, ...pending }} save={save}/>

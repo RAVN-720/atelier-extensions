@@ -747,7 +747,8 @@ test('Calendar keeps an event draft during refresh and validates times across la
   await refresh()
   assert.equal(w.document.querySelector('[role=alert]'), null)
   await refresh()
-  assert.match(w.document.querySelector('[role=alert]').textContent, /無法讀取/)
+  assert.equal(w.document.querySelector('[role=alert]'), null)
+  assert.equal(w.document.querySelector('form input'), title)
   offline = false
   await refresh()
   assert.equal(w.document.querySelector('[role=alert]'), null)

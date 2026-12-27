@@ -95,3 +95,8 @@ body { margin: 0; font: var(--text-md)/1.5 var(--font-reading); color: var(--ink
 @media (max-width: 480px) {
   .usage-analytics-panel > section, .efficiency-report { padding: 14px 12px; gap: 12px; }
 }
+
+@media (pointer: coarse) {
+  .usage-ranking-segment .btn { min-height: var(--touch-target); min-width: var(--touch-target); }
+  .usage-ranking-controls .analytics-account-field { max-width: 100%; }
+}

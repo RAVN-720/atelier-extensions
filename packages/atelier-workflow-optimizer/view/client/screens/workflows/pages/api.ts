@@ -7,6 +7,7 @@ type Input<K extends keyof WorkflowPromptAPI> = Without<Parameters<WorkflowPromp
 export interface WorkflowPagesAPI {
   /** Which host this is: what waits on this device waits for it. */
   url: string
+  locales?: readonly string[]
   overview: (workflowId: string) => Promise<WorkflowPromptOverview>
   listSkills: (workflowId: string) => Promise<StepSkill[]>
   bindSkill: (input: Without<Parameters<SkillAPI['bind']>[0]>, requestId?: string) => Promise<WorkflowPromptOverview>

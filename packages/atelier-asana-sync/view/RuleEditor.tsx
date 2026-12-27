@@ -1,3 +1,4 @@
+import { readConfirmed, saveConfirmed, trackRead } from '../../../view-ui/confirmed'
 import viewCatalog from '../messages.compiled.json'
 import { compiledMessages, useLocale as useUiLocale } from '../../../view-ui/catalog'
 const { msg, t: uiText } = compiledMessages(viewCatalog)
@@ -24,13 +25,38 @@ function useOptions(sync: AsanaSync, key: string, input: Record<string, unknown>
   inputRef.current = input
   const load = useCallback(() => {
     const ticket = ++sequence.current
-    setState(current => ({ ...current, error: null, loading: true }))
-    sync.read<Options>('options', inputRef.current).then(
-      value => { if (ticket === sequence.current) setState({ key, value, error: null, loading: false }) },
-      error => { if (ticket === sequence.current) setState(current => ({ ...current, error: message(error), loading: false })) }
+    const scope = ['options', inputRef.current]
+    setState(current => ({ ...current, error: null, loading: current.key !== key || !current.value }))
+    void readConfirmed<Options>(scope).then(value => {
+      if (value && ticket === sequence.current) {
+        setState(current => current.key === key && current.value ? current : { key, value, error: null, loading: false })
+      }
+    })
+    return trackRead(sync.read<Options>('options', inputRef.current), scope).then(
+      value => {
+        if (ticket !== sequence.current) return
+        sequence.current++
+        saveConfirmed(scope, value)
+        setState({ key, value, error: null, loading: false })
+      },
+      error => {
+        if (ticket !== sequence.current) return
+        if (error?.definitive) setState(current => ({ ...current, error: message(error), loading: false }))
+        else return true
+      }
     )
   }, [sync.read, key])
-  useEffect(() => { if (enabled) load() }, [load, enabled])
+  useEffect(() => {
+    if (!enabled) return
+    const scope = ['options', inputRef.current]
+    let timer: ReturnType<typeof setTimeout>
+    let disposed = false
+    const refresh = () => { void load().then(retry => {
+      if (retry && !disposed) timer = setTimeout(refresh, 5000)
+    }) }
+    refresh()
+    return () => { disposed = true; sequence.current++; clearTimeout(timer); void trackRead(Promise.resolve(), scope) }
+  }, [load, enabled])
   return { ...state, retry: load }
 }
 
@@ -131,7 +157,7 @@ export function RuleEditor({ sync, account, saved, draft, isNew, dirty, title, n
       <p className="preview-total" role="status">{preview.result.total} {uiText("張符合匯入條件")}</p>
       <PreviewCounts preview={preview.result}/>
       <List className="preview-list">
-        {preview.result.tasks.map(task => <ListItem className="preview-item" key={task.gid}>
+        {preview.result.tasks.map(task => <ListItem className="preview-item" key={task.gid} data-append-key={task.gid}>
           <span>{task.name || uiText('（沒有標題）')}{task.assignee && <small>{task.assignee}</small>}</span>
           <small>{previewStatus(task.status, task.section, task.owner)}</small>
         </ListItem>)}

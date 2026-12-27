@@ -49,3 +49,10 @@ button, textarea, input { font: inherit; }
   #root .wfp-phone-score .wfp-dimensions div { grid-template-columns: 1fr 26px; }
   #root .wfp-phone-score .wfp-dimensions i { display: none; }
 }
+
+@media (max-width: 420px) {
+  #root .wfp-phone-tools > div, #root .wfp-phone-foot > div { flex-wrap: wrap; }
+  #root .wfp-phone-prompt :is(.wfp-language, .wfp-dimensions) { min-width: 0; max-width: 100%; }
+  #root .wfp-phone-prompt .wfp-language button { white-space: normal; overflow-wrap: anywhere; }
+  #root .wfp-phone-foot { max-height: 45dvh; overflow-y: auto; }
+}

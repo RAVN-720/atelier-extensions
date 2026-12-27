@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useConnectionRead } from '../../view-ui/connection-read'
+import { useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ConnectionList, ConnectionDetail, RemoveConnection, syncTime, useConnectionNav } from '../../view-ui/Connections'
 import { CredentialButton } from '../../view-ui/CredentialButton'
@@ -7,7 +8,6 @@ import { SettingRow } from '../../view-ui/Layout'
 import { SettingsSection } from '../../view-ui/Settings'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
 import { SelectField } from '../../view-ui/SelectField'
-import { createRefreshChannel } from '../../view-ui/reads'
 import { compiledMessages, useLocale } from '../../view-ui/catalog'
 import catalog from './messages.compiled.json'
 const { t } = compiledMessages(catalog)
@@ -27,31 +27,11 @@ function Routes({ data, busy, run }) {
 
 function App() {
   useLocale()
-  const [data, set] = useState(null)
+  const [data, load] = useConnectionRead(() => call('list', {}))
   const [problem, report] = useState('')
-  const [warning, warn] = useState('')
   const [busy, lock] = useState(false)
   const writing = useRef(false)
-  const reader = useRef()
   const nav = useConnectionNav(data?.connections.map(c => c.id) || [])
-  useEffect(() => {
-    let last = '', failures = 0
-    const channel = createRefreshChannel(() => call('list', {}), value => {
-      const next = JSON.stringify(value)
-      if (last !== next) set(value)
-      last = next
-      failures = 0
-      warn('')
-    }, () => { if (!last || ++failures > 1) warn('無法載入 Discord 設定。') })
-    reader.current = channel
-    const off = globalThis.atelierView.onState?.(state => {
-      channel.setEnabled(state.active !== false)
-      if (state.active) channel.refresh()
-    })
-    channel.refresh()
-    const timer = setInterval(channel.refresh, 15000)
-    return () => { off?.(); channel.stop(); clearInterval(timer) }
-  }, [])
   const selected = data?.connections.find(c => c.id === nav.selected)
   async function run(name, input = {}) {
     if (writing.current) return
@@ -61,17 +41,16 @@ function App() {
       await call(name, { id: selected?.id, ...input })
       report('')
       if (!selected && name === 'connect') nav.expectNew()
-      reader.current.invalidate()
     } catch (e) { report(e.message || '無法載入 Discord 設定。') }
     finally {
       writing.current = false
       clearTimeout(timer)
       lock(false)
-      reader.current.refresh()
+      load()
     }
   }
-  if (!data) return warning ? <p role="alert">{t(warning)}</p> : <LoadingSkeleton label="Discord" />
-  const alert = problem || warning || selected?.error
+  if (!data) return <LoadingSkeleton label="Discord" />
+  const alert = problem || selected?.error
   const notice = alert && <p role="alert">{t(alert)}</p>
   const pick = (method, title, caption) => <CredentialButton title={t(title)} disabled={busy}
     onPick={item => run(method, { credential: item.id })} onError={report}>{t(caption)}</CredentialButton>

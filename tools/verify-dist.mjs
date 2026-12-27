@@ -10,6 +10,7 @@ import { contentSha } from './content-sha.mjs'
 import { assertDistPath, assertPackageEntries, EXTENSION_ID, inventory, LIMITS, packagePathKey, readFiles } from './lib/rules.mjs'
 import { NORMALIZED_FIELDS, parseManifest, vendoredSdkVersion, viewList } from './lib/manifest.mjs'
 import { compareManifestVersions, MANIFEST_FILE, parseExtensionManifest } from './lib/extension-manifest.mjs'
+import { verifyViewContracts } from './view-contract.mjs'
 import { checkIcon } from './lib/icon.mjs'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -211,6 +212,7 @@ export function verify({ root = REPO_ROOT, out = join(root, 'out'), dist } = {})
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const arg = name => { const at = process.argv.indexOf(name); return at > 0 ? resolve(process.argv[at + 1]) : undefined }
   const failures = verify({ out: arg('--out'), dist: arg('--dist') })
+  if (!failures.length) failures.push(...verifyViewContracts(arg('--out') ?? join(REPO_ROOT, 'out')))
   for (const failure of failures) console.error(`verify-dist: ${failure}`)
   if (failures.length) process.exit(1)
   console.log('verify-dist: ok')

@@ -366,7 +366,7 @@ it('counts each project’s pending work on its icon and marks unread news in th
   expect(within(list.getByRole('button', { name: /等你看稿/ })).queryByRole('img', { name: '有新進度' })).toBeNull()
 })
 
-it('hands a pill’s title to the host to copy, and says so when the board cannot be read', async () => {
+it('hands a pill’s title to the host to copy, and keeps a temporary read failure quiet', async () => {
   const { events } = await page()
   showFragments()
   const pill = screen.getByRole('button', { name: '寫規格，進行中，75%' }).closest('.projects-pill')!
@@ -375,7 +375,7 @@ it('hands a pill’s title to the host to copy, and says so when the board canno
   expect(events('copyTitle')).toEqual(['寫規格'])
   cleanup()
   await page({ read: () => Promise.reject(new Error('offline')) })
-  expect(await screen.findByText('暫時無法讀取專案，稍後會再試。')).toBeVisible()
+  expect(screen.queryByText('暫時無法讀取專案，稍後會再試。')).toBeNull()
 })
 
 

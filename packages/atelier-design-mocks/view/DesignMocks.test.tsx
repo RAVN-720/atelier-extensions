@@ -41,7 +41,7 @@ const listCalls = (call: ReturnType<typeof vi.fn>) => call.mock.calls.filter(([p
 beforeEach(() => { useList.reset(); usePreview.reset() })
 afterEach(() => cleanup())
 
-it('keeps the confirmed list through refreshes and failed reads, re-reads on each revision, and shows a note only after repeated failure', async () => {
+it('keeps the confirmed list through refreshes and failed reads, re-reads on each revision, and leaves transient failures to the host indicator', async () => {
   const changed: DesignMockList = { ...fullList, revision: 'r2', pages: [fullList.pages[0], { page: '任務列表', current: { ...optionA, status: 'current' }, candidates: [] }] }
   let finish!: (list: DesignMockList) => void
   const slow = new Promise<DesignMockList>(r => { finish = r })
@@ -58,15 +58,15 @@ it('keeps the confirmed list through refreshes and failed reads, re-reads on eac
   await act(async () => finish({ ...fullList }))
   expect(section.querySelectorAll('img')).toHaveLength(3)
 
-  // One failure keeps the list quietly; a second in a row adds a note.
+  // Fast failures never add an alert or shift the gallery.
   push(3)
   await act(async () => {})
   expect(within(section).queryByText('設計稿暫時無法更新')).toBeNull()
   push(4)
   await act(async () => {})
-  expect(within(section).getByText('設計稿暫時無法更新')).toBeVisible()
+  expect(within(section).queryByText('設計稿暫時無法更新')).toBeNull()
 
-  // A new revision replaces the list in place and clears the note.
+  // A new revision replaces the list in place.
   push(5)
   await waitFor(() => expect(within(section).queryAllByText('待選')).toHaveLength(0))
   expect(within(section).queryByText('設計稿暫時無法更新')).toBeNull()
@@ -217,4 +217,27 @@ it('keeps the confirmed preview through a changed digest and discards a late ima
   await waitFor(() => expect(preview()).toContain('CCCC'))
   await act(async () => complete(image('BBBB')))
   expect(preview()).toContain('CCCC')
+})
+
+it('hydrates the task list and previews after memory is cleared while the next read waits', async () => {
+  const entries = new Map<string, unknown>()
+  vi.stubGlobal('atelierView', {
+    readConfirmed: async (key: unknown) => entries.get(JSON.stringify(key)),
+    saveConfirmed: async (key: unknown, value: unknown) => { entries.set(JSON.stringify(key), value) }
+  })
+  try {
+    const first = makeBridge([fullList])
+    const mounted = render(<DesignMocksPanel view={first.bridge}/>)
+    first.push(1)
+    await waitFor(() => expect(entries.size).toBe(4))
+    mounted.unmount()
+    useList.reset()
+    usePreview.reset()
+    const next = makeBridge([new Promise(() => {})])
+    next.call.mockImplementation(() => new Promise(() => {}))
+    const panel = render(<DesignMocksPanel view={next.bridge}/>)
+    next.push(2)
+    await waitFor(() => expect(panel.container.querySelectorAll('img')).toHaveLength(3))
+    expect(panel.container.querySelectorAll('[data-append-key]')).toHaveLength(5)
+  } finally { vi.unstubAllGlobals() }
 })

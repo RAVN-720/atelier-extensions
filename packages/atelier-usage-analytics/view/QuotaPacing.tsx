@@ -11,7 +11,6 @@ import type { ViewBridge } from '../../../view-ui/bridge'
 import type { QuotaPacing as Pacing, QuotaPacingHour, UsageAccount } from '@atelier-shared/contracts/system'
 import { QuotaPacingChart, type PacingSeries } from './QuotaPacingChart'
 import { formatTokens } from './UsageRanking'
-import { useSustainedText } from '../../../view-ui/useSustainedText'
 import { useViewResource } from '../../../tools/view-reads/resource'
 import './quota-pacing.css'
 
@@ -62,7 +61,6 @@ export function QuotaPacing({ view, active, revision, list, listError }: {
   if (value) last.current = value
   else if (error) last.current = null
   const pacing = value ?? last.current
-  const shownError = useSustainedText(pacing ? error : null)
   const withDay = (pacing?.hours.length ?? 0) > 24
   const hours = pacing?.hours ?? []
   let latest = hours.length - 1
@@ -71,16 +69,14 @@ export function QuotaPacing({ view, active, revision, list, listError }: {
   const shownHour = shown === null ? null : hours[shown]
   const sustainable = shownHour?.sustainablePercent ?? [...hours].reverse().find(hour => hour.sustainablePercent !== null)?.sustainablePercent ?? null
   const shownValue = (series: PacingSeries, hour: QuotaPacingHour | null) => { const v = hour ? series.value(hour) : null; return v === null ? '—' : series.format(v) }
-  return <section className="mobile-stack quota-pacing" aria-label={uiText("額度消耗節奏")} aria-busy={!pacing && !error}>
+  return <section className="mobile-stack quota-pacing" aria-label={uiText("額度消耗節奏")} aria-busy={!pacing}>
     <div className="usage-ranking-controls">
       <h2 className="section-label"><ChartNoAxesCombined size={17} aria-hidden="true"/>{uiText("額度消耗")}</h2>
       <div className="usage-ranking-segment" role="group" aria-label={uiText("節奏時間範圍")}>{WINDOWS.map(window => <Button key={window.days} type="button" aria-pressed={days === window.days} onClick={() => { setDays(window.days); setHovered(null) }}>{window.label}</Button>)}</div>
       <AccountSelect label={uiText("節奏帳號")} value={account ?? ''} onChange={next => { setPicked(next as UsageAccount); setHovered(null) }} options={accountChoices(list)}/>
     </div>
-    {!pacing && error && <p className="mobile-error" role="alert">{uiText("讀不到額度節奏：")}{error}</p>}
-    {!pacing && !error && <LoadingSkeleton label={uiText("額度消耗節奏")}/>}
+    {!pacing && <LoadingSkeleton label={uiText("額度消耗節奏")}/>}
     {pacing && <>
-      {shownError && <p className="mobile-error" role="alert">{uiText("最新節奏讀取失敗，顯示的是上次結果：")}{shownError}</p>}
       {pacing.alarmSince !== null && <p className="quota-pacing-alarm" role="status"><AlertTriangle size={16} aria-hidden="true"/>{hourTime(pacing.alarmSince, withDay)} {uiText("起消耗過快，新的自動工作暫停中")}</p>}
       {latest < 0
         ? <EmptyState className="empty">{uiText("這段時間沒有")} {accountLabel(list, pacing.account).name} {uiText("的額度紀錄。")}</EmptyState>
@@ -108,7 +104,7 @@ export function QuotaPacing({ view, active, revision, list, listError }: {
         </div>}
       <div className="quota-pacing-table"><table aria-label={uiText("每小時額度節奏")}>
         <thead><tr><th scope="col">{uiText("時間")}</th><th scope="col">{uiText("已用額度")}</th>{SERIES.map(series => <th key={series.id} scope="col">{series.label}</th>)}<th scope="col">{uiText("可持續速度")}</th></tr></thead>
-        <tbody>{hours.filter(hour => hour.usedPercent !== null || hour.tasks > 0).map(hour => <tr key={hour.at}>
+        <tbody data-append-scope={JSON.stringify([days,account])}>{hours.filter(hour => hour.usedPercent !== null || hour.tasks > 0).map(hour => <tr key={hour.at} data-append-key={hour.at}>
           <th scope="row">{hourTime(hour.at, true)}</th><td>{hour.usedPercent === null ? '—' : `${hour.usedPercent}%`}</td>{SERIES.map(series => <td key={series.id}>{shownValue(series, hour)}</td>)}<td>{hour.sustainablePercent === null ? '—' : percentPerHour(hour.sustainablePercent)}</td>
         </tr>)}</tbody>
       </table></div>

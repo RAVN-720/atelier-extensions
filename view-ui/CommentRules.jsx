@@ -73,7 +73,7 @@ export function CommentRules({ data, projects, run, disabled, notion = false, ui
           {rules.map(rule => {
             const error = ruleError(rule.status, uiText)
             return (
-              <li key={rule.id}>
+              <li key={rule.id} data-append-key={rule.id}>
                 <Pressable data-part="connection-row" data-id={rule.id} onClick={() => select(rule.id)}>
                   <span data-part="connection-row-text">
                     <strong>{rule.label || rule.status?.title || rule[source] || broad}</strong>

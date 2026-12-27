@@ -16,7 +16,7 @@ import { boardFocus } from './board-focus'
 /** What the host's task tab strip needs of one task page (docs/task-pages.md). */
 export interface PageTab { id: string; key: string; title: string; kind: string | null; decisionVisitId: string | null; createdAt?: number; unread: number; updated: boolean }
 
-const settledOf = (state: CanvasState) => state.host !== 'unknown' || state.failures > 0
+const settledOf = (state: CanvasState) => state.host !== 'unknown'
 
 /** The same canvas entry in a chat, owner, matter, or the personal workspace. On a task, `page` shows that one task page instead of the list. */
 export function HostCanvases({ client, host, revision, active = true, showList = true, page, allowScripts = false, onPages, onOpenPage, onFile }: {
@@ -63,7 +63,7 @@ export function HostCanvases({ client, host, revision, active = true, showList =
   const loose = store.unsent().filter(word => !canvases.some(canvas => canvas.id === word.canvasId))
   return <TaskPageHost.Provider value={{ allowScripts }}>
     <div hidden={!showList || !!shownPage}><TaskCanvases store={store} canvases={canvases}/>
-    {!!results.length && <List className="cv-host-choices" aria-label={uiText("已選定的提案")}>{results.map(({ canvas, choice }) => <ListItem key={choice.id}><strong>{canvas.title}</strong>：{choice.labels.join('、')}</ListItem>)}</List>}
+    {!!results.length && <List className="cv-host-choices" aria-label={uiText("已選定的提案")}>{results.map(({ canvas, choice }) => <ListItem key={choice.id} data-append-key={choice.id}><strong>{canvas.title}</strong>：{choice.labels.join('、')}</ListItem>)}</List>}
     {!!loose.length && <List className="cv-items" aria-label={uiText("尚未送出")}>{loose.map(word => <UnsentRow key={word.key} store={store} state={state} word={word}/>)}</List>}
     </div>
     {shownPage && <TaskPage key={shownPage.id} store={store} page={shownPage} shown={active} onFile={path => onFile?.(path, shownPage.id)}/>}

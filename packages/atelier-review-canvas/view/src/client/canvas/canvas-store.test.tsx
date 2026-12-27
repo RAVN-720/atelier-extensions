@@ -985,3 +985,24 @@ describe('local readiness', () => {
     } finally { read.mockRestore() }
   })
 })
+
+it('hydrates a scoped canvas while live listing waits, without using cached content to settle a decision', async () => {
+  const local = new Map<string, unknown>()
+  Object.assign((globalThis as any).atelierView, {
+    readConfirmed: async (key: unknown) => local.get(JSON.stringify(key)),
+    saveConfirmed: async (key: unknown, value: unknown) => { local.set(JSON.stringify(key), value) }
+  })
+  const first = await opened(withThread())
+  const held = gate()
+  first.hold.set('canvas.list', held.promise)
+  const second = new CanvasStore(first.client, 'task')
+  second.open('c1')
+  await waitFor(() => expect(second.get().previews?.c1?.canvas.id).toBe('c1'))
+  expect(second.get().list?.canvases[0].id).toBe('c1')
+  expect(second.upToDate('c1')).toBe(false)
+  expect(second.get().host).toBe('unknown')
+  held.release()
+  await second.reread()
+  expect(second.upToDate('c1')).toBe(true)
+  expect(second.get().previews?.c1).toBeUndefined()
+})

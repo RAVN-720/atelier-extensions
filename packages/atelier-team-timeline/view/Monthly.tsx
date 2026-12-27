@@ -1,3 +1,4 @@
+import { readConfirmed, saveConfirmed, trackRead } from '../../../view-ui/confirmed'
 import viewCatalog from '../messages.compiled.json'
 import { compiledMessages, getLocale, useLocale as useUiLocale } from '../../../view-ui/catalog'
 const { msg, t: uiText } = compiledMessages(viewCatalog)
@@ -59,7 +60,7 @@ function Trend({m,report,months,selected,select,failed,editing,edit,commit,host}
   const label=points?uiText('月均參考'):m.quarter?uiText('每季上限'):m.id==='billing'?uiText('換算參考'):uiText('目標')
   const editable = !report.snapshot && !automatic(m)
   const value = current ? format(current.value,m) : loading ? uiText('讀取中…') : '—'
-  return <article className="k-card" data-part="monthly-metric">
+  return <article className="k-card" data-append-key={m.id} data-part="monthly-metric">
     <div className="k-info">
       <PageHeader><h3>{m.name}{points?uiText(' · 估算'):''}</h3></PageHeader>
       <div className="k-stat">
@@ -76,7 +77,6 @@ function Trend({m,report,months,selected,select,failed,editing,edit,commit,host}
       </div>
       <div className="k-target">{label} {order} {format(target,m)}</div>
       {m.quarter && <small>{uiText("季累計")} {cumulative==null?'—':number(cumulative)} / {format(m.target,m)}</small>}
-      {failed && <div role="status">{uiText("來源暫時無法更新")}{source?uiText('，保留上次資料'):''}</div>}
       <footer>{m.quarter&&!points?uiText('圖示季累計。'):''}{m.note}{points?uiText(' Asana PM 功能票按完成月加總 Cost，排除母票。'):''}</footer>
     </div>
     <div className="k-plot">
@@ -151,10 +151,13 @@ export default function Monthly({host,active,back}:{host:Host;active:boolean;bac
     if(!active)return
     let stopped=false, timer:ReturnType<typeof setTimeout>,failures=0
     const misses={points:0,billing:0}
+    void readConfirmed<Report>('monthly').then(saved => {
+      if (!stopped && saved) setReport(current => current ?? saved)
+    })
     async function read(){
       let delay=300000
       try {
-        const next=await host.call('atelier-team-timeline.monthly')
+        const next=await trackRead(host.call('atelier-team-timeline.monthly'), 'monthly')
         if(stopped)return
         const bad:string[]=[]
         for(const key of ['points','billing'] as const){
@@ -163,11 +166,17 @@ export default function Monthly({host,active,back}:{host:Host;active:boolean;bac
           else misses[key]=0
         }
         setFailed(bad)
+        if (next.points && next.billing) saveConfirmed('monthly', next)
+        for (const source of ['points','billing'] as const) {
+          const available = next[source] != null
+          void trackRead(available ? Promise.resolve() : Promise.reject(Error()), source).catch(() => {})
+        }
         setReport(old=>({...next,points:next.points??old?.points,billing:next.billing??old?.billing}))
         setError(false);failures=0
-      } catch {
+      } catch (cause) {
         if(stopped)return
-        if(++failures>=2)setError(true)
+        failures++
+        if((cause as { definitive?: boolean })?.definitive)setError(true)
         delay=failures===1?2500:30000
       }
       timer=setTimeout(read,delay)

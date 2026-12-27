@@ -1,6 +1,6 @@
 {
   "name": "atelier-slack-triage",
-  "version": "1.13.2",
+  "version": "1.13.3",
   "displayName": "Slack",
   "displayNames": {"zh-TW": "Slack", "en": "Slack"},
   "tags": ["slack", "messages", "sync"],

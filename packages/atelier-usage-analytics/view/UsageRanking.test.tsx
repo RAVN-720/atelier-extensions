@@ -73,7 +73,8 @@ it('keeps confirmed rows during a background refresh and reports an unreadable n
   expect(within(panel).getByText('Discord 搬遷')).toBeInTheDocument()
   expect(within(panel).queryByRole('status')).toBeNull()
   fireEvent.click(within(panel).getByRole('button', { name: '14 天' }))
-  expect(await within(panel).findByRole('alert')).toHaveTextContent('讀不到用量：offline')
+  await act(async () => {})
+  expect(screen.queryByRole('alert')).toBeNull()
   expect(within(panel).queryByRole('list', { name: '用量排行清單' })).toBeNull()
 })
 

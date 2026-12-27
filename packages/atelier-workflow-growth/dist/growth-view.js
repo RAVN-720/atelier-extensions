@@ -21797,6 +21797,23 @@
   // view/index.tsx
   var import_client = __toESM(require_client());
 
+  // ../../view-ui/confirmed.ts
+  var bridge = () => globalThis.atelierView;
+  async function readConfirmed(key) {
+    try {
+      return await bridge()?.readConfirmed?.(key);
+    } catch {
+      return void 0;
+    }
+  }
+  function saveConfirmed(key, value) {
+    void bridge()?.saveConfirmed?.(key, value)?.catch(() => {
+    });
+  }
+  function trackRead(promise, key) {
+    return bridge()?.trackRead?.(promise, key) ?? promise;
+  }
+
   // messages.compiled.json
   var messages_compiled_default = { "\u4ECB\u5165\u9810\u7B97 {0} \u6B21": ["Intervention budget: {0} times", [5, 8, 0], [21, 24, 0]], \u4EE5\u539F\u8ACB\u6C42\u91CD\u8A66: "Retry with the original request", "\u4EFB\u52D9\u5DF2\u52A0\u5165\u5F85\u8FA6\uFF0C\u7531\u6392\u7A0B\u5668\u63A5\u624B\u3002": "The task has been added to the pending list, and it will be handled by the scheduler.", "\u4F8B\u5982\uFF1A\u6E1B\u5C11\u958B\u767C\u968E\u6BB5\u7684\u53CD\u8986\u78BA\u8A8D": "For example: Reduce the repetition of confirmation during the development phase.", "\u4F9D\u4EBA\u5DE5\u6C7A\u7B56\u548C\u586B\u5BEB\u8868\u55AE\u7684\u6B21\u6578\u8A08\u7B97\uFF0C\u53EA\u5F71\u97FF\u4E4B\u5F8C\u7684\u8A55\u5206\u3002": "Calculated based on the number of manual decisions and form fills, it only affects the subsequent ratings.", \u512A\u5316\u6B64\u6B65\u9A5F: "Optimize this step", \u512A\u5316\u6D41\u7A0B: "Optimize the process", \u512A\u5316\u8ACB\u6C42\u7D50\u679C: "Optimize the result of the request.", "\u539F\u8ACB\u6C42\u5DF2\u4FDD\u5B58\uFF1B\u95DC\u9589\u5F8C\u4ECD\u53EF\u78BA\u8A8D\uFF0C\u4E0D\u6703\u91CD\u8907\u5EFA\u7ACB\u4EFB\u52D9\u3002": "The original request has been saved; it can still be confirmed after being closed, and no duplicate tasks will be created.", \u53D6\u6D88\u672A\u63A5\u53D7\u7684\u8ACB\u6C42: "Cancel Unaccepted Requests", \u56DE\u8986\u8207\u539F\u8ACB\u6C42\u4E0D\u7B26: "The response does not match the original request.", "\u56DE\u8986\u8207\u539F\u8ACB\u6C42\u4E0D\u7B26\uFF0C\u8ACB\u4FDD\u7559\u539F\u8ACB\u6C42\u4E26\u91CD\u8A66\u78BA\u8A8D": "The response does not match the original request. Please retain the original request and try again.", "\u5C1A\u672A\u78BA\u8A8D\u53D6\u6D88\uFF0C\u8ACB\u4FDD\u7559\u539F\u8ACB\u6C42": "The cancellation has not been confirmed. Please retain the original request.", "\u5C1A\u7121\u63A5\u53D7\u7D00\u9304\u3002\u53EF\u7528\u539F\u8ACB\u6C42\u91CD\u8A66\uFF0C\u4E0D\u6703\u91CD\u8907\u5EFA\u7ACB\u4EFB\u52D9\u3002": "No records have been accepted yet. The original request can be tried again, and the task will not be created twice.", \u5C1A\u7121\u8A55\u5206: "No ratings yet", "\u5C1A\u7121\u8A55\u5206\u3002\u5B8C\u6210\u6B65\u9A5F\u5F8C\u6703\u7559\u4E0B\u53EF\u8FFD\u6EAF\u7D00\u9304\u3002": "No ratings yet. A traceable record will be left after completing the steps.", \u5DF2\u5EFA\u7ACB\u512A\u5316\u4EFB\u52D9: "Optimization task established", \u5EFA\u7ACB\u512A\u5316\u4EFB\u52D9: "Create optimization task", "\u5EFA\u7ACB\u5F85\u8FA6\u512A\u5316\u4EFB\u52D9\uFF0C\u7522\u51FA\u5206\u6790\u3001\u6539\u5584\u8207\u9A57\u8B49\u65B9\u6848\u3002\u539F\u6D41\u7A0B\u8B8A\u66F4\u53E6\u5F85\u6279\u51C6\u3002": "Create a pending optimization task for analysis, improvement, and validation of the solution. The change in the original process requires further approval.", "\u5F85\u78BA\u8A8D\u8ACB\u6C42\u683C\u5F0F\u932F\u8AA4\uFF0C\u8ACB\u4FDD\u7559\u672C\u6A5F\u8CC7\u6599": "Please confirm that the request format is correct. Please keep the local data.", \u6210\u6548: "Results", "\u6307\u5B9A\u4EFB\u52D9\uFF08\u53EF\u9078\uFF09": "Specified Task (Optional)", \u6539\u5584\u76EE\u6A19: "Improve objectives", "\u6548\u7387 \xB7 \u5468\u8F49\u6642\u9593": "Efficiency \xB7 Turnaround Time", \u6574\u500B\u6D41\u7A0B: "Entire process", "\u6574\u500B\u6D41\u7A0B\uFF0F\u6B65\u9A5F": "Entire process/steps", \u6700\u8FD1: "Recent", \u6700\u8FD1\u7D00\u9304\u8986\u84CB\u7387: "Recent Record Cover Rate", \u672A\u91CF\u6E2C: "Not measured", \u67E5\u770B\u4EFB\u52D9: "View Tasks", \u6A23\u672C: "Sample", "\u6B64 daemon \u5C1A\u672A\u652F\u63F4\u6D41\u7A0B\u990A\u6210\uFF0C\u8ACB\u66F4\u65B0\u5F8C\u91CD\u8A66\u3002": "This daemon does not support process training yet. Please update the software and try again.", \u6B64\u6B65\u9A5F: "This step", \u6B65\u9A5F\u6210\u6548: "Step Results", \u6BCF\u6B21\u6B65\u9A5F\u7684\u4ECB\u5165\u9810\u7B97: "Budget for each step of the intervention", "\u6CE8\u610F\u529B \xB7 \u4ECB\u5165\u6B21\u6578": "Attention \xB7 Intervention Count", \u6D41\u7A0B\u6210\u6548: "Process effectiveness", \u78BA\u8A8D\u4E0A\u6B21\u512A\u5316\u8ACB\u6C42: "Confirm last optimization request", \u78BA\u8A8D\u539F\u8ACB\u6C42\u7D50\u679C: "Confirm the original request result", \u7B46\u6709\u6548\u6A23\u672C: "Valid sample of the pen", \u8A55\u5206\u8A2D\u5B9A: "Score Settings", "\u8ACB\u66F4\u65B0 daemon": "Please update the daemon", \u91CD\u8A66: "Retry", \u95DC\u9589: "Close", \u9806\u66A2\u5EA6: "Slippage" };
 
@@ -34285,7 +34302,7 @@
             ] })
           ] })
         ] }),
-        latest.missing.map((reason) => /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { className: "skill-note", children: reason }, reason))
+        latest.missing.map((reason) => /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { className: "skill-note", "data-append-key": reason, children: reason }, reason))
       ] }) : /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(EmptyState, { className: "skill-note", children: uiText("\u5C1A\u7121\u8A55\u5206\u3002\u5B8C\u6210\u6B65\u9A5F\u5F8C\u6703\u7559\u4E0B\u53EF\u8FFD\u6EAF\u7D00\u9304\u3002") }),
       /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(PropertyBar, { name: uiText("\u8A55\u5206\u8A2D\u5B9A"), children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
         PropertyNumber,
@@ -34746,7 +34763,7 @@
     useLocale();
     const [state, setState] = (0, import_react102.useState)({ active: false, params: {} });
     const [data, setData] = (0, import_react102.useState)(null);
-    const [drafts, setDrafts] = (0, import_react102.useState)(null), [error, setError] = (0, import_react102.useState)(""), [attempt, retry] = (0, import_react102.useState)(0);
+    const [drafts, setDrafts] = (0, import_react102.useState)(null), [attempt, retry] = (0, import_react102.useState)(0);
     const [draftError, setDraftError] = (0, import_react102.useState)("");
     const epoch = (0, import_react102.useRef)(0);
     (0, import_react102.useEffect)(() => view.onState(setState), [view]);
@@ -34782,13 +34799,17 @@
       if (!state.active) return;
       const turn = ++epoch.current;
       let live = true;
-      Promise.all([view.call("workflow.skillSummaries"), workflowId ? view.call("workflow.growth", { id: workflowId }) : Promise.resolve(null)]).then(([library, detail]) => {
-        if (live && epoch.current === turn) {
-          setData({ id: workflowId ?? "", library, detail });
-          setError("");
-        }
-      }, (e) => {
-        if (live && epoch.current === turn) setError(String(e));
+      const id = workflowId ?? "";
+      const key = ["workflow.growth", id];
+      void readConfirmed(key).then((saved) => {
+        if (live && epoch.current === turn && saved?.id === id) setData((previous) => previous?.id === id ? previous : saved);
+      });
+      void trackRead(Promise.all([view.call("workflow.skillSummaries"), id ? view.call("workflow.growth", { id }) : Promise.resolve(null)]), "workflow.growth").then(([library, detail]) => {
+        if (!live || epoch.current !== turn) return;
+        const next = { id, library, detail };
+        saveConfirmed(key, next);
+        setData(next);
+      }, () => {
       });
       return () => {
         live = false;
@@ -34802,23 +34823,19 @@
       view.emit("changed");
     };
     if (mode === "recovery") return /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(import_jsx_runtime14.Fragment, { children: [
-      (error || draftError || recovered.error) && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("p", { role: "alert", children: error || draftError || recovered.error }),
+      (draftError || recovered.error) && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("p", { role: "alert", children: draftError || recovered.error }),
       pending && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Pressable, { className: "wf-retry-btn", onClick: () => open(pending), children: uiText3("\u78BA\u8A8D\u4E0A\u6B21\u512A\u5316\u8ACB\u6C42") })
     ] });
-    if (!current) return /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(import_jsx_runtime14.Fragment, { children: error ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("p", { role: "alert", children: [
-      error,
-      " ",
-      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Pressable, { onClick: () => retry((n) => n + 1), children: uiText3("\u91CD\u8A66") })
-    ] }) : /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(LoadingSkeleton, { label: uiText3("\u6D41\u7A0B\u6210\u6548") }) });
+    if (!current) return /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(LoadingSkeleton, { label: uiText3("\u6D41\u7A0B\u6210\u6548") });
     return /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(Environment.Provider, { value: environment(view, pendingPrefix ?? "", state.params.session), children: [
-      (error || draftError || recovered.error) && /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("p", { role: "alert", children: [
-        error || draftError || recovered.error,
+      (draftError || recovered.error) && /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("p", { role: "alert", children: [
+        draftError || recovered.error,
         " ",
         /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Pressable, { onClick: () => retry((n) => n + 1), children: uiText3("\u91CD\u8A66") })
       ] }),
       mode === "summary" && current.detail?.available && /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "skill-inline", children: [
         /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { "aria-label": uiText3("\u6D41\u7A0B\u6210\u6548"), children: scoreLabel(current.detail.progress.score) }),
-        /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(Pressable, { className: "wf-add-btn", disabled: !drafts || !!error || !!recovered.error, onClick: () => open(target), children: [
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(Pressable, { className: "wf-add-btn", disabled: !drafts || !!recovered.error, onClick: () => open(target), children: [
           /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(WandSparkles, { size: 16 }),
           " ",
           uiText3("\u512A\u5316\u6D41\u7A0B")

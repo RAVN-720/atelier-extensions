@@ -30,8 +30,8 @@ export function DiskCleanupSettings({ view }: { view: ViewBridge }) {
   useUiLocale()
   const settings = useSettings<DiskCleanupStatus>(view, 'disk', 'diskCleanup.status', nextId)
   const writing = !!settings.writing
-  const { data: status, active, uncertain, lockedLook, readError, staleError, writeError } = settings
-  return <SettingsPage title={uiText("磁碟清理")} className="disk-cleanup" aria-label={uiText("磁碟清理設定")} aria-busy={!status && !readError} inert={!active || undefined}>
+  const { data: status, active, uncertain, lockedLook, writeError } = settings
+  return <SettingsPage title={uiText("磁碟清理")} className="disk-cleanup" aria-label={uiText("磁碟清理設定")} aria-busy={!status} inert={!active || undefined}>
     {status?.available === false && <p className="page-subtitle">{uiText("請先在主機啟用磁碟清理擴充。")}</p>}
     {status && status.available !== false && <>
       <SettingsSection title={uiText("磁碟空間")}>
@@ -53,16 +53,13 @@ export function DiskCleanupSettings({ view }: { view: ViewBridge }) {
             <strong>{title}{record.simulated ? uiText('（模擬）') : ''}</strong>
             <small>{date(record.triggeredAt)}{record.kind === 'task' ? ` · ${diskRecordResult(record)}` : ''}</small>
           </span>{record.taskId && <ChevronRight size={18} aria-hidden="true"/>}</>
-          return <li key={record.id}>{record.taskId
+          return <li key={record.id} data-append-key={record.id}>{record.taskId
             ? <Pressable data-part="connection-row" onClick={() => view.emit('openTask', record.taskId)}>{content}</Pressable>
             : <div data-part="connection-row">{content}</div>}</li>
         })}</ul>
       </SettingsSection>}
     </>}
-    {!status && (readError
-      ? <><p className="mobile-error" role="alert">{uiText("讀不到磁碟清理設定：")}{readError}</p><Button type="button" onClick={settings.retryRead}>{uiText("重試讀取")}</Button></>
-      : <LoadingSkeleton label={uiText("磁碟清理設定")}/>)}
-    {staleError && <p className="mobile-error" role="alert">{uiText("最新磁碟清理資料讀取失敗，顯示的是上次結果：")}{staleError}</p>}
+    {!status && <LoadingSkeleton label={uiText("磁碟清理設定")}/>}
     {writeError && <p className="mobile-error" role="alert">{writeError}</p>}
     {uncertain && <>
       <p className="page-subtitle">{uiText("主機可能已收到變更。請重試確認結果。")}</p>

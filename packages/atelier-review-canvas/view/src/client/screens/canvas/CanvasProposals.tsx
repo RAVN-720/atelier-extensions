@@ -32,7 +32,7 @@ function Proposal({ store, detail, proposal }: { store: CanvasStore; detail: Can
         {proposal.options.map(option => <Pressable type="button" className="cv-act cv-proposal-option" key={option.id} aria-pressed={selected.includes(option.id)} disabled={!!pending.length}
           onClick={() => { setError(''); setSnapshot(detail); setSelected(current => proposal.multiple && !stale ? current.includes(option.id) ? current.filter(id => id !== option.id) : [...current, option.id] : [option.id]) }}>{option.label}</Pressable>)}
       </div>
-      {!!openItems.length && <div className="cv-proposal-notes"><p>{uiText("確認時一併記錄這些意見：")}</p><List>{openItems.map(item => <ListItem key={item.id}>{item.text}</ListItem>)}</List></div>}
+      {!!openItems.length && <div className="cv-proposal-notes"><p>{uiText("確認時一併記錄這些意見：")}</p><List>{openItems.map(item => <ListItem key={item.id} data-append-key={item.id}>{item.text}</ListItem>)}</List></div>}
       <Pressable type="button" className="cv-act cv-proposal-confirm" disabled={!selected.length || !!pending.length || stale} onClick={() => setError(store.choose(snapshot ?? detail, proposal.id, selected))}>{uiText("確認選擇")}</Pressable>
       {stale && <p role="status">{uiText("畫布已有更新，原來的選擇仍保留。請看過新版，再點選要送出的選項。")}</p>}
       {error && <p className="cv-failed" role="alert">{error}</p>}

@@ -1,3 +1,5 @@
+import { trackRead } from '../../view-ui/confirmed'
+import { useConnectionRead } from '../../view-ui/connection-read'
 import viewCatalog from './messages.compiled.json'
 import { compiledMessages, getLocale, useLocale as useUiLocale } from '../../view-ui/catalog'
 const { msg, t: uiText } = compiledMessages(viewCatalog)
@@ -54,7 +56,7 @@ function Undelivered({ id, items, disabled, run }) {
   return (
     <>
       {shown.map(({ key, kind, name, url }) => (
-        <p role="alert" data-part="undelivered" key={key}>
+        <p role="alert" data-part="undelivered" key={key} data-append-key={key}>
           <span>
             <a href={url}>{name}</a> {kind === 'review_request' ? uiText('的審查邀請無法開任務。') : uiText('的留言無法開任務。')}
           </span>
@@ -204,7 +206,7 @@ function Rules({ rules, projects, onOpen }) {
   return (
     <ul role="list" data-part="rules">
       {rules.map((rule) => (
-        <li key={rule.id}>
+        <li key={rule.id} data-append-key={rule.id}>
           <Pressable data-part="connection-row" data-id={rule.id} onClick={() => onOpen(rule.id)}>
             <span data-part="connection-row-text">
               <strong>{rule.scope.name}</strong>
@@ -438,8 +440,8 @@ const pagesOf = (c) => [c.id, ...[...c.rules.map((rule) => rule.id), adding].map
 
 function App() {
   useUiLocale()
-  const [data, setData] = useState(null), [offline, setOffline] = useState(false), [pending, setPending] = useState(false)
-  const latest = useRef(0), failures = useRef(0)
+  const [data, load] = useConnectionRead(() => call('list'))
+  const [pending, setPending] = useState(false)
   const nav = useConnectionNav(data ? data.connections.flatMap(pagesOf) : [])
   const [account, rule] = (nav.selected ?? '').split('/')
   const page = nav.selected ?? ''
@@ -459,30 +461,19 @@ function App() {
   // Leaving a rule, or its removal, leads to its account.
   const [parent, left] = (!nav.selected && nav.returnTo?.split('/')) || []
   if (left && data?.connections.some((c) => c.id === parent)) nav.open(parent)
-  async function load() {
-    const id = ++latest.current
-    try {
-      const next = await call('list')
-      if (id !== latest.current) return
-      failures.current = 0
-      setOffline(false)
-      setData((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next))
-    } catch {
-      if (id === latest.current && ++failures.current >= 2) setOffline(true)
-    }
-  }
   const current = data?.connections.find((c) => c.id === account)
   const waiting = useRef(false)
   waiting.current = current && needsAccess(current) && !current.retryAt
   useEffect(() => {
     // The browser may finish installation without giving focus back to this frame.
     // Refresh the live list while waiting, then go back to local reads.
+    const scope = ['repositories', account]
     let active = false, reading = false
     const renew = async () => {
       if (!active || !account || document.hidden || reading) return
       reading = true
       try {
-        await call('repositories', { id: account })
+        await trackRead(call('repositories', { id: account }), scope)
         if (active) await load()
       } catch {
         // Keep the confirmed list during a transient GitHub failure.
@@ -493,20 +484,17 @@ function App() {
     const stop = globalThis.atelierView.onState((state) => {
       const opened = state.active && !active
       active = state.active
-      if (opened) {
-        load()
-        renew()
-      }
+      if (opened) renew()
     })
     const timer = setInterval(() => {
       if (!active) return
-      load()
       if (waiting.current) renew()
     }, 15000)
     window.addEventListener('focus', renew)
     document.addEventListener('visibilitychange', renew)
     return () => {
       active = false
+      void trackRead(Promise.resolve(), scope)
       stop()
       clearInterval(timer)
       window.removeEventListener('focus', renew)
@@ -541,8 +529,8 @@ function App() {
     const result = await run('connect', input)
     if (result?.id && here.current === from) open(result.id)
   }
-  const error = [offline && uiText('無法讀取設定。'), errors[page]].filter(Boolean).join(' ')
-  if (!data) return error ? <p role="alert">{error}</p> : <LoadingSkeleton label="GitHub" />
+  const error = errors[page]
+  if (!data) return <LoadingSkeleton label="GitHub" />
   const notice = error && <p role="alert">{error}</p>
   const common = { data: current, projects: data.projects, disabled: pending, run, notice }
   if (current && rule)

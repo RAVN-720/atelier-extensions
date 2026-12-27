@@ -1,8 +1,9 @@
+import { useConnectionRead } from '../../view-ui/connection-read'
 import { CommentRules, ruleCount } from '../../view-ui/CommentRules'
 import viewCatalog from './messages.compiled.json'
 import { compiledMessages, useLocale as useUiLocale } from '../../view-ui/catalog'
 const { t: uiText } = compiledMessages(viewCatalog)
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ConnectionDetail, ConnectionList, RemoveConnection, useConnectionNav } from '../../view-ui/Connections'
 import { CredentialButton, credentialLabel } from '../../view-ui/CredentialButton'
@@ -74,33 +75,11 @@ function Connection({ data, projects, disabled, run, onError, back, notice }) {
 
 function App() {
   useUiLocale()
-  const [data, setData] = useState(null), [error, setError] = useState(''), [offline, setOffline] = useState(false)
+  const [data, load] = useConnectionRead(() => call('list'))
+  const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
   const writing = useRef(false)
-  const latest = useRef(0), failures = useRef(0)
   const nav = useConnectionNav(data ? data.connections.map((c) => c.id) : [])
-  async function load() {
-    const id = ++latest.current
-    try {
-      const next = await call('list')
-      if (id !== latest.current) return
-      failures.current = 0
-      setOffline(false)
-      setData((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next))
-    } catch {
-      if (id === latest.current && ++failures.current >= 2) setOffline(true)
-    }
-  }
-  useEffect(() => {
-    // Calls are refused until the host marks the view active, so the first read waits for that.
-    let active = false
-    const stop = globalThis.atelierView.onState((state) => {
-      if (state.active && !active) load()
-      active = state.active
-    })
-    const timer = setInterval(() => active && load(), 15000)
-    return () => (stop(), clearInterval(timer))
-  }, [])
   async function run(op, input) {
     if (writing.current) return
     writing.current = true
@@ -118,8 +97,8 @@ function App() {
       setPending(false)
     }
   }
-  const notice = <>{offline && <p role="alert">{uiText('無法讀取設定。')}</p>}{error && <p role="alert">{error}</p>}</>
-  if (!data) return offline ? notice : <LoadingSkeleton label="Notion" />
+  const notice = error && <p role="alert">{error}</p>
+  if (!data) return <LoadingSkeleton label="Notion" />
   const current = data.connections.find((c) => c.id === nav.selected)
   if (current)
     return (

@@ -53,12 +53,12 @@ export function Leftovers({ view, prompt, on, hidden, onOpen, text, className }:
   const mine = clash ? changedLines(clash) : []
   if (!dropped.length && !words.length && !held.length && !unread && !clash) return null
   return <div className={className} role="status">
-    {dropped.map(item => <p key={item.id}>{text.dropped(choiceName(item.choice, text), item.quote, item.reason)}</p>)}
+    {dropped.map(item => <p key={item.id} data-append-key={item.id}>{text.dropped(choiceName(item.choice, text), item.quote, item.reason)}</p>)}
     {clash && <div className="wfp-leftover"><p><small>{text.mineKept}</small></p>{(mine.length ? mine : [clash.text.slice(0, 400)]).map((line, index) => <p key={index}>{line}</p>)}</div>}
-    {words.map(item => <div key={item.id} className="wfp-leftover"><p>{item.quote && <q>{item.quote}</q>}{(item.why || !item.place) && <small>{reason(item.why ?? 'gone', text)}</small>}</p><p>{item.value}</p>
+    {words.map(item => <div key={item.id} data-append-key={item.id} className="wfp-leftover"><p>{item.quote && <q>{item.quote}</q>}{(item.why || !item.place) && <small>{reason(item.why ?? 'gone', text)}</small>}</p><p>{item.value}</p>
       {item.why || !item.place ? <Settle id={item.id} why={item.why ?? 'gone'} spots={item.spots} spoken store={store} text={text}/> : <div className="wfp-settle"><Pressable type="button" onClick={() => onOpen(item)}>{text.goOn}</Pressable><Pressable type="button" onClick={() => store.drop(item.id)}>{text.throwAway}</Pressable></div>}
     </div>)}
-    {held.map(item => <div key={item.id} className="wfp-leftover"><p>{choiceName(item.choice, text)}{item.quote && <q>{item.quote}</q>}<small>{reason(item.why, text)}</small></p>{choiceWords(item.choice) && <p>{choiceWords(item.choice)}</p>}
+    {held.map(item => <div key={item.id} data-append-key={item.id} className="wfp-leftover"><p>{choiceName(item.choice, text)}{item.quote && <q>{item.quote}</q>}<small>{reason(item.why, text)}</small></p>{choiceWords(item.choice) && <p>{choiceWords(item.choice)}</p>}
       <Settle id={item.id} why={item.why} spots={item.spots} spoken={!!choiceWords(item.choice)} store={store} text={text}/>
     </div>)}
     {unread > 0 && <p>{text.unread(unread)}</p>}
@@ -74,7 +74,7 @@ function changedLines({ text, base }: Clash): string[] {
 export function LostWords({ items, quote, store, text, onDone }: { items: readonly Unsent[]; quote: string; store: PromptStore; text: WorkflowPageMessages; onDone: () => void }) {
   return <>
     <p className="wfp-reason"><b>{reason(items[0]?.why ?? 'gone', text)}</b><span>{quote}</span></p>
-    {items.map(item => <div key={item.id} className="wfp-lost-words">
+    {items.map(item => <div key={item.id} data-append-key={item.id} className="wfp-lost-words">
       <MultilineInput aria-label={text.lostWords} value={item.value} onChange={event => store.retype(item.id, event.target.value)}/>
       <Settle id={item.id} why={item.why ?? 'gone'} spots={item.spots} spoken store={store} text={text} onDone={items.length > 1 ? undefined : onDone}/>
     </div>)}
