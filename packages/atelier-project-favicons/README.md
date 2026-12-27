@@ -46,3 +46,8 @@ not handle cancellation. Disposal aborts pending transfers and releases
 locked web streams. Rust checks declared image lengths and streamed chunks,
 allowing only HTML to retain a truncated prefix. Pages and images share the
 same redirect and final-URL checks.
+
+Version 1.0.10 keeps a snapshot of the selected page, icon roots and ranked
+avatars during a lookup. A resource edited in place invalidates a pending
+result even before a replacement request starts. The lookup releases raw
+resource rows before network I/O and compares source values directly.

@@ -51,28 +51,14 @@ export declare const transfers: Readonly<{
     grow: (total: number, previous: number, cap: number) => number;
     transferLimit: (which: number) => number;
 }>;
-export declare const VENDOR_ICON_HOSTS: string[];
 export declare const FAVICON_MIME_TYPES: string[];
 export declare const FAVICON_MAX_BYTES: number;
 export declare const FAVICON_MAX_REDIRECTS: number;
 export declare function isVendorIconHost(hostname: string): boolean;
-export declare function isVendorIconSource(url: string | null | undefined): boolean;
-/**
- * The owner's avatar behind a code-host repository URL. The host's own favicon
- * is refused, but the account picture is a real, project-specific image and is
- * the step between "this project has no logo" and "draw it one".
- */
-export declare function vendorAvatarUrl(url: string | null | undefined): string | null;
-/** Image types a favicon may legitimately arrive as; anything else is a miss. */
-/**
- * Normalize any resource URL into the `https://host` origin whose favicon
- * represents it. Understands the git remote spellings a `repo` resource may
- * carry (`git@host:owner/repo`, `ssh://git@host/owner/repo`); returns null for
- * anything without a public web host (`file://`, localhost, bare paths).
- */
 export declare function faviconOrigin(url: string | null | undefined): string | null;
-/** The page we ask for `<link rel=icon>`, i.e. the resource's own document. */
 export declare function faviconPageUrl(url: string | null | undefined): string | null;
+/** A code host's owner avatar is project-specific, unlike the vendor favicon. */
+export declare function vendorAvatarUrl(url: string | null | undefined): string | null;
 export interface FaviconSource {
     /** The document to scan for icon links. */
     pageUrl: string;

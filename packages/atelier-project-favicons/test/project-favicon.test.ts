@@ -736,6 +736,17 @@ describe('resolveProjectFavicon body limits', () => {
 /* Two lookups for the same project can be in flight at once — a resource edit
    schedules one while the sweep is still waiting on the old site. */
 describe('resolveProjectFavicon ordering', () => {
+  it('drops the old site when the host edits a resource row in place during resolution', async () => {
+    const id = makeProject()
+    addResource(id, 'website', 'https://old.example')
+    const fetchImpl = stubFetch({ 'https://old.example/favicon.ico': { type: 'image/png', body: PNG } })
+    const pending = resolveProjectFavicon(id, { fetchImpl, lookupImpl: publicLookup })
+    host.readResources(id)[0].url = 'https://new.example'
+    expect(await pending).toMatch(/^data:image\/png/)
+    expect(row(id)).toMatchObject({ faviconUrl: null, faviconSourceUrl: null, faviconFetchedAt: null })
+    expect(events).toEqual([])
+  })
+
   it('does not let a slow answer for the old site overwrite the new one', async () => {
     const id = makeProject()
     addResource(id, 'website', 'https://old.example')
