@@ -8,7 +8,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowLeft, BellRing, CircleCheck, Clock, Flag, MessageCircle, MessageCircleQuestion, RotateCcw, RotateCw, Search, type LucideIcon } from 'lucide-react'
 import type { MatterDetail, MatterSummary, MatterTimelineEntry, MatterTimelineKind } from '../src/contracts'
 import type { ViewBridge, ViewState } from '../../../view-ui/bridge'
-import { useMatterResource, useSustainedText } from './useMatterResource'
+import { useViewResource } from '../../../tools/view-reads/resource'
+import { useSustainedText } from '../../../view-ui/useSustainedText'
 import './matters.css'
 
 const DAY = 24 * 60 * 60_000
@@ -43,7 +44,7 @@ function Matters({ view, state }: { view: ViewBridge; state: ViewState }) {
   const selected = params.projectId ?? null
   const listMode = params.mode === 'list'
   const read = useCallback(() => view.call('matter.list', {}) as Promise<MatterSummary[]>, [view])
-  const { value: matters, error, refreshAfterWrite } = useMatterResource(read, active && listMode, revision, { scope: view, key: 'matter.list' })
+  const { value: matters, error, refreshAfterWrite } = useViewResource(read, active && listMode, revision, { scope: view, key: 'matter.list' })
   const shownError = useSustainedText(matters ? error : null)
   if (selected) return <MatterView active={active} key={selected} view={view} projectId={selected} revision={revision}
     onSeen={listMode ? refreshAfterWrite : undefined} onBack={() => listMode ? view.emit('select', null) : view.emit('back')}/>
@@ -98,7 +99,7 @@ function MatterView({ active, view, projectId, revision, onBack, onSeen }: {
 }) {
   useUiLocale()
   const read = useCallback(() => view.call('matter.get', { projectId }) as Promise<MatterDetail>, [view, projectId])
-  const { value: matter, error } = useMatterResource(read, active, revision, { scope: view, key: `matter.get:${projectId}` })
+  const { value: matter, error } = useViewResource(read, active, revision, { scope: view, key: `matter.get:${projectId}` })
   const ready = useRef<string | null>(null)
   useEffect(() => {
     if (!active || !matter || ready.current === projectId) return

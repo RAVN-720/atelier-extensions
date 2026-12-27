@@ -8,7 +8,7 @@ const output = result.outputFiles[0]
 const { createRefreshChannel, pollInForeground, watchClient } = await import('data:text/javascript;base64,' + Buffer.from(output.contents).toString('base64'))
 
 test('the browser receives only the checked transition table', () => {
-  execFileSync('shasum', ['-a', '256', '-c', 'policy.sha256'], { cwd: 'tools/view-reads' })
+  execFileSync('shasum', ['-a', '256', '-c', 'policy.sha256', 'receipts.sha256'], { cwd: 'tools/view-reads' })
   assert.doesNotMatch(output.text, /WebAssembly|\beval\(|new Function\(/)
 })
 

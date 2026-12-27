@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { createRefreshChannel } from '../../../view-ui/reads'
+import { useCallback, useMemo, useState } from 'react'
+import { message, useChannel } from './channel'
 
 type ResourceIdentity = { scope: object; key: string }
 // Bound account and time-window history per bridge. Mounted readers keep
@@ -22,37 +22,23 @@ export function useViewResource<T>(read: () => Promise<T>, active: boolean, revi
   const scope = identity?.scope, key = identity?.key
   const query = useMemo(() => ({ read, id: scope && key !== undefined ? { scope, key } : undefined }), [read, scope, key])
   const [snapshot, setSnapshot] = useState<{ query: typeof query; value: T | null; error: string | null }>()
-  const channel = useRef<ReturnType<typeof createRefreshChannel<T>> | null>(null)
-
-  useEffect(() => {
-    const { id, read } = query
-    const next = createRefreshChannel(read,
-      value => { remember(id, value); setSnapshot({ query, value, error: null }) },
-      error => setSnapshot(previous => ({
+  const callbacks = useMemo(() => ({
+    read: query.read,
+    apply(value: T) { remember(query.id, value); setSnapshot({ query, value, error: null }) },
+    fail(error: unknown) {
+      setSnapshot(previous => ({
         query,
-        value: previous?.query === query ? previous.value : remembered<T>(id),
-        error: error instanceof Error ? error.message : String(error)
-      })))
-    channel.current = next
-    return () => {
-      next.stop()
-      channel.current = null
+        value: previous?.query === query ? previous.value : remembered<T>(query.id),
+        error: message(error)
+      }))
     }
-  }, [query])
-
-  useEffect(() => {
-    const next = channel.current
-    if (!next) return
-    const syncVisibility = () => {
-      const visible = active && document.visibilityState !== 'hidden'
-      next.setEnabled(visible)
-      if (visible) void next.refresh()
-    }
-    syncVisibility()
-    document.addEventListener('visibilitychange', syncVisibility)
-    return () => document.removeEventListener('visibilitychange', syncVisibility)
-  }, [query, active, revision])
+  }), [query])
+  const channel = useChannel(callbacks, active, revision)
+  const refreshAfterWrite = useCallback(() => {
+    channel.current?.invalidate()
+    void channel.current?.refresh()
+  }, [channel])
 
   const current = snapshot?.query === query ? snapshot : undefined
-  return { value: current?.value ?? (current ? null : remembered<T>(identity)), error: current?.error ?? null }
+  return { refreshAfterWrite, value: current?.value ?? (current ? null : remembered<T>(identity)), error: current?.error ?? null }
 }
