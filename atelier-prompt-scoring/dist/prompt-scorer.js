@@ -47,7 +47,6 @@ const WORKFLOW_PROMPT_BUDGETS = { workflow_prompt: 1500, skill: 6000 };
  */
 exports.SCORER_VERSION = 'prompt-scorer-v17';
 exports.PROMPT_DIMENSIONS = ['duplication', 'contradiction', 'length', 'clarity', 'layering'];
-const SEMANTIC = ['duplication', 'contradiction', 'clarity', 'layering'];
 exports.PROMPT_SCORE_LIMITS = {
     /** Questions per Jev request, and the section text budget applied before questions are built. */
     batch: 8, textChars: prompt_corpus_1.SECTION_CHAR_BUDGET, pairTextChars: prompt_corpus_1.SECTION_CHAR_BUDGET,
@@ -181,7 +180,6 @@ exports.VERDICT_VERSIONS = {
     clarity: 'prompt-scorer-v16', layer: 'prompt-scorer-v12', confirm: 'prompt-scorer-v12'
 };
 const clip = (text, limit) => text.length > limit ? `${text.slice(0, limit)}…` : text;
-const clamp = (value) => Math.max(0, Math.min(100, Math.round(value)));
 const first = (unit) => unit.sources[0];
 const pairKey = (a, b) => (0, prompt_corpus_1.hashText)(a < b ? `${a}:${b}` : `${b}:${a}`);
 exports.pairKey = pairKey;
@@ -386,7 +384,7 @@ function lengthFindings(corpus) {
         const size = global + corpus.blocks.filter(block => kinds.includes(block.kind)).reduce((sum, block) => sum + block.text.length, 0);
         over(`${runKind} system prompt`, `${runKind} run`, size, exports.RUN_BUDGETS[runKind]);
     }
-    return { score: clamp(100 - penalty), findings };
+    return { penalty, findings };
 }
 function kernel(together, compare) {
     return new WebAssembly.Instance((0, prompt_corpus_1.scorerModule)(), { env: {
@@ -944,15 +942,7 @@ function contradictionSearch(input, units, mates, tokens) {
         dirty.clear();
         return questions;
     }
-    const coveredPairs = () => {
-        let total = 0;
-        for (const [u, set] of mates.entries())
-            for (const v of set)
-                if (u < v && covered(u, v))
-                    total++;
-        return total;
-    };
-    return { round, hitPairs, coveredPairs, unjudgeable: () => unjudgeable };
+    return { round, hitPairs, unjudgeable: () => unjudgeable };
 }
 // ─── Scoring ─────────────────────────────────────────────────────────────────
 async function scoreCorpus(input) {
@@ -1018,8 +1008,8 @@ async function scoreCorpus(input) {
     const pendingConfirm = flagged.filter(([key]) => confirmed(key) === undefined).length;
     const findings = [];
     const complete = { duplication: true, contradiction: pendingContradiction === 0 && pendingConfirm === 0, clarity: true, layering: true, length: true };
-    const known = { duplication: 0, contradiction: search.coveredPairs(), clarity: 0, layering: 0, length: 0 };
-    const computed = {};
+    const known = {};
+    const measurements = {};
     let duplicates = 0;
     for (const pair of pairs) {
         const verdict = input.cache.get('pair', pair.key);
@@ -1027,7 +1017,7 @@ async function scoreCorpus(input) {
             complete.duplication = false;
             continue;
         }
-        known.duplication++;
+        known.duplication = true;
         if (verdict === 'duplicate') {
             duplicates++;
             findings.push({ dimension: 'duplication', source: first(pair.a), quote: clip(pair.a.text, 200), other: { source: first(pair.b), quote: clip(pair.b.text, 200) }, fix: 'Keep the rule once, in the narrowest layer that reaches every run needing it, and point to it from elsewhere.' });
@@ -1044,8 +1034,8 @@ async function scoreCorpus(input) {
     }
     const exact = exactDuplicates(corpus.units, blocks);
     findings.push(...exact);
-    computed.contradiction = clamp(100 - 10 * confirmedContradictions);
-    computed.duplication = clamp(100 - 3 * (duplicates + exact.length));
+    measurements.contradiction = confirmedContradictions;
+    measurements.duplication = duplicates + exact.length;
     let layering = 0;
     for (const unit of layerUnits) {
         const verdict = input.cache.get('layer', unit.hash);
@@ -1053,7 +1043,7 @@ async function scoreCorpus(input) {
             complete.layering = false;
             continue;
         }
-        known.layering++;
+        known.layering = true;
         if (verdict === 'on_demand_doc' && pointsToDoc(unit, input.pointers))
             continue;
         if (exports.NARROWER[unit.placement].includes(verdict)) {
@@ -1062,7 +1052,7 @@ async function scoreCorpus(input) {
                 fix: verdict === 'on_demand_doc' ? 'Move this to its own doc loaded when the situation comes up, behind a one-line pointer.' : `Move this to the ${verdict} layer.` });
         }
     }
-    computed.layering = clamp(100 - 4 * layering);
+    measurements.layering = layering;
     let penalty = 0, broken = 0, clarityItems = 0;
     const claritySeen = new Set();
     const sectionsWithRules = new Set(corpus.units.filter(unit => unit.rules?.length).flatMap(unit => unit.sections ?? []));
@@ -1101,29 +1091,19 @@ async function scoreCorpus(input) {
             }
         }
     }
-    computed.clarity = clarity_score(penalty, clarityItems, broken);
+    measurements.clarity = clarity_score(penalty, clarityItems, broken);
     const length = lengthFindings(corpus);
-    computed.length = length.score;
+    measurements.length = length.penalty;
     findings.push(...length.findings);
-    // With Jev off or failing (nothing answered this run), an incomplete semantic dimension keeps its last value;
-    // while the cache fills it reflects the verdicts known so far, and with none known it has no value yet. Unsearched
-    // pairs can only add contradictions, so an incomplete contradiction score is never better than the last one, and
-    // without one it shows only the contradictions already confirmed: no value rather than a clean 100.
+    // Only numeric observations cross the boundary. NaN denotes a missing score.
     const scores = {};
-    for (const dimension of exports.PROMPT_DIMENSIONS) {
+    for (const [slot, dimension] of exports.PROMPT_DIMENSIONS.entries()) {
         const previous = input.previous?.scores[dimension];
-        if (!SEMANTIC.includes(dimension) || complete[dimension])
-            scores[dimension] = computed[dimension];
-        else if (answered === 0 && typeof previous === 'number')
-            scores[dimension] = previous;
-        else if (dimension === 'contradiction')
-            scores[dimension] = typeof previous === 'number' ? Math.min(previous, computed[dimension]) : computed[dimension] < 100 ? computed[dimension] : null;
-        else
-            scores[dimension] = known[dimension] || dimension === 'clarity' ? computed[dimension] : null;
+        const value = rules.corpus_dimension(slot, measurements[dimension], complete[dimension], !!known[dimension], answered !== 0, typeof previous === 'number' ? previous : NaN);
+        scores[dimension] = Number.isNaN(value) ? null : value;
     }
-    const weighted = exports.PROMPT_DIMENSIONS.filter(dimension => scores[dimension] !== null);
-    const weight = weighted.reduce((sum, dimension) => sum + exports.DIMENSION_WEIGHTS[dimension], 0);
-    scores.score = weight ? clamp(weighted.reduce((sum, dimension) => sum + exports.DIMENSION_WEIGHTS[dimension] * scores[dimension], 0) / weight) : null;
+    const total = rules.corpus_total(scores.duplication ?? NaN, scores.contradiction ?? NaN, scores.length ?? NaN, scores.clarity ?? NaN, scores.layering ?? NaN);
+    scores.score = Number.isNaN(total) ? null : total;
     const { held, compared } = heldRules(input.previous?.units ?? null, corpus.unavailable);
     const lost = rulesLost(compared, corpus.units);
     findings.push(...lost);
