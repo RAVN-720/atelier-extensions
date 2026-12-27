@@ -261,6 +261,16 @@ describe('waits and daily score', () => {
     mood(pending,'not_user',at(13)); expect(userDayReport(db,D,at(15)).moodPending).toBe(0)
     expect(userDayReport(db,D,at(15,'2026-11-04')).moodPending).toBe(0)
   })
+  it('folds positive and neutral entries without creating deductions or reusing a previous day', () => {
+    conversation('report')
+    for (const value of ['upset', 'not_user', 'neutral', 'positive']) mood(message('report'),value)
+    mood('missing-source', 'annoyed')
+    const report = userDayReport(db,D,at(15))
+    expect(report.mood).toBe(56.67)
+    expect(report.deductions.filter(row => row.kind === 'mood').map(row => row.points)).toEqual([10])
+    expect(userDayReport(db,D,at(10)).mood).toBeNull()
+    expect(userDayReport(db,D,at(15))).toEqual(report)
+  })
   it('returns the five metrics, with null mood and response time on an empty day', () => {
     expect(computeUserMetric(db,'user_score',D)).toBe(50)
     expect(computeUserMetric(db,'user_sessions',D)).toBe(0); expect(computeUserMetric(db,'user_actions',D)).toBe(0)

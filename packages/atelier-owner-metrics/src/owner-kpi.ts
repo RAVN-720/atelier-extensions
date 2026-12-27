@@ -36,6 +36,7 @@ interface Kernel {
   window_action(changed: boolean, now: number, ready: number, sufficient: boolean, extended: boolean): number
   form_limit(mode: number): number
   form_part(limit: number, used: number, length: number): number
+  mood_rule(index: number, penalty: boolean): number
   mood_limit(index: number): number
   mood_probe(state: number, earlier: boolean): number
   mood_cut(context: boolean, units: number): number
@@ -140,7 +141,7 @@ export function waitQueries(live: boolean) {
   return waits[Number(live)]
 }
 export function waitPolicy(): Pick<Kernel, 'wait_action' | 'quiet_hour'> { return kernel() }
-export function moodPolicy(): Pick<Kernel, 'form_limit' | 'form_part' | 'mood_limit' | 'mood_pending' | 'mood_capacity' | 'mood_cut' | 'mood_probe'> {
+export function moodPolicy(): Pick<Kernel, 'form_limit' | 'form_part' | 'mood_rule' | 'mood_limit' | 'mood_pending' | 'mood_capacity' | 'mood_cut' | 'mood_probe'> {
   return kernel()
 }
 let stageQuery: string | undefined
@@ -437,6 +438,10 @@ interface Day {
   day_presence(at: number): void
   day_finish(): number
   day_response(end: number, now: number, elapsed: number, slow: number, verySlow: number): number
+  mood_entry(index: number, attempts: number): number
+  day_mood(index: number, eligible: boolean): void
+  day_pending(): number
+  mood_mean(): number
   response_median(): number
   day_times(): number
   sessions(): number
