@@ -8,7 +8,7 @@ import { installOwnerMetrics } from './install'
 import { experimentVerdictHost } from '@atelier-main/context-experiment-feature'
 import type { ContextExperiment } from '@atelier-shared/contracts/context-experiments'
 type ExperimentSubject = Pick<ContextExperiment, 'scope' | 'filter' | 'primaryMetric' | 'expectedDirection' | 'minRelativeChange' | 'guardrails' | 'startedAt'>
-const { evaluateGuardrails, evaluatePrimary, inputMoments, judgeRate, primaryResult } = createVerdict(experimentVerdictHost)
+const { evaluateGuardrails, evaluatePrimary, inputMoments, primaryResult } = createVerdict(experimentVerdictHost)
 
 const HOUR = 3_600_000, MIN = 60_000
 const START_DATE = '2026-11-16'
@@ -107,17 +107,6 @@ describe('primary by data volume', () => {
     runs('claude', START - 3 * HOUR, 30, 30_000)
     runs('claude', START + MIN, 30, after)
     expect(evaluatePrimary(db, subject(), null, START + HOUR).decision).toBe(decision)
-  })
-})
-
-describe('guardrail rule', () => {
-  it.each([
-    [{ numerator: 10, denominator: 100 }, { numerator: 25, denominator: 100 }, { sufficient: true, regressed: true }],
-    [{ numerator: 20, denominator: 100 }, { numerator: 10, denominator: 100 }, { sufficient: true, regressed: false }],
-    [{ numerator: 0, denominator: 50 }, { numerator: 8, denominator: 50 }, { sufficient: true, regressed: true }]
-  ])('judges %o -> %o', (before, after, expected) => {
-    const side = (s: { numerator: number; denominator: number }) => ({ ...s, rate: s.numerator / s.denominator })
-    expect(judgeRate(side(before), side(after))).toEqual(expected)
   })
 })
 

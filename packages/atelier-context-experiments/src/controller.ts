@@ -14,22 +14,18 @@ export interface ControllerOptions {
 const noStop = () => {}
 const NO_PROFILE: ControllerOptions = { profile: () => ({}) }
 export function createController(host: ContextExperimentHost, options: ControllerOptions = NO_PROFILE) {
-const { listContextExperiments, enqueueContextExperiment, registerContextExperiment, save, record, revert, applySwitch, switchState, overlaps, defaultDeps, startQueuedExperiment, recoverExperimentSwitches } = host
-const { EXPERIMENT_RULES, describe, evaluateGuardrails, evaluatePrimary } = createVerdict(host.verdict)
-const HOUR = 3_600_000, DAY = 24 * HOUR
-const EXPERIMENT_TIMING = { firstSweepMs: 2 * 60_000, sweepMs: HOUR } as const
-const HOLDING = ['running']
+const { listContextExperiments, enqueueContextExperiment, registerContextExperiment, save, record, revert, switchState, overlaps, defaultDeps, startQueuedExperiment, recoverExperimentSwitches } = host
+const { EXPERIMENT_RULES, lastChange, watchExpired, describe, evaluateGuardrails, evaluatePrimary } = createVerdict(host.verdict)
+const EXPERIMENT_TIMING = { firstSweepMs: 2 * 60_000, sweepMs: 3_600_000 } as const
 /** The last overlapping switch change before `at` (another experiment's start, or its revert):
  * the baseline begins there. Null when none, so the baseline cap applies. */
 function baselineFor(db: Database.Database, exp: Pick<ContextExperiment, 'id' | 'scope'>, at: number): number | null {
-  let last: number | null = null
+  let last = NaN
   for (const other of listContextExperiments(db)) {
     if (other.id === exp.id || other.startedAt === null || !overlaps(other.scope, exp.scope)) continue
-    for (const changed of [other.startedAt, other.status === 'reverted' ? other.settledAt : null]) {
-      if (changed !== null && changed < at && (last === null || changed > last)) last = changed
-    }
+    last = lastChange(at, last, other.startedAt, other.status === 'reverted' ? other.settledAt ?? NaN : NaN)
   }
-  return last
+  return Number.isNaN(last) ? null : last
 }
 
 const note = (exp: ContextExperiment, text: string): ContextExperiment => ({ ...exp, notes: [...exp.notes, text] })
@@ -135,7 +131,7 @@ function watchGuardrails(db: Database.Database, now: number, deps: ExperimentDep
       next = { ...next, notices: [...next.notices, key] }
     }
     if (evaluation.allSufficient) next = note({ ...next, status: 'kept', settledAt: now }, `${iso(now)} watch complete: every guardrail has enough events${evaluation.softRegressed.length ? `; soft regressions: ${evaluation.softRegressed.join('; ')}` : ''}.`)
-    else if (now - (exp.keptAt ?? exp.startedAt!) >= EXPERIMENT_RULES.watchMaxDays * DAY) {
+    else if (watchExpired(exp.keptAt ?? exp.startedAt!, now)) {
       const short = evaluation.guardrails.filter(g => !g.sufficient).map(g => g.key).join(', ')
       next = note({ ...next, status: 'kept', settledAt: now }, `${iso(now)} watch ended after ${EXPERIMENT_RULES.watchMaxDays} days; insufficient guardrails: ${short}.`)
     }
@@ -184,7 +180,7 @@ async function runSweep(db: Database.Database, now: number, deps: ExperimentDeps
     catch (error) { deps.log('primary failed', { id: exp.id, error: error instanceof Error ? error.message : String(error) }) }
   }
   watchGuardrails(db, now, deps, stamps.experiment)
-  const reserved: ExperimentScope[] = listContextExperiments(db).filter(e => HOLDING.includes(e.status)).map(e => e.scope)
+  const reserved: ExperimentScope[] = listContextExperiments(db, 'running').map(e => e.scope)
   for (const exp of listContextExperiments(db, 'queued')) {
     const blocked = reserved.some(scope => overlaps(scope, exp.scope))
     reserved.push(exp.scope)
@@ -200,14 +196,12 @@ let started = false
 function startContextExperiments(getDb: () => Database.Database): () => void {
   if (started || !host.active()) return noStop
   started = true
-  let stopped = false, busy = false, timer: ReturnType<typeof setTimeout> | undefined
+  let stopped = false, timer: ReturnType<typeof setTimeout> | undefined
   const loop = async () => {
-    if (stopped || busy) return
-    busy = true
+    if (stopped) return
     try { await sweepContextExperiments(getDb(), Date.now()) }
     catch (error) { console.warn('[context-experiments] sweep failed:', error instanceof Error ? error.message : error) }
     finally {
-      busy = false
       if (!stopped) { timer = setTimeout(() => void loop(), EXPERIMENT_TIMING.sweepMs); timer.unref() }
     }
   }
