@@ -1,6 +1,6 @@
 //! Numeric limits shared by proposals, direct uploads and previews.
 //! Byte buffers, decoding and approval remain in the host.
-#![no_std]
+#![cfg_attr(target_arch = "wasm32", no_std)]
 const IMAGE: u32 = 10 * 1024 * 1024;
 const COUNT: u32 = 8;
 const ROWS: u32 = 64;
@@ -188,7 +188,7 @@ pub extern "C" fn field(
 
 #[no_mangle]
 pub extern "C" fn preview_capacity(n: usize) -> bool {
-    n <= 48
+    n <= CACHE_ENTRIES
 }
 
 #[no_mangle]
@@ -219,4 +219,17 @@ fn policy_limits() {
     assert_eq!(resize_step(true, 2), 480);
     assert_eq!(resize_step(true, 3), 0);
     assert_eq!(resize_step(false, 3), 1000);
+}
+
+const CACHE_ENTRIES: usize = 48;
+
+// The iframe uses static limits and the shared Rust read transitions.
+// Restrict history to previews even if the host returns an original.
+#[cfg(not(any(test, target_arch = "wasm32")))]
+fn main() {
+    println!(
+        r#"{{"tasks":32,"images":{},"encodedPreview":{}}}"#,
+        CACHE_ENTRIES,
+        encoded(PREVIEW)
+    );
 }
