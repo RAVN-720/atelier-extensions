@@ -1,13 +1,13 @@
 //! Keep postings and one row of overlap counts. Only the requested best
 //! candidates survive each row. The host owns text normalization and hashes.
 mod bundles;
-mod run_scope;
 mod calibration;
 mod exits;
 mod places;
 mod queue;
 mod ratings;
 mod retention;
+mod run_scope;
 mod schedule;
 mod sections;
 mod sentences;
@@ -95,102 +95,124 @@ fn near(a: &[u32], b: &[u32], threshold: f64) -> bool {
     count as f64 / (a.len() + b.len() - count) as f64 >= threshold
 }
 
-fn rank(input: &[u32], limit: usize, min_shared: usize, threshold: f64) -> Option<Vec<Candidate>> {
-    let (&terms, mut input) = input.split_first()?;
-    if terms as usize > input.len() {
-        return None;
-    }
-    let mut posts = vec![Vec::<usize>::new(); terms as usize];
-    let mut units = vec![];
-    while !input.is_empty() {
-        let (h, rest) = input.split_at_checked(4)?;
-        let (ids, rest) = rest.split_at_checked(h[2] as usize)?;
-        let (shingles, rest) = rest.split_at_checked(h[3] as usize)?;
-        input = rest;
-        let mut row = Unit {
-            layer: h[0],
-            doc: h[1] != 0,
+// Per-pass state. The shared input buffer only needs to fit the largest unit.
+// New term IDs are dense in first occurrence order across submitted rows.
+#[derive(Default)]
+struct Candidates {
+    units: Vec<Unit>,
+    posts: Vec<Vec<usize>>,
+    words: usize,
+}
+impl Candidates {
+    fn push(&mut self, layer: u32, doc: bool, terms: usize, row: &[u32]) -> bool {
+        let Some((ids, shingles)) = row.split_at_checked(terms) else {
+            return false;
+        };
+        // Keep the previous encoded-corpus address space limit.
+        if row.len() + 4 > 0x1ffffffe - self.words {
+            return false;
+        }
+        self.words += row.len() + 4;
+        for &id in ids {
+            let key = id as usize;
+            if key == self.posts.len() {
+                self.posts.push(Vec::new());
+            }
+            let Some(list) = self.posts.get_mut(key) else {
+                return false;
+            };
+            list.push(self.units.len());
+        }
+        let mut unit = Unit {
+            layer,
+            doc,
             terms: ids.to_vec(),
             shingles: shingles.to_vec(),
         };
-        row.terms.sort_unstable();
-        row.shingles.sort_unstable();
-        for &id in &row.terms {
-            posts.get_mut(id as usize)?.push(units.len());
-        }
-        units.push(row)
+        unit.terms.sort_unstable();
+        unit.shingles.sort_unstable();
+        self.units.push(unit);
+        true
     }
-    let n = units.len();
-    let cap = 8.max((n as f64 * 0.15).floor() as usize);
-    let weights: Vec<_> = posts
-        .iter()
-        .map(|p| {
-            if (2..=cap).contains(&p.len()) {
-                unsafe { host::idf(n, p.len()) }
-            } else {
-                0.
-            }
-        })
-        .collect();
-    let mut row = vec![(0usize, 0., 0usize); n];
-    let mut touched = vec![];
-    let mut best: BinaryHeap<Candidate> = BinaryHeap::new();
-    for (i, a) in units.iter().enumerate() {
-        for &term in &a.terms {
-            let id = term as usize;
-            if weights[id] == 0. {
-                continue;
-            }
-            let list = &posts[id];
-            let start = list.partition_point(|&j| j <= i);
-            for &j in &list[start..] {
-                let e = &mut row[j];
-                if e.0 == 0 {
-                    touched.push(j);
-                    e.2 = id;
+    fn rank(self, limit: usize, min_shared: usize, threshold: f64) -> Vec<Candidate> {
+        let Self { units, posts, .. } = self;
+        let n = units.len();
+        let cap = 8.max((n as f64 * 0.15).floor() as usize);
+        let weights: Vec<_> = posts
+            .iter()
+            .map(|p| {
+                if (2..=cap).contains(&p.len()) {
+                    unsafe { host::idf(n, p.len()) }
+                } else {
+                    0.
                 }
-                e.0 += 1;
-                e.1 += weights[id];
-            }
-        }
-        for j in touched.drain(..) {
-            let b = &units[j];
-            let (count, sum, first) = std::mem::take(&mut row[j]);
-            if (a.doc && b.doc) || !unsafe { host::together(i, j) } {
-                continue;
-            }
-            let duplicate = near(&a.shingles, &b.shingles, threshold);
-            if !duplicate && count < min_shared {
-                continue;
-            }
-            let weight = sum / (a.terms.len() as f64 * b.terms.len() as f64).sqrt()
-                + if duplicate { 100. } else { 0. };
-            let tier = if weight >= 100. {
-                0
-            } else if a.doc || b.doc {
-                3
-            } else if a.layer != b.layer {
-                1
-            } else {
-                2
-            };
-            let pair = Candidate {
-                tier,
-                weight,
-                first,
-                a: i,
-                b: j,
-            };
-            if best.len() < limit {
-                best.push(pair)
-            } else if let Some(mut worst) = best.peek_mut() {
-                if pair < *worst {
-                    *worst = pair
+            })
+            .collect();
+        let mut row = vec![(0usize, 0., 0usize); n];
+        let mut touched = vec![];
+        let mut best: BinaryHeap<Candidate> = BinaryHeap::new();
+        for (i, a) in units.iter().enumerate() {
+            for &term in &a.terms {
+                let id = term as usize;
+                if weights[id] == 0. {
+                    continue;
+                }
+                let list = &posts[id];
+                let start = list.partition_point(|&j| j <= i);
+                for &j in &list[start..] {
+                    let e = &mut row[j];
+                    if e.0 == 0 {
+                        touched.push(j);
+                        e.2 = id;
+                    }
+                    e.0 += 1;
+                    e.1 += weights[id];
                 }
             }
+            for j in touched.drain(..) {
+                let b = &units[j];
+                let (count, sum, first) = std::mem::take(&mut row[j]);
+                if (a.doc && b.doc) || !unsafe { host::together(i, j) } {
+                    continue;
+                }
+                let duplicate = near(&a.shingles, &b.shingles, threshold);
+                if !duplicate && count < min_shared {
+                    continue;
+                }
+                let weight = sum / (a.terms.len() as f64 * b.terms.len() as f64).sqrt()
+                    + if duplicate { 100. } else { 0. };
+                let tier = if weight >= 100. {
+                    0
+                } else if a.doc || b.doc {
+                    3
+                } else if a.layer != b.layer {
+                    1
+                } else {
+                    2
+                };
+                let pair = Candidate {
+                    tier,
+                    weight,
+                    first,
+                    a: i,
+                    b: j,
+                };
+                if best.len() < limit {
+                    best.push(pair)
+                } else if let Some(mut worst) = best.peek_mut() {
+                    if pair < *worst {
+                        *worst = pair
+                    }
+                }
+            }
         }
+        best.into_sorted_vec()
     }
-    Some(best.into_sorted_vec())
+}
+thread_local! { static CANDIDATES: RefCell<Candidates> = RefCell::new(Candidates::default()); }
+#[no_mangle]
+pub extern "C" fn candidate_row(layer: u32, doc: bool, terms: usize) -> bool {
+    CANDIDATES.with_borrow_mut(|index| INPUT.with_borrow(|row| index.push(layer, doc, terms, row)))
 }
 
 thread_local! {static INPUT:RefCell<Vec<u32>>=const{RefCell::new(Vec::new())};static OUTPUT:RefCell<Vec<f64>>=const{RefCell::new(Vec::new())};}
@@ -203,9 +225,7 @@ pub extern "C" fn reserve(n: usize) -> *mut u32 {
 }
 #[no_mangle]
 pub extern "C" fn evaluate(limit: usize, min_shared: usize, threshold: f64) -> i32 {
-    let Some(pairs) = INPUT.with_borrow(|v| rank(v, limit, min_shared, threshold)) else {
-        return -1;
-    };
+    let pairs = CANDIDATES.take().rank(limit, min_shared, threshold);
     OUTPUT.with_borrow_mut(|out| {
         out.clear();
         for p in pairs {
@@ -256,30 +276,46 @@ mod tests {
     use super::*;
     #[test]
     fn top_ties_and_docs() {
-        let mut input = vec![2];
-        for layer in 0..5 {
-            input.extend([layer, (layer >= 3) as u32, 2, 1, 0, 1, layer]);
-        }
-        let rows = rank(&input, 4, 2, 0.6).unwrap();
+        let build = || {
+            let mut index = Candidates::default();
+            for layer in 0..5 {
+                assert!(index.push(layer, layer >= 3, 2, &[0, 1, layer]));
+            }
+            index
+        };
+        assert_eq!(build().rank(15, 2, 0.6).len(), 9);
+        let rows = build().rank(4, 2, 0.6);
         assert_eq!(
             rows.iter().map(|c| (c.a, c.b, c.tier)).collect::<Vec<_>>(),
             [(0, 1, 1), (0, 2, 1), (1, 2, 1), (0, 3, 3)]
         );
-        assert_eq!(rank(&input, 15, 2, 0.6).unwrap().len(), 9);
     }
     #[test]
     fn one_term_needs_near_identity() {
-        let a = [1, 1, 0, 1, 2, 0, 3, 4, 2, 0, 1, 2, 0, 4, 3];
-        assert_eq!(rank(&a, 2, 2, 0.6).unwrap()[0].tier, 0);
-        assert!(rank(&a[..a.len() - 1], 2, 2, 0.6).is_none());
+        let mut index = Candidates::default();
+        assert!(index.push(1, false, 1, &[0, 3, 4]));
+        assert!(index.push(2, false, 1, &[0, 4, 3]));
+        assert_eq!(index.rank(2, 2, 0.6)[0].tier, 0);
+        assert!(!Candidates::default().push(1, false, 2, &[0]));
+        assert!(!Candidates::default().push(1, false, 1, &[u32::MAX]));
     }
     #[test]
     fn common_terms_are_excluded() {
-        let mut input = vec![1];
+        let mut index = Candidates::default();
         for i in 0..9 {
-            input.extend([i, 0, 1, 1, 0, 0]);
+            assert!(index.push(i, false, 1, &[0, 0]));
         }
-        assert!(rank(&input, 100, 1, 0.6).unwrap().is_empty());
+        assert!(index.rank(100, 1, 0.6).is_empty());
+    }
+    #[test]
+    fn one_row_is_sufficient_for_large_corpora() {
+        for i in 0..4096 {
+            unsafe { reserve(1).write(i) };
+            assert!(candidate_row(i, false, 1));
+        }
+        assert_eq!(INPUT.with_borrow(Vec::len), 1);
+        assert_eq!(evaluate(2, 1, 0.6), 0);
+        assert!(CANDIDATES.with_borrow(|index| index.posts.is_empty()));
     }
     #[test]
     fn policy_limits() {

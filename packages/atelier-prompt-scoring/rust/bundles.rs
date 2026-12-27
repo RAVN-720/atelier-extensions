@@ -10,27 +10,29 @@ struct Membership {
 }
 
 impl Membership {
-    fn read(count: usize, input: &mut &[u32], limit: Option<usize>) -> Option<Self> {
-        let mut reverse = vec![vec![]; count];
-        let mut rows = vec![];
-        while !input.is_empty() && Some(rows.len()) != limit {
-            let (&n, rest) = input.split_first()?;
-            let (ids, tail) = rest.split_at_checked(n as usize)?;
-            *input = tail;
-            let mut row = vec![];
-            for &id in ids {
-                let postings = reverse.get_mut(id as usize)?;
-                if postings.last() != Some(&rows.len()) {
-                    postings.push(rows.len());
-                    row.push(id);
-                }
+    // Resolve duplicate links in block order, including repeated hashes that
+    // came from distinct units. Preserve first occurrence for cache traversal.
+    fn index(&mut self, count: usize, mut order: Option<&mut Vec<u32>>) -> bool {
+        self.reverse = vec![Vec::new(); count];
+        for (i, row) in self.rows.iter_mut().enumerate() {
+            if row.iter().any(|&id| id as usize >= count) {
+                return false;
             }
-            rows.push(row);
+            row.retain(|&id| {
+                let postings = &mut self.reverse[id as usize];
+                if postings.last() == Some(&i) {
+                    return false;
+                }
+                if postings.is_empty() {
+                    if let Some(ids) = &mut order {
+                        ids.push(id);
+                    }
+                }
+                postings.push(i);
+                true
+            });
         }
-        if limit.is_some_and(|n| rows.len() != n) {
-            return None;
-        }
-        Some(Self { rows, reverse })
+        true
     }
     fn intersect(&self, left: usize, right: usize) -> bool {
         let a = &self.reverse[left];
@@ -42,6 +44,7 @@ impl Membership {
 
 #[derive(Default)]
 struct Bundles {
+    order: Vec<u32>,
     blocks: Membership,
     runs: Membership,
     seen_units: Vec<bool>,
@@ -52,19 +55,29 @@ struct Bundles {
 }
 
 impl Bundles {
-    fn build(count: usize, block_count: usize, mut input: &[u32]) -> Option<Self> {
-        let blocks = Membership::read(count, &mut input, Some(block_count))?;
-        let runs = Membership::read(block_count, &mut input, None)?;
-        let size = runs.rows.len();
-        Some(Self {
-            blocks,
-            runs,
-            seen_units: vec![false; count],
-            seen_blocks: vec![false; block_count],
-            seen_runs: vec![false; size],
-            active: Vec::with_capacity(size),
-            row: Vec::with_capacity(count),
-        })
+    fn run(&mut self, ids: &[u32]) -> bool {
+        for &id in ids {
+            if id as usize == self.blocks.rows.len() {
+                self.blocks.rows.push(Vec::new());
+            }
+            if id as usize >= self.blocks.rows.len() {
+                return false;
+            }
+        }
+        self.runs.rows.push(ids.to_vec());
+        true
+    }
+    fn finish(&mut self, count: usize) -> bool {
+        let blocks = self.blocks.rows.len();
+        if !self.blocks.index(count, Some(&mut self.order)) || !self.runs.index(blocks, None) {
+            return false;
+        }
+        self.seen_units.resize(count, false);
+        self.seen_blocks.resize(blocks, false);
+        self.seen_runs.resize(self.runs.rows.len(), false);
+        self.row.reserve(count);
+        self.active.reserve(self.runs.rows.len());
+        self.order.len() == count
     }
 
     fn together(&self, a: usize, b: usize) -> bool {
@@ -171,12 +184,20 @@ impl Bundles {
 
 thread_local! {static BUNDLES:RefCell<Bundles>=RefCell::new(Bundles::default());}
 #[no_mangle]
-pub extern "C" fn index_bundles(count: usize, blocks: usize) -> bool {
-    let Some(index) = super::INPUT.with_borrow(|v| Bundles::build(count, blocks, v)) else {
-        return false;
-    };
-    BUNDLES.set(index);
-    true
+pub extern "C" fn bundle_run() -> bool {
+    BUNDLES.with_borrow_mut(|s| super::INPUT.with_borrow(|ids| s.run(ids)))
+}
+#[no_mangle]
+pub extern "C" fn bundle_member(slot: usize, id: u32) {
+    BUNDLES.with_borrow_mut(|s| s.blocks.rows[slot].push(id));
+}
+#[no_mangle]
+pub extern "C" fn index_bundles(count: usize) -> bool {
+    BUNDLES.with_borrow_mut(|s| s.finish(count))
+}
+#[no_mangle]
+pub extern "C" fn bundle_id(i: usize) -> u32 {
+    BUNDLES.with_borrow(|s| s.order[i])
 }
 #[no_mangle]
 pub extern "C" fn co_bundled(a: usize, b: usize) -> bool {
@@ -197,12 +218,12 @@ pub extern "C" fn neighbor_ids() -> *const u32 {
 
 #[test]
 fn ordered_unique_neighbors() {
-    let mut index = Bundles::build(
-        5,
-        3,
-        &[4, 0, 1, 0, 2, 3, 2, 3, 0, 1, 4, 0, 2, 0, 0, 1, 1, 1, 2],
-    )
-    .unwrap();
+    let mut index = Bundles::default();
+    assert!(index.run(&[0, 0]));
+    assert!(index.run(&[1]));
+    assert!(index.run(&[2]));
+    index.blocks.rows = vec![vec![0, 1, 0, 2], vec![2, 3, 0], vec![4]];
+    assert!(index.finish(5));
     assert_eq!(index.neighbors(0), &[1, 2, 3]);
     assert_eq!(index.neighbors(2), &[0, 1, 3]);
     assert_eq!(index.neighbors(4), &[]);
@@ -211,14 +232,18 @@ fn ordered_unique_neighbors() {
     assert!(index.together(0, 3));
     assert!(!index.together(0, 0));
     assert!(!index.together(1, 3));
-    assert!(Bundles::build(2, 1, &[1, 2]).is_none());
-    assert!(Bundles::build(2, 1, &[3, 1]).is_none());
-    assert!(Bundles::build(2, 2, &[0]).is_none());
-    assert!(Bundles::build(2, 1, &[0, 1, 1]).is_none());
+    assert!(!Bundles::default().run(&[2]));
+    let mut invalid = Bundles::default();
+    invalid.blocks.rows.push(vec![2]);
+    assert!(!invalid.finish(2));
 }
 #[test]
 fn largest_deduplicates_overlaps_and_retains_first_tie() {
-    let mut index = Bundles::build(4, 3, &[2, 0, 1, 2, 1, 2, 1, 3, 2, 0, 1, 2, 1, 2]).unwrap();
+    let mut index = Bundles::default();
+    assert!(index.run(&[0, 1]));
+    assert!(index.run(&[1, 2]));
+    index.blocks.rows = vec![vec![0, 1], vec![1, 2], vec![3]];
+    assert!(index.finish(4));
     assert_eq!(index.largest(), &[0, 1, 2]);
     assert_eq!(index.neighbors(1), &[0, 2, 3]);
     assert_eq!(index.neighbors(3), &[1, 2]);

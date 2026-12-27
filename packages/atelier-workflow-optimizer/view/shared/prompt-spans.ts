@@ -1,5 +1,5 @@
 import type { PromptDraft, PromptSpan } from '../../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
-import { lines } from '../alignment.json'
+import { lines, reverse } from '../alignment.json'
 
 export interface TextRange { start: number; end: number }
 export type SentenceForm = 'bullet' | 'prose' | 'row' | 'quote'
@@ -117,73 +117,64 @@ export function spansOverlap(a: PromptSpan | null, b: PromptSpan | null): boolea
 
 /** Cells of the comparison table at most; beyond it only the equal ends are paired. */
 const MAX_CELLS = 1_100_000
-/** Pairs of equal sentences, in order on both sides; a sentence of `a` may also read as its alias. */
 type Alias = ReadonlyArray<string | null> | ((index: number, other: string) => boolean)
+
+// Both alignment budgets bound the shorter side to 1,415 entries. Only
+// intern that side, including its aliases. Zero never matches an unknown ID.
+export function matchWindow(a: readonly string[], b: readonly string[], head: number, rows: number, columns: number, alias: Alias = []) {
+  if (typeof alias === 'function') return (i: number, j: number) => alias(head + i, b[head + j])
+  const ids = new Map<string, number>(), leftFirst = rows <= columns
+  let shared = false
+  function id(word: string | null, insert: boolean) {
+    if (word == null) return 0
+    const found = ids.get(word)
+    if (found !== undefined) { if (!insert) shared = true; return found }
+    if (!insert) return -1
+    ids.set(word, ids.size + 1)
+    return ids.size
+  }
+  const index = (values: readonly (string | null)[], size: number, insert: boolean) => {
+    const row = new Int16Array(size)
+    for (let i = 0; i < size; i++) row[i] = id(values[head + i], insert)
+    return row
+  }
+  const first = leftFirst ? index(a, rows, true) : index(b, columns, true)
+  const other = alias.length ? index(alias, rows, leftFirst) : null
+  const left = leftFirst ? first : index(a, rows, false)
+  const right = leftFirst ? index(b, columns, false) : first
+  if (!shared) return null
+  return (i: number, j: number) => left[i] === right[j] || (other !== null && other[i] === right[j])
+}
+
 function matches(a: readonly string[], b: readonly string[], alias: Alias, emit: (a: number, b: number) => void) {
-  const custom = typeof alias === 'function'
-  let equal = custom ? (i: number, j: number) => alias(i, b[j]) : (i: number, j: number) => a[i] === b[j] || alias[i] === b[j]
+  const equal = typeof alias === 'function' ? (i: number, j: number) => alias(i, b[j]) : (i: number, j: number) => a[i] === b[j] || alias[i] === b[j]
   let head = 0, tail = 0
   while (head < a.length && head < b.length && equal(head, head)) { emit(head, head); head++ }
   while (tail < a.length - head && tail < b.length - head && equal(a.length - 1 - tail, b.length - 1 - tail)) tail++
   const rows = a.length - head - tail, columns = b.length - head - tail
-  if (rows && columns && rows * columns <= MAX_CELLS) {
-    // Intern the shorter middle only. Avoid rescanning long common prefixes
-    // inside the comparison loop and skip disjoint edits altogether.
-    let overlap = custom
-    if (!custom) {
-      const ids = new Map<string, number>()
-      const intern = (value: string | null | undefined, insert: boolean) => {
-        if (value == null) return 0
-        const id = ids.get(value)
-        if (id !== undefined) { if (!insert) overlap = true; return id }
-        if (!insert) return -1
-        ids.set(value, ids.size + 1)
-        return ids.size
+  const same = rows && columns && rows * columns <= MAX_CELLS && matchWindow(a, b, head, rows, columns, alias)
+  if (same) {
+    // One traceback bit per cell plus one packed row of suffix differences.
+    const down = new Uint8Array(Math.ceil(rows * columns / 8)), below = new Uint8Array(Math.ceil(columns / 8))
+    for (let i = rows - 1; i >= 0; i--) {
+      let carry = 0
+      for (let j = columns - 1; j >= 0; j--) {
+        const byte = j >> 3, shift = j & 7, old = (below[byte] >> shift) & 1
+        const step = reverse[old | (carry << 1) | (Number(same(i, j)) << 2)]
+        below[byte] ^= (step.rise ^ old) << shift
+        carry = step.side
+        const bit = i * columns + j
+        if (step.down) down[bit >> 3] |= 1 << (bit & 7)
       }
-      // At most two IDs per row of the shorter side, bounded by 2 * sqrt(MAX_CELLS).
-      const left = new Int16Array(rows), other = new Int16Array(rows), right = new Int16Array(columns)
-      const leftFirst = rows <= columns
-      const indexRight = () => { for (let j = 0; j < columns; j++) right[j] = intern(b[head + j], !leftFirst) }
-      if (!leftFirst) indexRight()
-      for (let i = 0; i < rows; i++) {
-        left[i] = intern(a[head + i], leftFirst)
-        other[i] = intern(alias[head + i], leftFirst)
-      }
-      if (leftFirst) indexRight()
-      equal = (i, j) => left[i - head] === right[j - head] || other[i - head] === right[j - head]
     }
-    if (overlap) trace(rows, columns, head, custom, equal, emit)
+    for (let i = 0, j = 0; i < rows && j < columns;) {
+      const bit = i * columns + j
+      if (same(i, j)) { emit(head + i, head + j); i++; j++ }
+      else if (down[bit >> 3] & (1 << (bit & 7))) i++
+      else j++
+    }
   }
   for (let k = tail; k > 0; k--) emit(a.length - k, b.length - k)
-}
-
-function trace(rows: number, columns: number, head: number, custom: boolean, equal: (i: number, j: number) => boolean, emit: (a: number, b: number) => void) {
-  // Match rust/prompt.rs using one score row and a direction bit per cell.
-  // Preserve callback order, including reconstruction on tied scores.
-  const down = new Uint8Array(Math.ceil(rows * columns / 8))
-  const transpose = !custom && columns > rows
-  const height = transpose ? columns : rows, width = transpose ? rows : columns
-  const scores = new Uint16Array(width + 1)
-  for (let y = height - 1; y >= 0; y--) {
-    let diagonal = 0
-    for (let x = width - 1; x >= 0; x--) {
-      const i = transpose ? x : y, j = transpose ? y : x, prior = scores[x]
-      if (equal(head + i, head + j)) scores[x] = diagonal + 1
-      else {
-        const left = transpose ? scores[x + 1] : prior, right = transpose ? prior : scores[x + 1]
-        const bit = i * columns + j
-        if (left >= right) down[bit >>> 3] |= 1 << (bit & 7)
-        scores[x] = Math.max(left, right)
-      }
-      diagonal = prior
-    }
-  }
-  for (let i = 0, j = 0; i < rows && j < columns;) {
-    const bit = i * columns + j
-    if (equal(head + i, head + j)) { emit(head + i, head + j); i++; j++ }
-    else if (down[bit >>> 3] & (1 << (bit & 7))) i++
-    else j++
-  }
 }
 
 export interface SentencePairing {

@@ -1047,6 +1047,16 @@ describe('source availability and worker pointers', () => {
   })
 })
 
+it('keeps the first and last candidates when one intervening row grows Wasm memory', () => {
+  const [base] = corpusOf([{ ...GLOBAL_BLOCK, rules: ['Check package changes now.'] }]).units
+  const large = Array.from({ length: 20_000 }, (_, i) => 'word' + i).join(' ')
+  const rows = ['Check package changes now.', large, '', 'Check package changes now.']
+    .map((text, i) => ({ ...base, text, hash: String(i) }))
+  const all = candidatePairs(rows, 10, () => true)
+  expect(all.map(({ a, b }) => [a.hash, b.hash])).toEqual([['0', '3']])
+  expect(candidatePairs(rows, -1, () => true)).toEqual([])
+})
+
 it('bounds tied candidate lists and isolates interrupted and nested scorers', () => {
   const units = corpusOf([{ ...GLOBAL_BLOCK, rules: Array.from({ length: 6 }, (_, i) => `Observe package changes for example${i}.`) }]).units
   const all = candidatePairs(units, 100, () => true)
