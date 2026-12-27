@@ -1,3 +1,4 @@
+import blockIndex from './block-index.json'
 import { wasm } from './scorer-wasm.json'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -39,26 +40,8 @@ export interface UnitScope { project?: string; projects?: readonly string[]; wor
 export type BlockKind = 'global_file' | 'header' | 'core' | 'chat_rules' | 'stage_rules' | 'system_note' | 'shared_goal'
   | 'node_goal' | 'node_role' | 'workflow_prompt' | 'skill' | 'project_rules' | 'description' | 'repo_file' | 'doc' | 'charter' | 'preamble'
 
-/** Who reads a block of each kind, as the contradiction judge is told beside the block's label. */
-const AUDIENCE: Record<BlockKind, string> = {
-  global_file: 'every agent run on this Mac',
-  header: 'every Atelier chat, stage and owner run',
-  core: 'every Atelier chat, stage and owner run',
-  chat_rules: 'Atelier chats only',
-  stage_rules: 'every workflow stage',
-  system_note: 'the stages the engine adds it to',
-  shared_goal: 'every stage built on it',
-  node_goal: 'that one stage',
-  node_role: 'that one stage',
-  workflow_prompt: 'every stage of that workflow',
-  skill: 'the stages it is bound to',
-  project_rules: "that project's chats and stages",
-  description: 'read when routing new work',
-  repo_file: 'chats and stages in that checkout',
-  doc: 'read on demand',
-  charter: 'that owner run only',
-  preamble: 'that subagent type only'
-}
+/** Audience labels and the numeric run slots both come from the calibration compiler. */
+const blocksByKind: Record<BlockKind, { audience: string; slot: number }> = blockIndex
 
 export interface CorpusBlock {
   id: string; kind: BlockKind; label: string; source: string; file: string | null; text: string
@@ -124,21 +107,20 @@ export interface SectionPiece {
   items: Array<{ text: string; line: number }>
 }
 
-interface LineGroup { rows: number; line: number; judged: boolean }
-const clarityItem = (text: string) => {
-  const value = itemText(text)
-  return value.length >= MIN_UNIT_CHARS && !/^[^:]{1,40}:$/.test(value)
-}
+type Item = { text: string; line: number }
+type Piece = Item & { items: Item[] }
+const judged = (text: string) => text.length >= MIN_UNIT_CHARS && !/^[^:]{1,40}:$/.test(text)
 // The section reader uses no scoring callbacks. Keep the compiled module
 // but release any expanded memory once a large document has been read.
 interface Reader {
   memory: WebAssembly.Memory
   section_text(length: number): number
-  section_feed(first: boolean, done: boolean): number
+  section_feed(first: boolean, done: boolean, pack: boolean): number
   spans(): number
   outline_feed(first: boolean, last: boolean): number
   outline_spans(): number
   section_cut(sentences: boolean): number
+  section_join(kind: number, used: number, width: number): number
   run_add(slot: number, kind: number, doc: boolean, mask: number, project: number): void
   run_load(kind: number, project: number): number
   run_slots(): number
@@ -153,38 +135,65 @@ function getReader() {
   const unused = () => { throw new Error('Unexpected score callback during corpus scan') }
   return reader ??= new WebAssembly.Instance(scorerModule(), { env: { idf: unused, compare: unused, together: unused } }).exports as unknown as Reader
 }
-/** Consume group metadata before its paragraph. No Wasm view survives a feed. */
-function scanUnits(text: string, first: number, paragraph?: (body: string, line: number, groups: Map<number, LineGroup>) => void) {
-  const rules: Array<{ text: string; line: number }> = []
-  const groups = new Map<number, LineGroup>()
+function writeChunk(guest: Reader, chunk: string) {
+  const ptr = guest.section_text(chunk.length)
+  Buffer.from(guest.memory.buffer, ptr, chunk.length * 2).write(chunk, 'utf16le')
+}
+const CHUNK = 4096
+
+/** Rust emits intact rule spans and an optional plan for budgeted display pieces. */
+function scanUnits(text: string, first: number, pieces?: Piece[]) {
+  const rules: Item[] = []
   const guest = getReader()
   reader = undefined
-  const SINGLE = 0, PROSE = 2, TABLE = 3, PARAGRAPH = 4, CHUNK = 4096
+  const SINGLE = 0, PROSE = 2, TABLE = 3, PARAGRAPH = 4, ITEM = 5, BREAK = 6, JUDGED = 7, FENCED = 9
   const push = (raw: string, line: number) => {
     const value = itemText(raw)
-    if (value.length >= MIN_UNIT_CHARS && !/^[^:]{1,40}:$/.test(value)) rules.push({ text: value, line })
+    if (judged(value)) rules.push({ text: value, line })
+  }
+  let piece: Piece | undefined
+  const emit = () => {
+    if (piece) { piece.text = piece.text.trim(); pieces!.push(piece); piece = undefined }
+  }
+  const append = (kind: number, raw: string, line: number) => {
+    if (kind === BREAK) return emit()
+    if (kind !== ITEM) {
+      if (raw.length > SECTION_CHAR_BUDGET) emit()
+      while (raw.length > SECTION_CHAR_BUDGET) {
+        writeChunk(guest, raw.slice(0, SECTION_CHAR_BUDGET + 1))
+        const result = guest.section_cut(kind !== FENCED), cut = result & 65535
+        append(kind, raw.slice(0, cut), line)
+        emit()
+        line += result >>> 16
+        raw = raw.slice(cut)
+      }
+      if (!raw.trim()) return
+      const gap = guest.section_join(kind, piece?.text.length ?? 0, raw.length)
+      if (!gap) { emit(); piece = { text: raw, line, items: [] } }
+      else piece!.text += (gap === 2 ? '\n\n' : '\n') + raw
+    }
+    if ((kind === ITEM || kind === JUDGED) && judged(itemText(raw))) piece!.items.push({ text: raw.trim(), line })
   }
   for (let offset = 0; offset < text.length; offset += CHUNK) {
-    const chunk = text.slice(offset, offset + CHUNK)
-    const ptr = guest.section_text(chunk.length)
-    Buffer.from(guest.memory.buffer, ptr, chunk.length * 2).write(chunk, 'utf16le')
-    const size = guest.section_feed(offset === 0, offset + chunk.length === text.length)
+    writeChunk(guest, text.slice(offset, offset + CHUNK))
+    const size = guest.section_feed(offset === 0, offset + CHUNK >= text.length, !!pieces)
+    // A cut reuses the input buffer. A group longer than the budget implies
+    // at least one input chunk already reserved the necessary lookahead.
     const spans = new Uint32Array(guest.memory.buffer, guest.spans(), size)
     for (let i = 0; i < size; i += 5) {
       const kind = spans[i], line = first + spans[i + 3]
-      if (kind === PARAGRAPH) {
-        paragraph?.(text.slice(spans[i + 1], spans[i + 2]), line, groups)
-        groups.clear()
+      if (kind === SINGLE) continue
+      if (kind >= PARAGRAPH) {
+        if (pieces) append(kind, text.slice(spans[i + 1], spans[i + 2]), line)
         continue
       }
-      if (paragraph) groups.set(line, { rows: spans[i + 4], line, judged: kind !== SINGLE })
-      if (kind === SINGLE) continue
       const raw = text.slice(spans[i + 1], spans[i + 2]).trim()
       if (kind === PROSE) for (const sentence of raw.split(SENTENCE_END)) push(sentence, line)
       else if (kind === TABLE) push(raw.split('|').map(cell => cell.trim()).filter(Boolean).join(' — '), line)
       else push(raw, line)
     }
   }
+  emit()
   if (guest.memory.buffer.byteLength <= 1024 * 1024) reader = guest
   return rules
 }
@@ -202,55 +211,8 @@ export function splitSections(text: string): SectionPiece[] {
     for (let i = 0; i < leading; i++) if (raw.charCodeAt(i) === 10) start++
     // Avoid retaining an entire file through one small section.
     const body = raw.length - leading < text.length / 2 ? Buffer.from(raw.slice(leading), 'utf16le').toString('utf16le') : raw.slice(leading)
-    type Item = { text: string; line: number }
-    const pieces: Array<{ text: string; line: number; items: Item[] }> = []
-    let chunk = '', chunkLine = start, chunkItems: Item[] = []
-    const emit = () => { if (chunk.trim()) pieces.push({ text: chunk.trim(), line: chunkLine, items: chunkItems }); chunk = ''; chunkItems = [] }
-    const append = (part: string, line: number, separator: string, items: Item[] = []) => {
-      if (!part.trim()) return
-      if (chunk && chunk.length + separator.length + part.length > SECTION_CHAR_BUDGET) emit()
-      if (!chunk) chunkLine = line
-      chunk += (chunk ? separator : '') + part
-      chunkItems.push(...items)
-    }
-    const itemOf = (text: string, line: number): Item[] => clarityItem(text) ? [{ text: text.trim(), line }] : []
-    /** Cuts an oversized part at its last sentence end within budget (`sentences`), else its last whitespace, else a codepoint. */
-    const cutAll = (part: string, line: number, sentences: boolean, judged: boolean) => {
-      emit()
-      let rest = part, restLine = line
-      while (rest.length > SECTION_CHAR_BUDGET) {
-        const window = rest.slice(0, SECTION_CHAR_BUDGET + 1)
-        const guest = getReader(), ptr = guest.section_text(window.length)
-        Buffer.from(guest.memory.buffer, ptr, window.length * 2).write(window, 'utf16le')
-        const result = guest.section_cut(sentences), cut = result & 65535
-        const fragment = rest.slice(0, cut)
-        append(fragment, restLine, '', judged ? itemOf(fragment, restLine) : []); emit()
-        restLine += result >>> 16; rest = rest.slice(cut)
-      }
-      append(rest, restLine, '', judged ? itemOf(rest, restLine) : [])
-    }
-    // Collect intact rules before the section budget can split a sentence.
-    const rules = scanUnits(body, start, (paragraph, line, groups) => {
-      const rows = paragraph.split('\n')
-      if (paragraph.length <= SECTION_CHAR_BUDGET) {
-        const items = rows.flatMap((_, index) => {
-          const group = groups.get(line + index)
-          return group?.judged ? itemOf(rows.slice(index, index + group.rows).join('\n'), group.line) : []
-        })
-        append(paragraph, line, '\n\n', items); return
-      }
-      // Oversized: pack whole items, cutting a long one at sentence ends; fence lines keep the row path.
-      emit()
-      for (let index = 0; index < rows.length;) {
-        const group = groups.get(line + index), count = group?.rows ?? 1
-        const part = rows.slice(index, index + count).join('\n'), judged = group?.judged ?? false
-        if (part.length <= SECTION_CHAR_BUDGET) append(part, line + index, '\n', judged ? itemOf(part, line + index) : [])
-        else cutAll(part, line + index, group !== undefined, judged)
-        index += count
-      }
-      emit()
-    })
-    emit()
+    const pieces: Piece[] = []
+    const rules = scanUnits(body, start, pieces)
     // Both sequences are ordered by source line. An equal boundary
     // belongs to the later piece, including repeated starts on long rows.
     let nextRule = 0
@@ -268,12 +230,9 @@ export function splitSections(text: string): SectionPiece[] {
   }
   // Snapshot sparse coordinates before the shared Wasm buffer grows in flush.
   const outline = getReader()
-  const size = 4096
-  for (let offset = 0; offset < text.length; offset += size) {
-    const chunk = text.slice(offset, offset + size)
-    const ptr = outline.section_text(chunk.length)
-    Buffer.from(outline.memory.buffer, ptr, chunk.length * 2).write(chunk, 'utf16le')
-    const count = outline.outline_feed(offset === 0, offset + chunk.length === text.length)
+  for (let offset = 0; offset < text.length; offset += CHUNK) {
+    writeChunk(outline, text.slice(offset, offset + CHUNK))
+    const count = outline.outline_feed(offset === 0, offset + CHUNK >= text.length)
     if (!count) continue
     const spans = new Uint32Array(outline.memory.buffer, outline.outline_spans(), count).slice()
     for (let i = 0; i < count; i += 2) {
@@ -321,7 +280,7 @@ export function unitsOf(blocks: CorpusBlock[], repoRoot: string | null = null): 
     for (const piece of splitSections(block.rules ?? block.text)) {
       const section = [...(block.context ?? []).map(heading => heading.text), piece.section].filter(Boolean).join(' / ')
       const hash = sectionHash(piece.text, section)
-      const entry = `${block.label}${piece.section ? ` / ${piece.section}` : ''}: ${AUDIENCE[block.kind]}`, entries = wheres.get(hash)
+      const entry = `${block.label}${piece.section ? ` / ${piece.section}` : ''}: ${blocksByKind[block.kind]?.audience}`, entries = wheres.get(hash)
       if (!entries) wheres.set(hash, [entry]); else if (!entries.includes(entry)) entries.push(entry)
       const sourceAt = (line: number, text: string) => {
         if (!block.file) return block.source
@@ -385,7 +344,7 @@ export function runBundles(blocks: CorpusBlock[], nodes: StageNodeRun[], project
   const guest = getReader()
   reader = undefined
   const runs = ['stage', 'chat', 'owner', 'subagent']
-  const present = new Set<string>(), kinds = ['global_file', 'header', 'core', 'project_rules', 'repo_file', 'chat_rules']
+  const present = new Set<string>()
   const ids = new Map<string, number>()
   const projectId = (name: string | null) => {
     if (name === null) return 1
@@ -393,7 +352,7 @@ export function runBundles(blocks: CorpusBlock[], nodes: StageNodeRun[], project
     return ids.get(name)!
   }
   for (let i = 0; i < blocks.length; i++) {
-    const block = blocks[i], kind = kinds.indexOf(block.kind)
+    const block = blocks[i], kind = blocksByKind[block.kind]?.slot ?? -1
     present.add(block.id)
     if (kind < 0) continue
     const mask = +block.reaches.includes('stage') | +block.reaches.includes('chat') << 1
