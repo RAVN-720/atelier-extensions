@@ -28605,7 +28605,7 @@
   var import_jsx_runtime10 = __toESM(require_jsx_runtime());
   var { t: uiText3 } = compiledMessages(messages_compiled_default);
   var message = (error) => error instanceof Error ? error.message : String(error);
-  function useSettings(client, read, write) {
+  function useSettings(client) {
     const [value, setValue] = (0, import_react57.useState)(null);
     const [error, setError] = (0, import_react57.useState)("");
     const [busy, setBusy] = (0, import_react57.useState)(true);
@@ -28624,7 +28624,7 @@
       pending.current = null;
       locked.current = false;
       setUncertain(false);
-      void client.call(read).then((result) => {
+      void client.call("system.quotaSettings").then((result) => {
         if (token === revision.current) setValue(result);
       }).catch((error2) => {
         if (token === revision.current) setError(message(error2));
@@ -28634,7 +28634,7 @@
       return () => {
         ++revision.current;
       };
-    }, [client, read, retry]);
+    }, [client, retry]);
     async function save(next) {
       if (locked.current) return;
       locked.current = true;
@@ -28645,7 +28645,7 @@
       setError("");
       setSaved(false);
       try {
-        const result = await client.call(write, request.value, request.id);
+        const result = await client.call("system.saveQuotaSettings", request.value, request.id);
         if (token === revision.current) {
           setValue(result);
           setSaved(true);
@@ -28679,7 +28679,7 @@
   }
   function MobileQuotaPreferences({ client }) {
     useLocale();
-    const settings = useSettings(client, "system.quotaSettings", "system.saveQuotaSettings");
+    const settings = useSettings(client);
     const { value } = settings;
     return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("section", { className: "mobile-stack mobile-settings-section", children: [
       value && /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
@@ -28857,34 +28857,26 @@
 
   // view/useRefreshResource.ts
   var confirmed = /* @__PURE__ */ new WeakMap();
-  function cacheEntry(identity) {
-    if (!identity) return;
-    let entries = confirmed.get(identity.scope);
-    if (!entries) {
-      entries = /* @__PURE__ */ new Map();
-      confirmed.set(identity.scope, entries);
-    }
-    let entry = entries.get(identity.key);
+  function settingsEntry(client) {
+    let entry = confirmed.get(client);
     if (!entry) {
       entry = { value: null, generation: 0, sequence: 0, applied: 0, subscribers: 0 };
-      entries.set(identity.key, entry);
+      confirmed.set(client, entry);
     }
     return entry;
   }
-  var noResourceSubscription = (_changed) => () => {
-  };
-  function useRefreshResource(read, subscribe2, active = true, initialValue = null, identity) {
-    const cached = (0, import_react58.useMemo)(() => cacheEntry(identity), [identity?.scope, identity?.key]);
-    const owner = (0, import_react58.useMemo)(() => ({}), [read, subscribe2, cached]);
+  function useRefreshResource(read, active, settingsClient) {
+    const cached = settingsClient && settingsEntry(settingsClient);
+    const owner = (0, import_react58.useMemo)(() => ({}), [read, cached]);
     const current = (0, import_react58.useRef)({ owner, active });
     current.current = { owner, active };
     const channel = (0, import_react58.useRef)(null);
-    const [snapshot, setSnapshot] = (0, import_react58.useState)({ owner, value: cached?.value ?? initialValue, loading: active, error: null });
+    const [snapshot, setSnapshot] = (0, import_react58.useState)({ owner, value: cached?.value ?? null, error: null });
     const latest = (0, import_react58.useRef)(snapshot);
     latest.current = snapshot;
     const valueNow = (0, import_react58.useCallback)(() => latest.current.owner === owner ? latest.current.value : cached?.value ?? null, [owner, cached]);
-    const publish = (0, import_react58.useCallback)((value, loading, error) => {
-      latest.current = { owner, value, loading, error };
+    const publish = (0, import_react58.useCallback)((value, error) => {
+      latest.current = { owner, value, error };
       setSnapshot(latest.current);
     }, [owner]);
     const isCurrent = (0, import_react58.useCallback)(() => current.current.owner === owner && current.current.active && channel.current !== null, [owner]);
@@ -28913,7 +28905,7 @@
         if (current.current.owner !== owner) return;
         if (cached) {
           if (generation !== cached.generation) {
-            publish(cached.value, true, null);
+            publish(cached.value, null);
             void next.refresh();
             return;
           }
@@ -28922,24 +28914,18 @@
             cached.applied = sequence;
           } else value = cached.value;
         }
-        publish(value, false, null);
+        publish(value, null);
       }, (error) => {
         if (current.current.owner !== owner) return;
         if (cached && generation !== cached.generation) {
-          publish(cached.value, true, null);
+          publish(cached.value, null);
           void next.refresh();
           return;
         }
-        publish(cached && cached.applied > 0 ? cached.value : valueNow(), false, error instanceof Error ? error.message : String(error));
+        publish(cached && cached.applied > 0 ? cached.value : valueNow(), error instanceof Error ? error.message : String(error));
       });
       channel.current = next;
-      publish(valueNow(), true, null);
-      const changed = () => {
-        if (cached) cached.generation++;
-        next.invalidate();
-        void next.refresh();
-      };
-      const unsubscribe = subscribe2(changed);
+      publish(valueNow(), null);
       const stopForeground = pollInForeground({ onForegroundChange: next.setEnabled, read: async () => {
         void next.refresh();
         return null;
@@ -28947,7 +28933,6 @@
       return () => {
         next.stop();
         stopForeground();
-        unsubscribe();
         if (channel.current === next) channel.current = null;
         if (cached) {
           cached.subscribers--;
@@ -28956,30 +28941,26 @@
           });
         }
       };
-    }, [owner, active, read, subscribe2, cached, publish, valueNow]);
+    }, [owner, active, read, cached, publish, valueNow]);
     const refresh = (0, import_react58.useCallback)(() => {
       if (!isCurrent()) return;
       if (cached) cached.generation++;
-      publish(valueNow(), true, null);
+      publish(valueNow(), null);
       channel.current.invalidate();
       void channel.current.refresh();
     }, [isCurrent, cached, publish, valueNow]);
-    const revalidate = (0, import_react58.useCallback)(() => {
-      if (isCurrent()) void channel.current.refresh();
-    }, [isCurrent]);
-    const commit = (0, import_react58.useCallback)((update) => {
+    const commit = (0, import_react58.useCallback)((value) => {
       if (!isCurrent()) return;
       channel.current.invalidate();
-      const value = update(valueNow());
       if (cached) {
         cached.generation++;
         cached.value = value;
         cached.applied = ++cached.sequence;
       }
-      publish(value, false, null);
+      publish(value, null);
       void channel.current.refresh();
-    }, [isCurrent, cached, publish, valueNow]);
-    return { ...snapshot.owner === owner ? snapshot : { value: cached?.value ?? null, loading: active, error: null }, owner, loading: active && (snapshot.owner !== owner || snapshot.loading), refresh, revalidate, commit, isCurrent };
+    }, [isCurrent, cached, publish]);
+    return { value: valueNow(), error: snapshot.owner === owner ? snapshot.error : null, refresh, commit };
   }
 
   // view/QuotaReminders.tsx
@@ -28988,7 +28969,7 @@
   function QuotaReminders({ client }) {
     useLocale();
     const read = (0, import_react59.useCallback)(() => client.call("system.quotaSettings"), [client]);
-    const { value, error, refresh, commit } = useRefreshResource(read, noResourceSubscription, true, null, { scope: client, key: "quotaSettings" });
+    const { value, error, refresh, commit } = useRefreshResource(read, true, client);
     const [failed, setFailed] = (0, import_react59.useState)(null);
     const sending = (0, import_react59.useRef)(Promise.resolve());
     const [pending, setPending] = (0, import_react59.useState)({});
@@ -28998,7 +28979,7 @@
         try {
           const keys = Object.keys(patch);
           const saved = await client.call("system.saveQuotaSettings", quotaSettingsPatch(validateQuotaSettings({ ...value, ...patch }), keys), crypto.randomUUID());
-          commit(() => saved);
+          commit(saved);
           setFailed(null);
         } catch (failure) {
           setFailed({ reason: errorText(failure), retry: () => save(patch) });
@@ -29113,13 +29094,13 @@
   function Sprint({ state }) {
     useLocale();
     const read = (0, import_react61.useCallback)(() => view.call("system.budget"), []);
-    const { value, error, refresh, commit } = useRefreshResource(read, noResourceSubscription, state.active);
+    const { value, error, refresh, commit } = useRefreshResource(read, state.active);
     (0, import_react61.useEffect)(() => {
       if (state.active) refresh();
     }, [state.revision, state.active, refresh]);
     const choose = async (mode, provider) => {
       const saved = await view.call("system.setQuotaSprint", { mode, provider }, crypto.randomUUID());
-      commit(() => saved);
+      commit(saved);
       view.emit("changed");
     };
     return value ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(QuotaSprintControls, { snapshot: { ...value, providers: value.accounts ?? value.providers }, scope: view, provider: state.params.provider === "codex" || state.params.provider === "claude" ? state.params.provider : void 0, onChange: choose }) : error ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("p", { role: "alert", children: [
