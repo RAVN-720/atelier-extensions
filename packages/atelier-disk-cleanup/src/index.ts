@@ -19,6 +19,10 @@ interface DiskPolicy {
   available_bytes(blocks: number, size: number, total: number, percent: number): number
   warn(a: bigint, b: bigint, c: bigint, d: bigint): number
   recent(now: number, at: number): number
+  poll(): number
+  settle_grace(): number
+  ready_to_settle(workflow: boolean, chats: number, turns: number, running: boolean, completed: number, at: number): number
+  after_prune(recovering: boolean, busy: boolean, freed: boolean, remoteDone: boolean, elapsed: number): number
   interval(): number
   outcome(total: number, freed: number, below: boolean): number
   threshold(): number
@@ -50,9 +54,9 @@ function errorChannel() {
 }
 
 export const DISK_CLEANUP_THRESHOLD_PERCENT = policy.threshold()
-export const DISK_POLL_MS = 5 * 60_000
+export const DISK_POLL_MS = policy.poll()
 export const PRUNE_INTERVAL_MS = policy.interval()
-export const SETTLE_GRACE_MS = 10 * 60_000
+export const SETTLE_GRACE_MS = policy.settle_grace()
 export const COOLDOWN_MS = policy.cooldown()
 export const ESCALATION_POINTS = policy.escalation()
 export const MAX_TASKS_PER_DAY = policy.max_tasks_per_day()
@@ -498,10 +502,12 @@ function createService(host: DiskCleanupHost, installation?: Installation, platf
         worktree = attempt(start).finally(() => { worktree = undefined })
         return worktree
       }
-      const retries: ArtifactPruneSummary[] = []
+      // A slow archive can span any number of polls. Retain only the
+      // totals and latest per-domain reasons, in retry order.
+      let retries: ArtifactPruneSummary | null = null
       retry = async start => {
         const result = await worktrees(start)
-        if (result) retries.push(result)
+        if (result) retries = combinePruneSummaries(retries, result)
       }
       let first: ArtifactPruneSummary | null = null
       try {
@@ -517,7 +523,7 @@ function createService(host: DiskCleanupHost, installation?: Installation, platf
         retry = undefined
         if (worktree) await worktree
       }
-      return combinePruneSummaries(first, ...retries)
+      return combinePruneSummaries(first, retries)
     }
     const firstSampleError = errorChannel()
     const log = (decision: string, s: DiskSample, r: Run) => deps.log(JSON.stringify({ decision, usedPercent: s.usedPercent, availableBytes: s.availableBytes, runId: r.id, taskId: r.task_id }))
@@ -564,12 +570,12 @@ function createService(host: DiskCleanupHost, installation?: Installation, platf
           pruned = await pressurePass(before.at, accounting)
           if (!active()) return getDiskCleanupStatus()
           if (pruned) deps.log(pruned.failures && Object.keys(pruned.failures).length ? 'artifact prune failed' : 'artifact prune', JSON.stringify(pruned))
-          // A previous parent can die while its CLI is still writing history.
-          // Keep the old checkpoint until a check can get past its lock.
-          if (accounting?.recovering && pruned?.skipped['worktree-caches'] === 'cleanup-busy') return getDiskCleanupStatus()
-          // A done sync may have raced even a zero-byte pass. Close on a fresh reading.
-          const remoteDone = accounting && host.reportRemoteClosure && host.readTask(accounting.taskId)?.status === 'done'
-          if (remoteDone || pruned?.freedBytes || accounting?.recovering || deps.now() - before.at >= DISK_POLL_MS) {
+          // Completion can arrive while even a zero-byte pass is in flight.
+          const remoteDone = !!accounting && !!host.reportRemoteClosure && host.readTask(accounting.taskId)?.status === 'done'
+          const action = policy.after_prune(!!accounting?.recovering, pruned?.skipped['worktree-caches'] === 'cleanup-busy',
+            !!pruned?.freedBytes, remoteDone, deps.now() - before.at)
+          if (action === 0) return getDiskCleanupStatus()
+          if (action === 2) {
             try { sample = sampleDisk(deps) }
             catch (error) {
               deps.log('sample after artifact prune failed', error instanceof Error ? error.message : String(error))
@@ -593,8 +599,7 @@ function createService(host: DiskCleanupHost, installation?: Installation, platf
             const turns = sql().prepare(`SELECT COUNT(*) AS count, SUM(t.completed_at IS NULL) AS running, MAX(t.completed_at) AS completed
               FROM chat_turns t JOIN conversations c ON c.id=t.conversation_id WHERE c.task_id=? AND c.task_record_id IS NULL`)
               .get(task.id) as { count: number; running: number; completed: number | null }
-            const settled = !task.workflowId && chats.length > 0 && turns.count > 0 && !turns.running && turns.completed != null
-              && turns.completed + SETTLE_GRACE_MS <= sample.at
+            const settled = policy.ready_to_settle(!!task.workflowId, chats.length, turns.count, !!turns.running, turns.completed ?? NaN, sample.at)
               && chats.every(chat => {
                 const latest = latestTurnState(chat.id)
                 return !['running', 'awaiting_user', 'failed'].includes(chat.rail_state ?? '') && !host.hasPendingChatMessages(chat.id)
@@ -631,12 +636,13 @@ function createService(host: DiskCleanupHost, installation?: Installation, platf
                 if (!turns.count && remoteStart === undefined) advanceBaseline(open, sample)
                 sql().prepare('UPDATE disk_cleanup_runs SET latest_at=?,latest_available_bytes=?,latest_used_percent=? WHERE id=?').run(sample.at, sample.availableBytes, sample.usedPercent, open.id)
                 if (Math.round(sample.usedPercent) !== Math.round(accounting?.previousUsage ?? open.latest_used_percent ?? open.used_percent)) {
-                  const notes = task.notes ?? '', lines = notes.split('\n')
-                  let last = lines.length - 1
-                  while (last >= 0 && !lines[last].startsWith('最新量測：')) last--
-                  if (last >= 0) lines[last] = reading(sample)
-                  else lines.push(reading(sample))
-                  host.updateTask(task.id, { title: titleFor(sample), notes: lines.join('\n'), updatedAt: sample.at })
+                  const notes = task.notes ?? '', prefix = '最新量測：'
+                  const start = notes.lastIndexOf('\n' + prefix) + 1
+                  const end = notes.indexOf('\n', start)
+                  const next = start || notes.startsWith(prefix)
+                    ? notes.slice(0, start) + reading(sample) + (end < 0 ? '' : notes.slice(end))
+                    : notes + '\n' + reading(sample)
+                  host.updateTask(task.id, { title: titleFor(sample), notes: next, updatedAt: sample.at })
                   updated = true
                 }
               })()

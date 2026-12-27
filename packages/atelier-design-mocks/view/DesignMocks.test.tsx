@@ -4,8 +4,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { DesignMockImage, DesignMockList, DesignMockView } from '../src/contracts'
 import type { ViewBridge, ViewState } from './bridge'
-import { DesignMocksPanel, resetDesignMockListsForTests } from './DesignMocks'
-import { resetDesignMockImagesForTests } from './images'
+import { DesignMocksPanel } from './DesignMocks'
+import { useList, usePreview } from './reads'
 
 const view = (id: string, page: string, label: string | null, status: DesignMockView['status'], caption: string | null = null): DesignMockView => ({
   id, page, label, caption, status, proposalId: status === 'candidate' ? 'p1' : null, mimeType: 'image/png', width: 1600, height: 1000, bytes: 10, sha256: `sha-${id}`, createdAt: 1, updatedAt: 1
@@ -38,7 +38,7 @@ function makeBridge(replies: Reply[]) {
 }
 const listCalls = (call: ReturnType<typeof vi.fn>) => call.mock.calls.filter(([path]) => path === 'design.list').length
 
-beforeEach(() => { resetDesignMockListsForTests(); resetDesignMockImagesForTests() })
+beforeEach(() => { useList.reset(); usePreview.reset() })
 afterEach(() => cleanup())
 
 it('keeps the confirmed list through refreshes and failed reads, re-reads on each revision, and shows a note only after repeated failure', async () => {
@@ -138,4 +138,83 @@ it('does not add periodic design-list reads between revisions', async () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
     expect(listCalls(call)).toBe(1)
   } finally { vi.useRealTimers() }
+})
+
+it('releases stalled reads and queued refreshes when the last panel leaves', async () => {
+  let finish!: (list: DesignMockList) => void
+  const old = makeBridge([new Promise(resolve => { finish = resolve })])
+  const first = render(<DesignMocksPanel view={old.bridge}/>)
+  old.push(1)
+  old.push(2)
+  first.unmount()
+  const fresh = makeBridge([{ ...fullList, pages: [] }])
+  render(<DesignMocksPanel view={fresh.bridge}/>)
+  fresh.push(3)
+  expect(listCalls(fresh.call)).toBe(1)
+  await act(async () => finish(fullList))
+  expect(listCalls(old.call)).toBe(1)
+  expect(screen.queryByRole('region')).toBeNull()
+})
+
+it('drops old task history without evicting mounted readers', async () => {
+  const original = makeBridge([fullList])
+  render(<DesignMocksPanel view={original.bridge}/>)
+  original.push(1)
+  await screen.findByRole('region')
+  for (let i = 0; i < 33; i++) {
+    const taskId = 'another-' + i
+    const other = makeBridge([{ ...fullList, taskId, pages: i === 0 ? fullList.pages : [] }])
+    const panel = render(<DesignMocksPanel view={other.bridge}/>)
+    other.push(1, taskId)
+    await act(async () => {})
+    panel.unmount()
+  }
+  original.push(2)
+  const back = makeBridge([new Promise(() => {})])
+  render(<DesignMocksPanel view={back.bridge}/>)
+  back.push(2, 'another-0')
+  expect(screen.getAllByRole('region')).toHaveLength(1)
+})
+
+it('keeps a full-size fallback visible but does not retain it after unmount', async () => {
+  const first = makeBridge([{ ...fullList, pages: [fullList.pages[0]] }])
+  first.call.mockImplementationOnce(async () => ({ ...fullList, pages: [fullList.pages[0]] }))
+    .mockImplementationOnce(async () => ({ id: restock.id, sha256: restock.sha256, size: 'preview',
+      mimeType: 'image/png', dataBase64: 'A'.repeat(230000) } as DesignMockImage))
+  const panel = render(<DesignMocksPanel view={first.bridge}/>)
+  first.push(1)
+  await waitFor(() => expect(panel.container.querySelector('img')).toBeTruthy())
+  first.push(2)
+  expect(panel.container.querySelector('img')).toBeTruthy()
+  panel.unmount()
+  const again = makeBridge([new Promise(() => {})])
+  const next = render(<DesignMocksPanel view={again.bridge}/>)
+  again.push(3)
+  expect(next.container.querySelector('img')).toBeNull()
+  await waitFor(() => expect(next.container.querySelector('img')).toBeTruthy())
+})
+
+it('keeps the confirmed preview through a changed digest and discards a late image from an abandoned read', async () => {
+  const list = (sha256: string): DesignMockList => ({
+    ...fullList, revision: sha256, pages: [{ ...fullList.pages[0], current: { ...restock, sha256 } }]
+  })
+  const image = (sha256: string): DesignMockImage => ({
+    id: restock.id, sha256, size: 'preview', mimeType: 'image/png', dataBase64: sha256
+  })
+  let complete!: (image: DesignMockImage) => void
+  const bridge = makeBridge([list('AAAA')])
+  bridge.call.mockImplementationOnce(async () => list('AAAA')).mockImplementationOnce(async () => image('AAAA'))
+    .mockImplementationOnce(async () => list('BBBB')).mockImplementationOnce(() => new Promise<DesignMockImage>(r => { complete = r }))
+    .mockImplementationOnce(async () => list('CCCC')).mockImplementationOnce(async () => image('CCCC'))
+  const panel = render(<DesignMocksPanel view={bridge.bridge}/>)
+  const preview = () => panel.container.querySelector('img')?.src
+  bridge.push(1)
+  await waitFor(() => expect(preview()).toContain('AAAA'))
+  bridge.push(2)
+  await act(async () => {})
+  expect(preview()).toContain('AAAA')
+  bridge.push(3)
+  await waitFor(() => expect(preview()).toContain('CCCC'))
+  await act(async () => complete(image('BBBB')))
+  expect(preview()).toContain('CCCC')
 })

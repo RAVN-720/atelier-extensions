@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { ExternalViewBridge as ViewBridge, ViewState } from '../../../view-ui/bridge'
-import type { DiskCleanupRecord, DiskCleanupStatus } from './contracts'
+import type { DiskCleanupRecord, DiskCleanupStatus } from '../src/host'
 import { DiskCleanupSettings } from './DiskCleanupSettings'
 
 afterEach(cleanup)

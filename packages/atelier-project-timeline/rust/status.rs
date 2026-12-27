@@ -46,6 +46,20 @@ fn classify(bits: u8) -> u8 {
     }
     8
 }
+// Emit the digest buckets for progress below half, at least half and
+// unavailable. An idle or scheduled task counts toward the total only.
+fn digest(state: &str, progress: f64) -> Option<&'static str> {
+    match state {
+        "done" => Some("good"),
+        "active" | "paused" if progress >= 0.5 => Some("good"),
+        "active" | "paused" if progress < 0.5 => Some("active"),
+        "user" | "review" => Some("review"),
+        "waiting" => Some("waiting"),
+        "blocked" => Some("blocked"),
+        _ => None,
+    }
+}
+
 fn compile() -> String {
     let status: Vec<_> = (0..=255).map(classify).collect();
     let mut filters = Vec::new();
@@ -64,9 +78,22 @@ fn compile() -> String {
         };
         let attention = matches!(state, "user" | "review");
         let minor = !attention && !matches!(state, "blocked" | "waiting");
+        let moving = matches!(state, "paused" | "active");
+        let schedulable = matches!(state, "idle" | "active");
+        let mut visible = 0;
+        for flags in 0..4 {
+            if (flags & 1 == 0 || state != "done") && (flags & 2 == 0 || attention) {
+                visible |= 1 << flags;
+            }
+        }
+        let buckets = [0., 0.5, f64::NAN]
+            .map(|progress| {
+                digest(state, progress).map_or("null".to_string(), |key| format!("{key:?}"))
+            })
+            .join(",");
         filters.push(format!(r#""{state}":{filter}"#));
         rules.push(format!(
-            r#""{state}":{{"group":{group},"attention":{attention},"minor":{minor}}}"#
+            r#""{state}":{{"group":{group},"attention":{attention},"minor":{minor},"moving":{moving},"schedulable":{schedulable},"visible":{visible},"digest":[{buckets}]}}"#
         ));
     }
     format!(
@@ -106,7 +133,19 @@ fn priority() {
 #[test]
 fn groups() {
     let out = compile();
-    assert!(out.contains(r#""user":{"group":4,"attention":true,"minor":false}"#));
+    assert!(out.contains(r#""user":{"group":4,"attention":true,"minor":false,"moving":false,"schedulable":false,"visible":15,"digest":["review","review","review"]}"#));
     assert!(out.contains(r#""paused":"active""#));
     assert!(out.contains(r#""idle":null"#));
+}
+
+#[test]
+fn digest_boundaries() {
+    for state in ["active", "paused"] {
+        assert_eq!(digest(state, 0.499), Some("active"));
+        assert_eq!(digest(state, 0.5), Some("good"));
+        assert_eq!(digest(state, f64::NAN), None);
+    }
+    assert_eq!(digest("user", 1.), Some("review"));
+    assert_eq!(digest("done", 0.), Some("good"));
+    assert_eq!(digest("scheduled", 0.5), None);
 }

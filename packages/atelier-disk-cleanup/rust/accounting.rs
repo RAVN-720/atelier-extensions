@@ -385,3 +385,64 @@ fn child_counts_and_capacity_samples() {
     assert!(simulation_valid(0.) && simulation_valid(100.) && !simulation_valid(101.));
     assert_eq!(available_bytes(10., 4096., 123., 50.), 62.);
 }
+
+#[no_mangle]
+pub extern "C" fn poll() -> f64 {
+    5. * 60_000.
+}
+#[no_mangle]
+pub extern "C" fn settle_grace() -> f64 {
+    10. * 60_000.
+}
+
+// Only eligible tasks proceed to per-chat checks for pending messages,
+// failed turns and interactions. Explicit completion remains independent.
+#[no_mangle]
+pub extern "C" fn ready_to_settle(
+    workflow: bool,
+    chats: f64,
+    turns: f64,
+    running: bool,
+    completed: f64,
+    at: f64,
+) -> bool {
+    !workflow && chats > 0. && turns > 0. && !running && completed + settle_grace() <= at
+}
+
+#[no_mangle]
+pub extern "C" fn after_prune(
+    recovering: bool,
+    busy: bool,
+    freed: bool,
+    remote_done: bool,
+    elapsed: f64,
+) -> u32 {
+    if recovering && busy {
+        // A previous parent can die while its CLI is still writing history.
+        // Keep the old checkpoint until a check gets past its lock.
+        0
+    } else if recovering || freed || remote_done || elapsed >= poll() {
+        2 // remeasure
+    } else {
+        1 // reuse this poll's sample
+    }
+}
+
+#[test]
+fn checkpoint_and_settlement_boundaries() {
+    assert_eq!(after_prune(true, true, true, false, poll()), 0);
+    assert_eq!(after_prune(true, false, false, false, 0.), 2);
+    assert_eq!(after_prune(false, true, false, false, poll() - 1.), 1);
+    assert_eq!(after_prune(false, false, false, false, poll()), 2);
+    assert_eq!(after_prune(false, false, true, false, 0.), 2);
+    assert_eq!(after_prune(false, false, false, true, 0.), 2);
+    assert_eq!(after_prune(true, true, false, true, 0.), 0);
+    let at = 100. + settle_grace();
+    assert!(ready_to_settle(false, 1., 1., false, 100., at));
+    assert!(!ready_to_settle(false, 1., 1., false, 101., at));
+    assert!(!ready_to_settle(false, 1., 1., false, f64::NAN, at));
+    assert!(!ready_to_settle(true, 1., 1., false, 100., at));
+    assert!(!ready_to_settle(false, 0., 1., false, 100., at));
+    assert!(!ready_to_settle(false, 1., 0., false, 100., at));
+    assert!(!ready_to_settle(false, 1., 1., true, 100., at));
+}

@@ -1,3 +1,4 @@
+import { rules } from './status.json'
 import viewCatalog from '../messages.compiled.json'
 import { compiledMessages, useLocale as useUiLocale } from '../../../view-ui/catalog'
 const { msg, t: uiText } = compiledMessages(viewCatalog)
@@ -11,7 +12,7 @@ import {
   List, ListFilter, ListTree, Lock, MessageSquare, Pause, Play, Search, TriangleAlert, UserRound, X
 } from 'lucide-react'
 import {
-  DAY_MS, attentionCount, buildTimeline, chartRange, chartTime, groupKeys, groupLanes, hasSubProjects, matchingSubProjects, packRows, sortTasks, flatTasks, labelLayout, leafTasks, needsUser, startAtLabel, textWidth, timeTicks, viewTasks,
+  DAY_MS, attentionCount, buildTimeline, chartRange, chartTime, groupKeys, groupLanes, hasSubProjects, matchingSubProjects, packRows, sortTasks, flatTasks, labelLayout, leafTasks, showsPercent, startAtLabel, textWidth, timeTicks, viewTasks,
   type GroupLane, type LaneAt, type PillMetrics, type TimelineSubProjectInput, type PlacedDots, type PlacedPill, type StatusFilter, type TreeParent, type TimelineItemInput, type TimelineProject, type TimelineProjectInput, type TimelineSort, type TimelineStatus,
   type TimelineTask, type TimelineTaskInput
 } from './project-timeline'
@@ -319,7 +320,6 @@ function Separator({ className, label, value, min, max, onDrag, onStep, onReset 
 }
 
 /** Work moving now shows how far it has come. */
-const showsPercent = (task: TimelineTask) => task.status === 'active' || task.status === 'paused'
 
 /**
  * One task on the chart (pill-spec.md), in four layers: the duration bar
@@ -340,7 +340,7 @@ function Pill({ pill, expanded, open, described, onToggle, onOpen, onOpenFull, o
   const { task, label } = pill
   const parent = task.children.length > 0
   const tally = task.tally ?? { done: task.children.filter(child => child.status === 'done').length, total: task.children.length }
-  const fill = parent ? 0 : task.status === 'done' ? 1 : task.status === 'active' || task.status === 'paused' ? task.progress : 0
+  const fill = parent ? 0 : task.status === 'done' ? 1 : showsPercent(task) ? task.progress : 0
   const name = `${task.title}${parent ? msg`（含 ${task.children.length} 項子任務）` : ''}`
   // ↗ and … sit at the bar's end while the bar has room past its label, else right after the label.
   const actions = pill.width - pill.need >= ACTIONS_W ? 'end' : 'after'
@@ -440,7 +440,6 @@ interface ChartProps {
   range: { from: number; to: number }
   now: number
   dayPx: number
-  labelW: number
   mode: ColumnMode
   density: Density
   folded: ReadonlySet<string>
@@ -501,7 +500,7 @@ const NO_STATS: ProjectStats = { pending: 0, blocked: 0, unread: 0 }
 /** Rows above, as a length: each row is a pill and the gap under it. */
 const rowsDown = (rows: number) => `${rows} * (var(--pill-h) + var(--row-gap))`
 
-function Chart({ projects, range, now, dayPx, labelW, mode, density, folded, expanded, focused, stats, tipId, handlers, onToggleTask, onOpenTask, onOpenFull, onTaskMenu, openTaskId, cardTaskId, onTaskTip, corner, grouping, onToggleGroup, onToggleDone }: ChartProps) {
+function Chart({ projects, range, now, dayPx, mode, density, folded, expanded, focused, stats, tipId, handlers, onToggleTask, onOpenTask, onOpenFull, onTaskMenu, openTaskId, cardTaskId, onTaskTip, corner, grouping, onToggleGroup, onToggleDone }: ChartProps) {
   useUiLocale()
   const x = useCallback((time: number) => (chartTime(time, range) - range.from) / DAY_MS * dayPx, [range.from, range.to, dayPx])
   const width = x(range.to)
@@ -794,21 +793,20 @@ const DIGEST: Array<{ key: 'good' | 'active' | 'review' | 'waiting' | 'blocked';
   { key: 'good', get label() { return uiText('進度良好') }, status: 'done' }, { key: 'active', get label() { return uiText('進行中') }, status: 'active' },
   { key: 'review', get label() { return uiText('待審核') }, status: 'review' }, { key: 'waiting', get label() { return uiText('等待依賴') }, status: 'waiting' }, { key: 'blocked', get label() { return uiText('受阻') }, status: 'blocked' }
 ]
-export function digestOf(projects: TimelineProject[]): Record<(typeof DIGEST)[number]['key'], TimelineTask[]> {
-  const all = projects.flatMap(project => leafTasks(project.tasks))
-  return {
-    good: all.filter(task => task.status === 'done' || ((task.status === 'active' || task.status === 'paused') && task.progress >= 0.5)),
-    active: all.filter(task => (task.status === 'active' || task.status === 'paused') && task.progress < 0.5),
-    review: all.filter(needsUser),
-    waiting: all.filter(task => task.status === 'waiting'),
-    blocked: all.filter(task => task.status === 'blocked')
-  }
-}
-
 function Digest({ projects }: { projects: TimelineProject[] }) {
   useUiLocale()
-  const digest = digestOf(projects)
-  const total = projects.reduce((sum, project) => sum + leafTasks(project.tasks).length, 0)
+  const { total, digest } = useMemo(() => {
+    let total = 0
+    const digest: Record<(typeof DIGEST)[number]['key'], string[]> = { good: [], active: [], review: [], waiting: [], blocked: [] }
+    const visit = (task: TimelineTask) => {
+      if (task.children.length) return task.children.forEach(visit)
+      total++
+      const key = rules[task.status].digest[task.progress < 0.5 ? 0 : task.progress >= 0.5 ? 1 : 2]
+      if (key) digest[key as keyof typeof digest].push(task.title)
+    }
+    for (const project of projects) project.tasks.forEach(visit)
+    return { total, digest }
+  }, [projects])
   return <div className="projects-digest">
     <p className="projects-digest-lead">{projects.length} {uiText("個專案、")}{total} {uiText("項任務：")}</p>
     <ViewList aria-label={uiText("任務狀態摘要")}>
@@ -816,8 +814,8 @@ function Digest({ projects }: { projects: TimelineProject[] }) {
       <span className="projects-pill-icon"><StatusGlyph status={status} size={11}/></span>
       <div className="projects-digest-text">
         <strong>{label}<span className="projects-digest-count">（{digest[key].length}）</span></strong>
-        {digest[key].length > 0 && <p title={digest[key].map(task => task.title).join('、')}>
-          {digest[key].slice(0, 3).map(task => task.title).join('、')}{digest[key].length > 3 && msg`，還有 ${digest[key].length - 3} 項`}
+        {digest[key].length > 0 && <p title={digest[key].join('、')}>
+          {digest[key].slice(0, 3).join('、')}{digest[key].length > 3 && msg`，還有 ${digest[key].length - 3} 項`}
         </p>}
       </div>
     </ListItem>)}
@@ -1000,8 +998,8 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
   const grouping = useMemo<Grouping | null>(() => grouped && subProjects ? { list: subProjects, folded: groupFolded, doneOpen, foldDone } : null, [grouped, subProjects, groupFolded, doneOpen, foldDone])
   const minorCount = chosen.reduce((sum, entry) => sum + entry.tasks.filter(task => task.minor).length, 0)
   // The digest sums up what the chart can show: minor tasks only while they are on it.
-  const summed = needle ? shown : showMinor ? chosen : chosen.map(entry => ({ ...entry, tasks: entry.tasks.filter(task => !task.minor) }))
-  const waiting = attentionCount(chosen)
+  const summed = useMemo(() => needle ? shown : showMinor ? chosen : chosen.map(entry => ({ ...entry, tasks: entry.tasks.filter(task => !task.minor) })), [needle, shown, showMinor, chosen])
+  const waiting = useMemo(() => attentionCount(chosen), [chosen])
   // Focused: the user narrowed the page to exactly one project.
   const focused = chosen.length === 1 && (hiddenEntries.length > 0 || selectedProject === chosen[0].project.id) ? chosen[0].project.id : null
   // The host picks the owner from `focus` (that project's, or Atelier's with several shown) and passes what the button shows.
@@ -1209,7 +1207,11 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
   const fitTasks = (tasks: TimelineTask[], includeToday = true) => {
     const element = scroller.current
     if (!tasks.length || !element) return
-    const from = Math.min(...(includeToday ? [now] : []), ...tasks.map(task => chartTime(task.start, range))), to = Math.max(...(includeToday ? [now] : []), ...tasks.map(task => chartTime(task.end, range)))
+    let from = includeToday ? now : Infinity, to = includeToday ? now : -Infinity
+    for (const task of tasks) {
+      from = Math.min(from, chartTime(task.start, range))
+      to = Math.max(to, chartTime(task.end, range))
+    }
     const fitting = (element.clientWidth - labelW - 48) / ((to - from) / DAY_MS) / DAY_PX
     const next = clampZoom(fitting)
     // Sparse history may exceed the minimum zoom. Land on actual work instead of an empty midpoint.
@@ -1220,7 +1222,8 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
     if (next === zoom) element.scrollLeft = labelW + (held.time - range.from) / DAY_MS * dayPx - held.offset
     else { anchor.current = held; setZoom(next) }
   }
-  const fitAll = () => fitTasks(shown.flatMap(entry => flatTasks(entry.tasks)))
+  const listed = useMemo(() => shown.flatMap(entry => flatTasks(entry.tasks)), [shown])
+  const fitAll = () => fitTasks(listed)
   const zoomRef = useRef(zoomTo); zoomRef.current = zoomTo
   const zoomValue = useRef(zoom); zoomValue.current = zoom
   useEffect(() => {
@@ -1314,7 +1317,7 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
     }
   }, [needle, shown, range, dayPx, labelW, scroller])
   const placed = useRef(false)
-  const openSince = Math.min(...shown.flatMap(entry => flatTasks(entry.tasks)).filter(task => task.status !== 'done').map(task => task.start))
+  const openSince = useMemo(() => listed.reduce((at, task) => task.status === 'done' ? at : Math.min(at, task.start), Infinity), [listed])
   useLayoutEffect(() => {
     if (placed.current || !scroller.current || chartWidth === 0) return
     placed.current = true
@@ -1375,11 +1378,10 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
     return () => observer.disconnect()
   }, [slotShown, pageRef])
 
-  const listed = shown.flatMap(entry => flatTasks(entry.tasks))
-  const parents = listed.filter(task => task.children.length).map(task => task.id)
-  const allGroups = grouping ? shown.flatMap(entry => groupKeys(entry.tasks, grouping.list, entry.project.id)) : []
+  const groupIds = () => grouping ? shown.flatMap(entry => groupKeys(entry.tasks, grouping.list, entry.project.id)) : []
   const expandAll = () => {
-    setExpanded(new Set(parents)); setFolded(new Set())
+    setExpanded(new Set(listed.filter(task => task.children.length).map(task => task.id))); setFolded(new Set())
+    const allGroups = groupIds()
     if (!allGroups.length) return
     if (needle) setSearchGroupFolds(new Set())
     else if (far) setFarOpen(new Set(allGroups))
@@ -1387,6 +1389,7 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
   }
   const collapseAll = () => {
     setExpanded(new Set())
+    const allGroups = groupIds()
     if (!allGroups.length) return
     if (needle) setSearchGroupFolds(new Set(allGroups))
     else if (far) setFarOpen(new Set())
@@ -1516,7 +1519,7 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
           : !timeline.length ? <EmptyState className="projects-empty">{uiText("還沒有專案。")}</EmptyState>
           : !chosen.length ? <EmptyState className="projects-empty">{uiText("沒有顯示的專案。")}<Button type="button" onClick={() => setHidden([])}>{uiText("全部顯示")}</Button></EmptyState>
           : !shown.length ? <EmptyState className="projects-empty">{uiText("找不到符合的專案或任務。")}<Button type="button" onClick={() => search('')}>{uiText("顯示全部")}</Button></EmptyState>
-          : <Chart projects={shown} range={range} now={now} dayPx={dayPx} labelW={labelW} mode={mode} density={density} folded={folded} expanded={expanded}
+          : <Chart projects={shown} range={range} now={now} dayPx={dayPx} mode={mode} density={density} folded={folded} expanded={expanded}
             focused={focused} stats={stats} tipId={tip?.id ?? null} handlers={handlers} onToggleTask={id => setExpanded(current => toggle(current, id))} onOpenTask={setOpenTask} openTaskId={openTask}
             onOpenFull={openFull} onTaskMenu={(task, element) => { hideCard(); onTaskMenu(task, element) }}
             cardTaskId={card?.task.id ?? null} onTaskTip={onTaskTip} grouping={grouping} onToggleGroup={toggleGroup} onToggleDone={toggleDone}
