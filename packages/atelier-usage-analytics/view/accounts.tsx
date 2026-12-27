@@ -3,7 +3,12 @@ import { compiledMessages, useLocale as useUiLocale } from '../../../view-ui/cat
 const { t: uiText } = compiledMessages(viewCatalog)
 import { SelectField } from '../../../view-ui/SelectField'
 import type { CSSProperties } from 'react'
-import type { AccountColor, ProviderAccountList, UsageAccount } from './contracts'
+import type { ProviderAccount, ProviderAccountColor as AccountColor } from '@atelier-shared/contracts/provider-accounts'
+import type { UsageAccount } from '@atelier-shared/contracts/system'
+
+export interface ProviderAccountList {
+  accounts: Array<Pick<ProviderAccount, 'id' | 'vendor' | 'status' | 'inUse' | 'name' | 'color'>>
+}
 
 const VENDORS = ['codex', 'claude'] as const
 const SEEDS = [

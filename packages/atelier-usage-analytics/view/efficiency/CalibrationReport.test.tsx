@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, expect, it } from 'vitest'
 import { CalibrationReport } from './CalibrationReport'
 import { efficiencyReportFixture } from './fixture'
-import type { Calibration } from './contracts'
+import type { Calibration } from '../../src/efficiency/report'
 
 afterEach(cleanup)
 const { coverage } = efficiencyReportFixture()

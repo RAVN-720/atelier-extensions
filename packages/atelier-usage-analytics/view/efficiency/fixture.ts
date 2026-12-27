@@ -1,4 +1,4 @@
-import type { EfficiencyDays, EfficiencyGroup, EfficiencyReport, EfficiencyStep, ModelTokens, TokenCounts } from './contracts'
+import type { EfficiencyDays, EfficiencyGroup, EfficiencyReport, EfficiencyStep, ModelTokens, TokenCounts } from '@atelier-shared/contracts/efficiency'
 
 const DAY = 86_400_000
 const counts = (headline: number, cachedInput = headline * 4, requests = 120): TokenCounts => ({
