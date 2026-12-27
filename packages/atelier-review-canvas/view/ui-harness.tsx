@@ -32,6 +32,4 @@ vi.mock('@atelier-host/src/client/review-decision-host', async () => {
     return { ...result, cases: props.report ? canvasCases(store, props.visitId, props.report) : { count: () => 0, open: () => false } }
   } }
 })
-vi.mock('@atelier-host/src/client/screens/screen-comment-store', async () => import('./src/client/screens/screen-comment-store'))
-vi.mock('@atelier-host/src/client/screens/screen-comment-send', async () => import('./src/client/screens/screen-comment-send'))
 vi.mock('@atelier-host/src/client/screens/NoteComposer', async () => import('./src/client/screens/NoteComposer'))

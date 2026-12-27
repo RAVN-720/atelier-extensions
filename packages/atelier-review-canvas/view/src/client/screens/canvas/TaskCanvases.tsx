@@ -7,8 +7,7 @@ import { useEffect, useState } from 'react'
 import type { CanvasSummary } from '../../../shared/contracts/canvas'
 import { openItems, pageThreads, sectionThreads, roundItems, isWaiting, updatedPages } from '../../canvas/canvas-model'
 import type { CanvasState, CanvasStore } from '../../canvas/canvas-store'
-import { pageOfCase } from '../../canvas/canvas-place'
-import type { TestReport } from '../../../shared/stage-review-content'
+import { pageOfCase, type CaseReport } from '../../canvas/canvas-place'
 import { useCanvasState } from '../../canvas/useCanvases'
 import { CanvasIcon, CountBadge, ImageFace } from './canvas-ui'
 import { CanvasViewer } from './CanvasViewer'
@@ -52,7 +51,7 @@ export function TaskCanvasHost({ store, active }: { store: CanvasStore; active: 
 }
 
 /** Where a test report's case is on the canvases of a decision, and how many things to change its page has. */
-export function canvasCases(store: CanvasStore, visitId: string, report: TestReport) {
+export function canvasCases(store: CanvasStore, visitId: string, report: CaseReport) {
   const find = (caseId: string) => {
     for (const canvas of store.carried(visitId)) {
       const detail = store.get().details[canvas.id], found = detail && pageOfCase(detail, report, caseId)

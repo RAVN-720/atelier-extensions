@@ -3,7 +3,7 @@ import { describe,expect,it } from 'vitest'
 import type { FragmentItem } from '../../src/shared/contracts/timebox'
 import { computeTimeboxNow, newPlanBlock } from '../../src/shared/timebox-placement'
 import {
-askAgain,blockingInteraction,fragmentDue,humanStageKind,classifyWork,CLASS_REASONS,learnedEstimate,splitFocusMinutes,type WorkFacts
+cachedFocus,blockingInteraction,fragmentDue,humanStageKind,classifyWork,focusLabels,learnedEstimate,splitFocusMinutes,type WorkFacts
 } from '../../src/shared/timebox-rules'
 import { instantAt } from '../../src/shared/timebox-time'
 
@@ -14,10 +14,21 @@ const none = { focus: 0, fragment: 0 }
 
 describe('classifyWork', () => {
   it.each([
-  ["the user's focus override wins over regular workflow work", facts({ hasWorkflow: true, workflowAutomated: true }), 'focus', none, { settled: true, decision: { workClass: 'focus', source: 'user', reason: CLASS_REASONS.userFocus } }],
-  ['keeps work without a workflow focus', facts(), null, none, { decision: { workClass: 'focus', reason: CLASS_REASONS.noWorkflow } }]
-] as const)('%s', (_name, work, override, kindOverrides, outcome) => {
-    expect(classifyWork(work, override, kindOverrides)).toMatchObject(outcome)
+    ["the user's focus override wins over regular workflow work", facts({ hasWorkflow: true, workflowAutomated: true }), 'focus', 'user', '你指定為專注工作'],
+    ['keeps work without a workflow focus', facts(), null, 'rule', '沒有工作流程，要你親自做'],
+    ['steering beats an automated workflow', facts({ hasWorkflow: true, workflowAutomated: true, userSteeringMessages: 5 }), null, 'rule', '要你跟 AI 邊做邊調'],
+    ['new workflows need focus', facts({ hasWorkflow: true }), null, 'rule', 'Atelier 還沒自動做過這類工作']
+  ] as const)('%s', (_name, work, override, source, reason) => {
+    expect(focusLabels[classifyWork(work, override, none) - 1]).toEqual({ source, reason })
+  })
+  it('keeps fragments out and only asks for unresolved rows', () => {
+    expect(classifyWork(facts(), 'fragment')).toBe(0)
+    expect(classifyWork(facts({ hasWorkflow: true, workflowAutomated: true }), null)).toBe(0)
+    expect(classifyWork(facts({ hasAgentChat: true }), null)).toBeLessThan(0)
+    expect(focusLabels[classifyWork(facts(), null, { focus: 2, fragment: 0 }) - 1].reason).toBe('你把同類工作設為專注工作')
+    expect(focusLabels[cachedFocus(true, 'focus', 0, 0, 10) - 1].source).toBe('jev')
+    expect(cachedFocus(true, 'fragment', 0, 0, 0)).toBe(0)
+    expect(cachedFocus(false, 'fragment', 0, 0, 0)).toBeLessThan(0)
   })
 })
 
@@ -68,10 +79,10 @@ it('keeps stage precedence, blocking state and exact time boundaries across the 
   expect(blockingInteraction(true, false, true, true, true)).toBe(false)
   expect(blockingInteraction(false, false, false, true, true)).toBe(true)
   expect(fragmentDue({ blocking: false, waitingSince: 1 }, 86400001)).toBe('morning')
-  expect(askAgain(1800000, 1, 0)).toBe(false)
-  expect(askAgain(1800000, 0, 9)).toBe(true)
-  expect(askAgain(1800000, NaN, 10)).toBe(false)
-  expect(askAgain(1800000, NaN, 0)).toBe(true)
+  expect(cachedFocus(true, null, 1800000, 1, 0)).toBeGreaterThan(0)
+  expect(cachedFocus(true, null, 1800000, 0, 9)).toBeLessThan(0)
+  expect(cachedFocus(true, null, 1800000, NaN, 10)).toBeGreaterThan(0)
+  expect(cachedFocus(true, null, 1800000, NaN, 0)).toBeLessThan(0)
   const invalid = { estimateMinutes: 0, actualMinutes: 1 }
   const valid = { estimateMinutes: 10, actualMinutes: 5 }
   expect(learnedEstimate(60, [...Array(8).fill(invalid), valid, valid, valid])).toEqual({ estimateMinutes: 60, note: null })

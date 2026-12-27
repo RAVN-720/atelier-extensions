@@ -13,6 +13,15 @@ interface CalendarPolicy {
   calendar_keep(focus: boolean, fragment: boolean, deleted: boolean, hasEvent: boolean): number
   calendar_end(start: number, end: number, minute: number): number
 }
+interface FocusOrder {
+  offer_focus(slot: number, saved: boolean, position: number, carried: boolean, due: number, priority: number, updated: number, held: boolean): void
+  finish_focus(): number
+  focus_slot(index: number): number
+}
+
+// A pass may be interrupted by a store exception. Its queue must not be reused.
+export const createFocusOrder = () => new WebAssembly.Instance(compiled).exports as unknown as FocusOrder
+
 interface Engine extends CalendarPolicy {
   block_status(done: boolean, current: boolean, closed: boolean, end: number, now: number): number
   settings_error(start: number, end: number, noStart: boolean, noEnd: boolean, lunchStart: number, lunchEnd: number,
@@ -26,7 +35,7 @@ interface Engine extends CalendarPolicy {
   triage_limit(key: number): number
   blocking(stage: boolean, visit: boolean, running: boolean, awaiting: boolean, same: boolean): number
   morning(blocking: boolean, elapsed: number): number
-  ask_again(at: number, lastFailure: number, pending: number): number
+  cached_focus(same: boolean, answer: number, at: number, decided: number, pending: number): number
   classify(manual: number, steering: number, focus: number, fragment: number, workflow: boolean, automated: boolean, chat: boolean): number
   max_report(): number
   text_input(size: number): number
@@ -180,8 +189,6 @@ export function mergeTimeboxSettings(previous: TimeboxSettings, patch: Partial<T
 
 // ─── Minutes ─────────────────────────────────────────────────────────────────
 
-export const round5 = (minutes: number) => Math.max(5, Math.round(minutes / 5) * 5)
-
 /** 120 → [60, 60]; 200 → [65, 65, 70]. Parts are multiples of 5 and sum to the rounded total. */
 export function splitFocusMinutes(minutes: number, splitMinutes: number): number[] {
   return Array.from(schedule(2, 2, v => v.set([minutes, splitMinutes])))
@@ -207,12 +214,7 @@ export function humanStageKind(nodeName: string): FragmentKind {
 
 export const blockingInteraction = (stage: boolean, visit: boolean, running: boolean, awaiting: boolean, same: boolean) =>
   !!current().blocking(stage, visit, running, awaiting, same)
-export const askAgain = (at: number, lastFailure: number, pending: number) => !!current().ask_again(at, lastFailure, pending)
-
 export const fragmentKindKey = (kind: FragmentKind) => `fragment:${kind}`
-
-/** Waiting this long makes a fragment due 「上午前」. */
-export const FRAGMENT_MORNING_AFTER_MS = current().triage_limit(3)
 
 /** Blocking questions and anything waiting ≥ 24 h are due 上午前; everything else 今天內. */
 export function fragmentDue(input: { blocking: boolean; waitingSince: number }, now: number): FragmentDue {
@@ -221,8 +223,6 @@ export function fragmentDue(input: { blocking: boolean; waitingSince: number }, 
 
 // ─── Classification ──────────────────────────────────────────────────────────
 
-/** The user's own chat messages on a task in the last week that make it 「邊做邊調」. */
-export const USER_STEERING_MIN_MESSAGES = current().triage_limit(0)
 export const USER_STEERING_WINDOW_MS = current().triage_limit(2)
 /** Matching overrides on the same kind of work before they become the rule for it. */
 export const KIND_OVERRIDE_MIN = current().triage_limit(1)
@@ -240,47 +240,26 @@ export interface WorkFacts {
   hasAgentChat: boolean
 }
 
-export interface ClassDecision {
-  workClass: WorkClass
-  source: ClassSource
-  /** Plain reason shown on focus candidates; null for fragments. */
-  reason: string | null
+// Indexed by rust/triage.rs. Zero denotes a fragment, never a candidate.
+// The host only needs a localized explanation for rows returned by focus_slot.
+export const focusLabels: readonly { source: ClassSource; reason: string }[] = [
+  { source: 'user', reason: '你指定為專注工作' },
+  { source: 'rule', reason: '要你跟 AI 邊做邊調' },
+  { source: 'rule', reason: '你把同類工作設為專注工作' },
+  { source: 'rule', reason: 'Atelier 還沒自動做過這類工作' },
+  { source: 'rule', reason: '沒有工作流程，要你親自做' },
+  { source: 'jev', reason: 'Jev 判斷要你親自投入' },
+  { source: 'rule', reason: '規則判斷不了，先當專注工作' }
+]
+
+const classCode = (value: WorkClass | null) => value === 'focus' ? 1 : value ? 2 : 0
+export function classifyWork(facts: WorkFacts, override: WorkClass | null, counts?: { focus: number; fragment: number }) {
+  return current().classify(classCode(override), facts.userSteeringMessages, counts?.focus ?? 0, counts?.fragment ?? 0,
+    facts.hasWorkflow, facts.workflowAutomated, facts.hasAgentChat)
 }
 
-export type ClassRuleOutcome =
-  | { settled: true; decision: ClassDecision }
-  /** The rules cannot tell; ask Jev, and use `fallback` when Jev is unavailable. */
-  | { settled: false; fallback: ClassDecision }
-
-export const CLASS_REASONS = Object.freeze({
-  userFocus: '你指定為專注工作',
-  userFragment: '你指定為零碎工作',
-  steering: '要你跟 AI 邊做邊調',
-  kindFocus: '你把同類工作設為專注工作',
-  notAutomated: 'Atelier 還沒自動做過這類工作',
-  noWorkflow: '沒有工作流程，要你親自做',
-  undecided: '規則判斷不了，先當專注工作',
-  jevFocus: 'Jev 判斷要你親自投入'
-})
-
-/**
- * The user's override wins; then the rules; unsettled cases go to Jev. Regular
- * workflow-run development work is a fragment: the user only reviews it.
- */
-export function classifyWork(facts: WorkFacts, override: WorkClass | null, kindOverrides: { focus: number; fragment: number }): ClassRuleOutcome {
-  const settled = (workClass: WorkClass, source: ClassSource, reason: string | null): ClassRuleOutcome => ({ settled: true, decision: { workClass, source, reason: workClass === 'focus' ? reason : null } })
-  const decision = current().classify(override === 'focus' ? 1 : override ? 2 : 0, facts.userSteeringMessages,
-    kindOverrides.focus, kindOverrides.fragment, facts.hasWorkflow, facts.workflowAutomated, facts.hasAgentChat)
-  switch (decision) {
-    case 1: return settled('focus', 'user', CLASS_REASONS.userFocus)
-    case 2: return settled('fragment', 'user', CLASS_REASONS.userFragment)
-    case 3: return settled('focus', 'rule', CLASS_REASONS.steering)
-    case 4: return settled('focus', 'rule', CLASS_REASONS.kindFocus)
-    case 5: return settled('fragment', 'rule', null)
-    case 6: return settled('focus', 'rule', CLASS_REASONS.notAutomated)
-    case 7: return settled('focus', 'rule', CLASS_REASONS.noWorkflow)
-  }
-  return { settled: false, fallback: { workClass: 'focus', source: 'rule', reason: CLASS_REASONS.undecided } }
+export function cachedFocus(same: boolean, answer: WorkClass | null, at: number, decided: number, pending: number) {
+  return current().cached_focus(same, classCode(answer), at, decided, pending)
 }
 
 /** Kind of work for estimate learning and kind overrides. */
@@ -289,25 +268,20 @@ export const FREE_KIND_KEY = 'free'
 
 // ─── Estimate learning ───────────────────────────────────────────────────────
 
-export const LEARNING_MIN_RECORDS = current().triage_limit(4)
 export const LEARNING_RECENT_RECORDS = current().triage_limit(5)
-export const LEARNING_SHRINK_AT = current().triage_limit(6)
-
 export interface DurationRecord { estimateMinutes: number; actualMinutes: number }
 
 /** With ≥3 records whose median actual/estimate is ≤ 0.85, shrink the estimate (rounded to 5). Records are newest first. */
 export function learnedEstimate(estimateMinutes: number, records: readonly DurationRecord[]): { estimateMinutes: number; note: string | null } {
   const n = Math.min(LEARNING_RECENT_RECORDS, records.length)
-  const [median] = schedule(6, 2 * n, buffer => {
+  const [minutes, faster] = schedule(6, 1 + 2 * n, buffer => {
+    buffer[0] = estimateMinutes
     for (let i = 0; i < n; i++) {
-      buffer[2 * i] = records[i].estimateMinutes
-      buffer[2 * i + 1] = records[i].actualMinutes
+      buffer[2 * i + 1] = records[i].estimateMinutes
+      buffer[2 * i + 2] = records[i].actualMinutes
     }
   })
-  if (median < 0) return { estimateMinutes, note: null }
-  const shrunk = round5(estimateMinutes * median)
-  if (shrunk >= estimateMinutes) return { estimateMinutes, note: null }
-  return { estimateMinutes: shrunk, note: `這類工作通常比預估快 ${Math.round((1 - median) * 100)}%` }
+  return { estimateMinutes: minutes, note: faster < 0 ? null : `這類工作通常比預估快 ${faster}%` }
 }
 
 
@@ -401,11 +375,6 @@ function reportText(input: string, method: number) {
   return { engine, value, output }
 }
 export const normalizeReport = (text: string) => reportText(text, 1).output()
-export function toNumber(text: string): number | null {
-  if (/^\d/.test(text)) return Number(text)
-  const n = reportText(text, 0).value
-  return Number.isNaN(n) ? null : n
-}
 export const parseDuration = (text: string) => reportText(text, 2).value || null
 export function parseTimeboxReport(text: string): TimeboxReport | null {
   const { engine, value, output } = reportText(text, 3)

@@ -1,5 +1,5 @@
 import {beforeEach as beforeMetrics} from 'vitest'
-import {fixtureIdentity, registerOwnerMetrics} from './extension'
+import {fixtureIdentity, host, metrics, registerOwnerMetrics} from './extension'
 beforeMetrics(registerOwnerMetrics)
 // @vitest-environment node
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -14,7 +14,6 @@ import { migrateOwnerDialogueSessions, migrateOwners } from '@atelier-main/db/ow
 
 const mocks = vi.hoisted(() => ({ orm: null as unknown as { $client: import('better-sqlite3').Database }, dir: '' }))
 vi.mock('@atelier-main/db', () => ({ getDb: () => mocks.orm }))
-vi.mock('./modules/user-mood', async original => ({ ...await original<typeof import('./modules/user-mood')>(), classifyUserMoods: vi.fn(async () => ({ requests: 0, classified: 0, failed: false })) }))
 vi.mock('@atelier-main/jev-router', () => ({ decideWithJev: vi.fn(), jevApiKey: vi.fn(() => 'test-key') }))
 vi.mock('@atelier-main/paths', () => ({ agentDir: () => mocks.dir, dataDir: () => mocks.dir }))
 vi.mock('@atelier-main/chat-turn', () => ({ runChatTurn: vi.fn(() => Promise.resolve({ reply: '' })), pendingChatMessages: () => [] }))
@@ -22,10 +21,12 @@ vi.mock('@atelier-main/owner-avatar', async original => ({
   ...await original<typeof import('@atelier-main/owner-avatar')>(), startOwnerAvatar: vi.fn()
 }))
 vi.mock('@atelier-main/bus', () => ({ bus: { broadcast: vi.fn() } }))
-import { BUILTIN_METRICS, computeBuiltinMetric, defaultMetricsFor, USER_BUILTIN_METRICS, insertBuiltinMetric, listOwnerMetrics, runProbe, sampleOwnerMetrics, sha256Hex } from './modules/owner-metrics'
-import { classifyUserMoods } from './modules/user-mood'
+import { createOwnerMetrics } from '../src/owner-metrics'
+const classifyUserMoods = vi.fn<typeof metrics['user-mood']['classifyUserMoods']>(async () => ({ requests: 0, classified: 0, failed: false }))
+const { BUILTIN_METRICS, computeBuiltinMetric, defaultMetricsFor, USER_BUILTIN_METRICS, insertBuiltinMetric, listOwnerMetrics, runProbe, sampleOwnerMetrics, sha256Hex } =
+  createOwnerMetrics(host, { ...metrics, 'user-mood': { ...metrics['user-mood'], classifyUserMoods } })
 import { jevApiKey } from '@atelier-main/jev-router'
-import { dayStart } from './modules/atelier-owner-scoreboard'
+const { dayStart } = metrics['atelier-owner-scoreboard']
 import { COUNTER_PATHS, MEASUREMENT_PATHS, OWNER_METRIC_PATHS } from '@atelier-main/measurement-commit'
 import { ownersHandlers } from '@atelier-main/owners-handlers'
 import { ValidationError } from '@atelier-main/validation'

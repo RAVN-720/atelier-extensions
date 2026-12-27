@@ -1,16 +1,16 @@
 import {beforeEach as beforeMetrics} from 'vitest'
-import {registerOwnerMetrics} from './extension'
+import {metrics, registerOwnerMetrics} from './extension'
 beforeMetrics(registerOwnerMetrics)
 import type Database from 'better-sqlite3'
 import { afterEach, expect, it, vi } from 'vitest'
 import { efficiencyReportFixture } from '@atelier-main/test-support/efficiency-report-fixture'
-import { dayEnd } from './modules/atelier-owner-scoreboard'
+const { dayEnd } = metrics['atelier-owner-scoreboard']
 
 const mocks = vi.hoisted(() => ({ build: vi.fn(), available: true }))
 vi.mock('@atelier-main/efficiency-report', () => ({ buildOwnerEfficiencyReport: mocks.build, buildTokenEfficiencyReport: mocks.build }))
 vi.mock('@atelier-main/usage-analytics', () => ({ hasEfficiencyAnalytics: () => mocks.available }))
-import { computeEfficiencyMetric, EFFICIENCY_METRICS, efficiencyMetricsReady, RETIRED_EFFICIENCY_METRICS, withEfficiencyMetricCache } from './modules/efficiency-metrics'
-import { computeBuiltinMetric, BUILTIN_METRICS, isBuiltinMetric } from './modules/owner-metrics'
+const { computeEfficiencyMetric, EFFICIENCY_METRICS, efficiencyMetricsReady, RETIRED_EFFICIENCY_METRICS, withEfficiencyMetricCache } = metrics['efficiency-metrics']
+const { computeBuiltinMetric, BUILTIN_METRICS, isBuiltinMetric } = metrics['owner-metrics']
 
 const db = {} as Database.Database
 const DATE = '2026-11-05'

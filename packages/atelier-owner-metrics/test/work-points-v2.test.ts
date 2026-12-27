@@ -1,5 +1,5 @@
 import {beforeEach as beforeMetrics} from 'vitest'
-import {registerOwnerMetrics} from './extension'
+import {metrics, registerOwnerMetrics} from './extension'
 beforeMetrics(registerOwnerMetrics)
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -7,10 +7,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { getDb, initDb } from '@atelier-main/db'
 import { runCodex } from '@atelier-main/codex'
-import {
+import type { WorkJudgment } from '@atelier-main/owner-metrics-contracts/work-points-v2'
+const {
   attributeWorkPoints, liveEvidence, parseNumstat, parseWorkJudgment, reconcileWorkPoints, snapPoints, workPointsDrift, workPointsIdle, workPointsRecoverable, workPointsSettled,
-  WORK_POINT_RULES, WORK_POINTS_VERSION, type WorkJudgment
-} from './modules/work-points-v2'
+  WORK_POINT_RULES, WORK_POINTS_VERSION
+} = metrics['work-points-v2']
 import { createOwnerMetrics } from '../src/index'
 import { host } from './extension'
 

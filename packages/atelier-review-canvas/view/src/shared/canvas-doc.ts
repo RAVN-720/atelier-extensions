@@ -105,18 +105,6 @@ export function changedPages(before: CanvasDoc | null, after: CanvasDoc): Array<
     .map(({ id, title }) => ({ id, title }))
 }
 
-// ---- task pages of other kinds (docs/task-pages.md) ------------------------------
-
-/** The one page id of a doc, html or extension page: what is marked seen and reported changed. */
-export const BODY_PAGE = 'body'
-/** The content of a doc, html or extension page, comparable across revisions; null on a canvas. */
-export function docBody(doc: Pick<CanvasDoc, 'markdown' | 'html' | 'data'> | null | undefined): string | null {
-  if (!doc || (doc.markdown === undefined && doc.html === undefined && doc.data === undefined)) return null
-  return JSON.stringify([doc.markdown ?? null, doc.html ?? null, doc.data ?? null])
-}
-/** The body is new or different going from `before` to `after`. */
-export const bodyChanged = (before: CanvasDoc | null, after: CanvasDoc): boolean => docBody(after) !== null && docBody(before) !== docBody(after)
-
 // ---- looked at -------------------------------------------------------------------
 
 /** What looking at a page marks: the page and everything on it, so a thing stays looked at wherever it goes. */

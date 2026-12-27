@@ -91,6 +91,24 @@ beforeEach(() => {
 })
 
 describe('planning', () => {
+  it('learns only visible estimates while keeping every held task in stable priority order', async () => {
+    for (let i = 0; i < 75; i++) task('item-' + i)
+    task('late-priority', { priority: 'urgent' })
+    task('due', { dueDate: DATE })
+    task('held-a')
+    task('held-b', { priority: 'high' })
+    sql("UPDATE tasks SET project_id=NULL WHERE id NOT LIKE 'held-%'")
+    timeboxSaveScheduleRule({ text: 'Weekends', effect: { kind: 'projectDays', projectIds: ['p1'], weekdays: [6, 0] } })
+    const prepare = vi.spyOn(getDb().$client, 'prepare')
+    try {
+      const draft = await timeboxPlanningDraft({ date: DATE })
+      expect(draft.focus.map(item => item.id)).toEqual(['due', 'late-priority', ...Array.from({ length: 38 }, (_, i) => 'item-' + i)])
+      expect(draft.ruleHeld.map(item => item.id)).toEqual(['held-b', 'held-a'])
+      const reads = prepare.mock.calls.filter(([sql]) => /from "timebox_actuals"/i.test(sql))
+      expect(reads).toHaveLength(2)
+    } finally { prepare.mockRestore() }
+  })
+
   it.each(['high', 'urgent'])('selects %s focus candidates with reasons, due fragments, and capacity', async priority => {
     task('design', { title: '設計時間盒 UI', priority })
     task('dev', { title: '一般開發', workflowId: 'wf' })
@@ -218,6 +236,33 @@ describe('planning', () => {
     expect((await timeboxPlanningDraft({ date: DATE })).focus).toEqual([])
     store.saveOverride('a', 'task:p1:none', 'focus')
     expect((await timeboxPlanningDraft({ date: DATE })).focus.map(item => item.id).sort()).toEqual(['a', 'd'])
+  })
+
+  it('keeps decisions aligned with their task while retrying only changed or expired failures', async () => {
+    task('manual', { priority: 'urgent' })
+    for (const id of ['first', 'second']) {
+      task(id)
+      sql(`INSERT INTO conversations (id, task_id, title, runtime, created_at, updated_at) VALUES (?, ?, 'chat', 'claude', ?, ?)`, id, id, current, current)
+      sql(`INSERT INTO messages (id, conversation_id, role, content, created_at) VALUES (?, ?, 'assistant', 'done', ?)`, id, id, current)
+    }
+    jevOn = true
+    jev.mockRejectedValueOnce(new Error('unavailable')).mockResolvedValueOnce({ q0: 'fragment' }).mockResolvedValueOnce({ q0: 'focus' })
+    const read = async () => (await timeboxPlanningDraft({ date: DATE })).focus
+    expect(await read()).toHaveLength(3)
+    current += 30 * 60_000 - 1
+    expect(await read()).toHaveLength(3)
+    expect(jev).toHaveBeenCalledTimes(1)
+    sql("UPDATE tasks SET title = 'changed' WHERE id = 'second'")
+    expect((await read()).map(row => row.id)).toEqual(['manual', 'first'])
+    expect(jev.mock.calls[1][0].state).toEqual({ t0: expect.objectContaining({ title: 'changed' }) })
+    current++
+    expect(await read()).toEqual([
+      expect.objectContaining({ id: 'manual', classSource: 'rule' }),
+      expect.objectContaining({ id: 'first', classSource: 'jev', reason: 'Jev 判斷要你親自投入' })
+    ])
+    expect(jev.mock.calls[2][0].state).toEqual({ t0: expect.objectContaining({ title: 'first' }) })
+    await read()
+    expect(jev).toHaveBeenCalledTimes(3)
   })
 
   it("lets the user's override outrank the rules, and asks Jev only what the rules cannot settle, once", async () => {

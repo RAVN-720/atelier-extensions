@@ -1,5 +1,5 @@
 import { useState, type KeyboardEvent } from 'react'
-import type { OwnerSummary } from '../../shared/contracts/owners'
+import type { OwnerSummary } from './useOwners'
 
 /** A mention may start the text or follow whitespace or opening punctuation (same leads as `parseOwnerMentions`). */
 const LEAD = /[\s(（，,。:：]/

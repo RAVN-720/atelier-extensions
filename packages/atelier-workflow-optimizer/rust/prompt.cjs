@@ -415,7 +415,38 @@ function inspectWindow(next, base, start, end, most) {
 }
 const sentenceCount = text => inspectWindow(text, null)
 const fitsWindow = (base, next, start, end, most) => inspectWindow(next, base, start, end, most)
+// Keep the source strings in Node. The guest orders edits and adjusts
+// deletion boundaries from the adjacent UTF-16 units alone.
+function composeParts(source, parts, off) {
+  if (!parts.length) return source
+  const engine = idle ?? guest()
+  idle = undefined
+  const words = buffer(engine, parts.length * 6)
+  let n = 0
+  for (let i = 0; i < parts.length; i++) {
+    const { from, to, text, op } = parts[i]
+    if (off.has(op)) continue
+    words[n++] = from
+    words[n++] = to
+    words[n++] = i
+    words[n++] = source.charCodeAt(from - 1)
+    words[n++] = source.charCodeAt(to)
+    words[n++] = text.length ? text.charCodeAt(text.length - 1) + 1 : 0
+  }
+  if (engine.memory.buffer.byteLength <= 4 * 1024 * 1024) idle = engine
+  if (!n) return source
+  if (n < words.length) engine.reserve(n)
+  const rows = result(engine, 7, 'Invalid prompt edit layout')
+  let next = '', at = 0
+  for (let i = 0; i < n; i += 6) {
+    next += source.slice(at, rows[i]) + parts[rows[i + 2]].text
+    at = rows[i + 1]
+  }
+  next = (next + source.slice(at)).trim()
+  return /[\p{L}\p{N}]/u.test(next) ? next : null
+}
 module.exports = {
+  composeParts,
   fitsWindow, sentenceCount,
   automaticRewrite, findingLinks,
   marked, columns, sameLinks, planGuide,

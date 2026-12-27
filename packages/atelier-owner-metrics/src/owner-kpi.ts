@@ -39,6 +39,7 @@ interface Kernel {
   window_action(changed: boolean, now: number, ready: number, sufficient: boolean, extended: boolean): number
   form_limit(mode: number): number
   form_part(limit: number, used: number, length: number): number
+  score_rule(field: number): number
   mood_rule(index: number, penalty: boolean): number
   mood_limit(index: number): number
   mood_probe(state: number, earlier: boolean): number
@@ -144,7 +145,7 @@ export function waitQueries(live: boolean) {
   return waits[Number(live)]
 }
 export function waitPolicy(): Pick<Kernel, 'wait_action' | 'quiet_hour'> { return kernel() }
-export function moodPolicy(): Pick<Kernel, 'form_limit' | 'form_part' | 'mood_rule' | 'mood_limit' | 'mood_pending' | 'mood_capacity' | 'mood_cut' | 'mood_probe'> {
+export function moodPolicy(): Pick<Kernel, 'form_limit' | 'form_part' | 'score_rule' | 'mood_rule' | 'mood_limit' | 'mood_pending' | 'mood_capacity' | 'mood_cut' | 'mood_probe'> {
   return kernel()
 }
 function readCounterQueries() {
@@ -443,6 +444,10 @@ return { OWNER_KPI_RULES, attentionMs, ownerProjectPriorities, projectWeight, me
 // A report owns its counters. Reentrant calls never share deductions.
 interface Day {
   memory: WebAssembly.Memory
+  missing_points(bucket: number, count: number): number
+  sample_wait(stale: boolean, elapsed: number): void
+  sample_loss(tag: number): void
+  sample_score(actions: number): number
   day_action(at: number): void
   day_start(gap: number, end: number, collect: boolean): void
   day_presence(at: number): void

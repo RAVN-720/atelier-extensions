@@ -91,3 +91,60 @@ it('day view: a plan in a command answer confirms it at once; a projection or a 
   expect(result.current.later.view?.planned).toBe(false)
   expect(result.current.laterDay.plan).toBeNull()
 })
+
+it('keeps the original date when the first subscriber moves to another day', async () => {
+  const t = timeboxTestClient()
+  const day = '2026-11-09'
+  const moving = renderHook(date => useTimeboxDay(t.client, date), { initialProps: day })
+  const fixed = renderHook(() => useTimeboxDay(t.client, day))
+  await waitFor(() => expect(fixed.result.current.plan).toBeTruthy())
+  await act(async () => moving.rerender('2026-11-10'))
+  await act(async () => fixed.result.current.reload())
+  expect(t.called('timebox.day').at(-1)?.input).toEqual({ date: day })
+})
+
+it('evicts old inactive dates while retaining active and recently confirmed days', async () => {
+  const t = timeboxTestClient()
+  const read = (date: string) => renderHook(() => useTimeboxDay(t.client, date))
+  const active = read('2026-11-09')
+  await waitFor(() => expect(active.result.current.plan).toBeTruthy())
+  const dates = Array.from({ length: 33 }, (_, i) => new Date(Date.UTC(2027, 0, i + 1)).toISOString().slice(0, 10))
+  for (const date of dates) {
+    const hook = read(date)
+    await act(async () => {})
+    expect(hook.result.current.plan).toBeDefined()
+    hook.unmount()
+  }
+  const again = read('2026-11-09')
+  expect(again.result.current.plan).toBe(active.result.current.plan)
+  expect(read(dates[32]!).result.current.plan).toBeDefined()
+  expect(read(dates[0]!).result.current.plan).toBeUndefined()
+  await act(async () => {})
+})
+
+it('opens just one foreground watch and ignores aborted streams after resume', async () => {
+  const { client, called } = timeboxTestClient()
+  const streams: { signal: AbortSignal; change(): void }[] = []
+  client.watch = (change, signal) => new Promise(resolve => {
+    streams.push({ change, signal })
+    signal.addEventListener('abort', () => resolve(), { once: true })
+  })
+  Object.defineProperty(client, 'active', { value: false })
+  const view = renderHook(() => [useTimeboxDay(client, '2026-11-09'), useTimeboxDay(client, '2026-11-10')])
+  await act(async () => {})
+  expect(streams).toHaveLength(0)
+  const emit = async (event: string) => act(async () => { document.dispatchEvent(new Event(event)) })
+  await emit('atelier:resume')
+  expect(streams).toHaveLength(1)
+  await emit('atelier:background')
+  expect(streams[0]!.signal.aborted).toBe(true)
+  await emit('atelier:resume')
+  expect(streams).toHaveLength(2)
+  const before = called('timebox.day').length
+  await act(async () => streams[0]!.change())
+  expect(called('timebox.day')).toHaveLength(before)
+  await act(async () => streams[1]!.change())
+  expect(called('timebox.day')).toHaveLength(before + 2)
+  view.unmount()
+  expect(streams[1]!.signal.aborted).toBe(true)
+})

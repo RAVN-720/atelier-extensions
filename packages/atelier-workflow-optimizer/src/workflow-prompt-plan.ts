@@ -1,6 +1,6 @@
 import type { PromptChoice, PromptDecision, PromptDestination, PromptIssue, PromptMoveTarget, PromptProposal } from '../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
 import { lastJsonValue } from '../dist/shared/model-json.js'
-import { fitsWindow, sentenceCount, automaticRewrite, findingLinks, marked, columns, sameLinks, planGuide, exposesHiddenText, matches, instructionGroups, diffText, draftSentences, draftCells, layoutKernel, readPositions, sentenceTexts, supersededByOverlap, applyEdits, hiddenLines, hiddenRegions, orderEdits, promptLines, promptSentences, removalRange, type PromptLine, type PromptSentence } from '../rust/prompt.cjs'
+import { composeParts, fitsWindow, sentenceCount, automaticRewrite, findingLinks, marked, columns, sameLinks, planGuide, exposesHiddenText, matches, instructionGroups, diffText, draftSentences, draftCells, layoutKernel, readPositions, sentenceTexts, supersededByOverlap, applyEdits, hiddenLines, hiddenRegions, orderEdits, promptLines, promptSentences, removalRange, type PromptLine, type PromptSentence } from '../rust/prompt.cjs'
 
 /**
  * 優化, without its model: start from the draft, carry out the decisions, handle
@@ -446,17 +446,7 @@ export class PromptPlan {
     const cell = this.cells[index]
     // A sentence the translated draft adds is there only once it is written in the original.
     if (cell.state === 'pending' && cell.base === null) return null
-    const parts = cell.parts.filter(part => !this.off.has(part.op)).sort((a, b) => a.from - b.from)
-    if (!parts.length) return cell.text
-    let next = '', at = 0
-    for (const part of parts) {
-      next += cell.text.slice(at, part.from)
-      // Words taken out of the middle leave one space, not two.
-      at = part.text === '' && /\s$/.test(next) && /^\s/.test(cell.text.slice(part.to)) ? part.to + 1 : part.to
-      next += part.text
-    }
-    next = (next + cell.text.slice(at)).trim()
-    return /[\p{L}\p{N}]/u.test(next) ? next : null
+    return composeParts(cell.text, cell.parts, this.off)
   }
 
   /**
