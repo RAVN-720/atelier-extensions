@@ -578,6 +578,15 @@ input.prop-name:focus {
   gap: 12px;
   min-width: 0;
 }
+.quota-sprint-status {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.quota-sprint-choices .btn {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 
 /* view/settings.css */
 .set-body {

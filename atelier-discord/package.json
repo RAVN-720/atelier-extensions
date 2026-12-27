@@ -4,7 +4,7 @@
   "descriptions": {
     "en": "Connect a Discord announcement channel, route support and feedback to tasks, and review posts and replies in Outbox."
   },
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "連接 Discord 公告頻道，將求助與意見轉為專案任務，透過訊息匣審核公告和回覆。",
   "main": "./index.cjs",
   "engines": {
