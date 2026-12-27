@@ -192,3 +192,58 @@ fn tail_limits() {
     assert!(detach(13, 4096));
     assert!(!detach(4096, 4096));
 }
+
+// A stopped request cannot join an old job or open a new one. Only equal
+// modes share results. The host owns the child, admission and abort signals.
+#[no_mangle]
+pub extern "C" fn schedule(cancelled: bool, busy: bool, same_mode: bool) -> u32 {
+    match (cancelled, busy, same_mode) {
+        (true, _, _) => 0,
+        (_, false, _) => 1,
+        (_, true, true) => 2,
+        (_, true, false) => 3,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn deadline_ms(index: u32) -> u32 {
+    match index {
+        0 => 2 * 3_600_000, // child
+        1 | 2 => 10_000,    // admission, shutdown grace
+        _ => 0,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn retry_ms(paused: bool, remaining: f64) -> u32 {
+    if paused || remaining <= 0. {
+        return 0;
+    }
+    (remaining as u32).min(250)
+}
+
+#[test]
+fn stopped_jobs_do_not_admit_waiters() {
+    for busy in [false, true] {
+        for same in [false, true] {
+            assert_eq!(schedule(true, busy, same), 0);
+            assert_eq!(
+                schedule(false, busy, same),
+                if !busy {
+                    1
+                } else if same {
+                    2
+                } else {
+                    3
+                }
+            );
+        }
+    }
+    assert_eq!(retry_ms(true, 1000.), 0);
+    assert_eq!(retry_ms(false, 0.), 0);
+    assert_eq!(retry_ms(false, 190.), 190);
+    assert_eq!(retry_ms(false, 1000.), 250);
+    assert_eq!(deadline_ms(0), 7_200_000);
+    assert_eq!(deadline_ms(1), 10_000);
+    assert_eq!(deadline_ms(2), 10_000);
+}

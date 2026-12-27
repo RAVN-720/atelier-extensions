@@ -40,3 +40,10 @@ Keep existing files intact when restoring. Core `docs/codex-sessions-retention.m
 The embedded Rust module checks archive counters and capacity and keeps at most 128 distinct warning digests per service. A repeated warning may appear again after eviction. Only services with active callers are held for disposal. The child protocol still enforces the cumulative 64 MiB output limit and parses the last nonblank report.
 
 After editing the kernel, run `sh rust/build.sh` with the Rust `wasm32-unknown-unknown` target installed. Run `npm run build` to verify the checksums and bundle the module.
+
+Version 1.3.4 shares one stop signal per archive run. Rust decides whether
+to start, join, wait or cancel, and limits update admission retries. Disposal
+interrupts retries and invalidates queued and stale calls. A manual update
+stop permits another run after the current child closes and admission is
+released. Run `npm test` after building for the bundled lifecycle checks.
+These tests replace the worker with an in-memory child.
