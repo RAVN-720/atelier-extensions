@@ -83,42 +83,49 @@ pub extern "C" fn edge(from: u32, to: u32) {
     EDGES.with_borrow_mut(|data| data.extend([from, to]))
 }
 
-// Forward-star adjacency keeps one link per directed edge. Mark before
-// pushing so cycles and duplicate links never grow the stack past V.
-fn reaches(nodes: usize, start: usize, goal: usize, edges: &[u32]) -> bool {
-    if start >= nodes || goal >= nodes || edges.len() % 2 != 0 {
+// The host supplies each edge once. Replace its source with the previous
+// link for that node, keeping the target in place. Taking a node's head
+// when queued marks it visited without a second edge array or visited set.
+fn reaches(nodes: usize, start: usize, goal: usize, edges: &mut [u32]) -> bool {
+    const END: u32 = u32::MAX;
+    if start >= nodes || goal >= nodes || edges.len() % 2 != 0 || edges.len() > END as usize {
         return false;
     }
-    let mut head = vec![usize::MAX; nodes];
-    let mut links = Vec::with_capacity(edges.len() / 2);
-    for pair in edges.chunks_exact(2) {
-        let (from, to) = (pair[0] as usize, pair[1] as usize);
-        if from >= nodes || to >= nodes {
+    let mut head = vec![END; nodes];
+    for (index, pair) in edges.chunks_exact_mut(2).enumerate() {
+        let from = pair[0] as usize;
+        if from >= nodes || pair[1] as usize >= nodes {
             return false;
         }
-        links.push(std::mem::replace(&mut head[from], links.len()));
+        pair[0] = std::mem::replace(&mut head[from], (2 * index) as u32);
     }
-    let mut seen = vec![false; nodes];
-    seen[start] = true;
-    let mut stack = vec![start];
-    while let Some(current) = stack.pop() {
-        if current == goal {
-            return true;
-        }
-        let mut link = head[current];
-        while link != usize::MAX {
-            let next = edges[2 * link + 1] as usize;
-            if !std::mem::replace(&mut seen[next], true) {
-                stack.push(next);
+    if start == goal {
+        return true;
+    }
+    let mut stack = vec![std::mem::replace(&mut head[start], END)];
+    while let Some(mut link) = stack.pop() {
+        while link != END {
+            let edge = link as usize;
+            let next = edges[edge + 1] as usize;
+            if next == goal {
+                return true;
             }
-            link = links[link];
+            let child = std::mem::replace(&mut head[next], END);
+            if child != END {
+                stack.push(child);
+            }
+            link = edges[edge];
         }
     }
     false
 }
 #[no_mangle]
 pub extern "C" fn downstream(nodes: usize, start: usize, goal: usize) -> bool {
-    EDGES.with_borrow(|edges| reaches(nodes, start, goal, edges))
+    EDGES.with_borrow_mut(|edges| {
+        let result = reaches(nodes, start, goal, edges);
+        edges.clear();
+        result
+    })
 }
 
 #[cfg(test)]
@@ -152,14 +159,27 @@ mod tests {
     #[test]
     fn direction_and_cycles() {
         let edges = [2, 3, 1, 2, 2, 1, 0, 1, 0, 1];
-        assert!(reaches(5, 0, 3, &edges));
-        assert!(!reaches(5, 3, 0, &edges));
-        assert!(!reaches(5, 0, 4, &edges));
-        assert!(!reaches(5, 0, 1, &[0, 1, 2]));
+        assert!(reaches(5, 0, 3, &mut edges.clone()));
+        assert!(!reaches(5, 3, 0, &mut edges.clone()));
+        assert!(!reaches(5, 0, 4, &mut edges.clone()));
+        assert!(!reaches(5, 0, 1, &mut [0, 1, 2]));
+    }
+    #[test]
+    fn diamond_and_isolated_nodes() {
+        assert!(reaches(1, 0, 0, &mut []));
+        assert!(!reaches(2, 0, 1, &mut []));
+        assert!(!reaches(2, 0, 0, &mut [0, 2]));
+        assert!(reaches(
+            5,
+            0,
+            4,
+            &mut [0, 1, 0, 2, 1, 3, 2, 3, 3, 4, 2, 2, 3, 0]
+        ));
+        assert!(!reaches(5, 0, 4, &mut [0, 1, 0, 2, 1, 3, 2, 3, 2, 2, 3, 0]));
     }
     #[test]
     fn reverse_ordered_chain() {
-        let edges: Vec<u32> = (0..30000).rev().flat_map(|x| [x, x + 1]).collect();
-        assert!(reaches(30001, 0, 30000, &edges));
+        let mut edges: Vec<u32> = (0..30000).rev().flat_map(|x| [x, x + 1]).collect();
+        assert!(reaches(30001, 0, 30000, &mut edges));
     }
 }

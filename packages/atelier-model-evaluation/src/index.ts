@@ -154,9 +154,13 @@ export function createBenchmarks(host: BenchmarkHost) {
         // Preserve JS duplicate-key and number semantics. Literal fields are
         // separate because extra unrelated fields need not be valid Unicode.
         const literal = (value: unknown) => typeof value === 'string' ? value.toWellFormed() : null
-        const verdict = benchmark<Pick<ModelBenchmarkCaseResult, 'checks' | 'passed'>>(1, preset.index, index,
-          JSON.stringify([reply.length, parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? JSON.stringify(parsed) : '', literal(edit?.find), literal(edit?.replace), observedModel === null || observedModel === model]))
-        result.cases.push({ id: test.id, passed: verdict.passed, checks: verdict.checks, reply: reply.slice(0, limit), error: null, sessionId: answer.sessionId, observedModel, usage: answer.usage, startedAt, completedAt: Date.now() })
+        const header = JSON.stringify([reply.length, observedModel === null || observedModel === model, literal(edit?.find), literal(edit?.replace)])
+        const body = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? JSON.stringify(parsed) : ''
+        const verdict = benchmark<Pick<ModelBenchmarkCaseResult, 'checks' | 'passed'>>(1, preset.index, index, header + '\n' + body)
+        // A V8 substring can retain the complete response. Copy UTF-16 units
+        // so even a surrogate split at the character limit remains exact.
+        const saved = reply.length > limit ? Buffer.from(reply.slice(0, limit), 'utf16le').toString('utf16le') : reply
+        result.cases.push({ id: test.id, passed: verdict.passed, checks: verdict.checks, reply: saved, error: null, sessionId: answer.sessionId, observedModel, usage: answer.usage, startedAt, completedAt: Date.now() })
       } catch {
         // Raw CLI errors can contain private stderr or environment details; keep a bounded diagnostic category.
         result.cases.push({ id: test.id, passed: false, checks: [{ name: 'runtime_completed', passed: false }], reply: '', error: 'Model runtime failed or exceeded the time limit', sessionId: null, observedModel: null, usage: null, startedAt, completedAt: Date.now() })
