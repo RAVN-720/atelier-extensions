@@ -12,6 +12,8 @@ const H = 3_600_000
 /** Core's PRIMARY_ADMIN_MEMBER_ID (src/shared/members.ts): the user, the host's primary admin. */
 const PRIMARY_ADMIN_MEMBER_ID = 'member_admin'
 
+const moodTags = { positive: 0, neutral: 1, annoyed: 2, upset: 3, not_user: 4, pending: 5, invalid: 6 } as const
+const moodRule = moodPolicy().mood_rule
 const USER_SCORE_RULES = {
   version: 1,
   quietHours: { startHour: 23, endHour: 8 },
@@ -19,7 +21,10 @@ const USER_SCORE_RULES = {
   frequency: { target: 3, pointsPerMissing: 10, cap: 30 },
   effort: { target: 10, pointsPerMissing: 2, cap: 20 },
   timeliness: { slowMs: 4 * H, slowPoints: 3, verySlowMs: 15 * H, verySlowPoints: 6, staleMs: 15 * H, stalePoints: 5, staleMaxItems: 5, cap: 30 },
-  mood: { annoyed: 5, upset: 10, cap: 30, value: { positive: 100, neutral: 70, annoyed: 30, upset: 0 } },
+  mood: { annoyed: moodRule(moodTags.annoyed, true), upset: moodRule(moodTags.upset, true), cap: 30, value: {
+    positive: moodRule(moodTags.positive, false), neutral: moodRule(moodTags.neutral, false),
+    annoyed: moodRule(moodTags.annoyed, false), upset: moodRule(moodTags.upset, false)
+  } },
   remindAfterMs: 2 * H
 } as const
 
@@ -314,36 +319,36 @@ function userDayReport(db: Database.Database, date: string, now: number): UserDa
   // An unfinished day must never be penalised for hours that have not happened.
   if (final) for (const row of waits.stale) add({ kind: 'stale', points: USER_SCORE_RULES.timeliness.stalePoints, label: `${row.title}：當天結束仍未處理`, at: dayEnd(date), ref: waitRef(row) }, USER_SCORE_RULES.timeliness.cap)
   const start = dayStart(date), end = Math.min(dayEnd(date), now + 1)
-  type Mood = { source: string; source_id: string; mood: UserMood | null; occurred_at: number; attempts: number; found?: boolean; label?: UserText }
-  const moods = new Map<string, Mood>()
+  type Mood = { source: string; source_id: string; mood: UserMood | null; occurred_at: number; attempts: number; label?: UserText }
+  const moods = new Map<string, number | Mood>()
   const rows = db.prepare('SELECT source,source_id,mood,occurred_at,attempts FROM user_message_moods WHERE occurred_at>=? AND occurred_at<?')
     .iterate(start, end) as Iterable<Mood>
-  for (const row of rows) moods.set(`${row.source}:${row.source_id}`, row)
+  // Only deductions need the original row. Keep a numeric tag for every other ID.
+  for (const row of rows) {
+    const tag = row.mood === null ? moodTags.pending : row.mood ? moodTags[row.mood] ?? moodTags.invalid : moodTags.not_user
+    const entry = day.mood_entry(tag, row.attempts)
+    moods.set(`${row.source}:${row.source_id}`, entry < 0 ? row : entry)
+  }
   const active = db.prepare("SELECT created_at AS createdAt FROM owners WHERE scope='user' AND status='active' LIMIT 1").get() as { createdAt: number } | undefined
   const pendingFrom = active ? Math.max(active.createdAt, now - USER_MOOD_LIMITS.lookbackMs) : Infinity
-  let moodPending = 0
-  const policy = moodPolicy()
-  // Each source ID is unique. Preserve the mood query order for same-time
-  // deductions and keep a preview only if the report can display it.
   for (const text of textStream(db, start, end, 'report', self)) {
-    const row = moods.get(`${text.source}:${text.sourceId}`)
-    if (text.occurredAt >= pendingFrom && (!row || policy.mood_pending(row.mood !== null, row.attempts))) moodPending++
-    if (!row) continue
-    row.found = true
-    if (row.mood === 'annoyed' || row.mood === 'upset') row.label = text
+    const entry = moods.get(`${text.source}:${text.sourceId}`) ?? moodTags.pending
+    if (typeof entry !== 'number') entry.label = text
+    day.day_mood(typeof entry === 'number' ? entry : moodTags[entry.mood!], text.occurredAt >= pendingFrom)
   }
-  const classified: Mood[] = []
-  for (const row of moods.values()) if (row.found && row.mood && row.mood !== 'not_user') classified.push(row)
-  for (const row of classified.sort((a, b) => a.occurred_at - b.occurred_at || a.source_id.localeCompare(b.source_id))) {
+  // Keep the original query order for tied labels, sorting only the losses.
+  const losses: Mood[] = []
+  for (const row of moods.values()) if (typeof row !== 'number' && row.label) losses.push(row)
+  for (const row of losses.sort((a, b) => a.occurred_at - b.occurred_at || a.source_id.localeCompare(b.source_id))) {
     if (row.mood !== 'annoyed' && row.mood !== 'upset') continue
     const text = row.label!
     add({ kind: 'mood', points: USER_SCORE_RULES.mood[row.mood], label: `${row.mood === 'annoyed' ? '回覆帶有不滿' : '回覆明顯不開心'}：${text.text.slice(0, 40)}`, at: row.occurred_at, ref: text.ref }, USER_SCORE_RULES.mood.cap)
   }
-  const median = day.response_median()
+  const median = day.response_median(), mean = day.mood_mean()
   const responseHours = Number.isNaN(median) ? null : Math.round(median * 100) / 100
   return { date, final, score: day.score(), sessions, actions, responseHours,
-    mood: classified.length ? Math.round(classified.reduce((n, row) => n + USER_SCORE_RULES.mood.value[row.mood as keyof typeof USER_SCORE_RULES.mood.value], 0) / classified.length * 100) / 100 : null,
-    moodPending, deductions, rulesVersion: USER_SCORE_RULES.version }
+    mood: mean < 0 ? null : mean,
+    moodPending: day.day_pending(), deductions, rulesVersion: USER_SCORE_RULES.version }
 }
 
 function computeUserMetric(db: Database.Database, key: UserBuiltinMetric, date: string): number | null {
