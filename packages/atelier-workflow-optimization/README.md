@@ -6,7 +6,7 @@ Install this extension with Owner Automation 1.5 or later on Atelier API 1.37. T
 
 The first eligible review after 09:00 owner time compares two adjacent seven-day windows. Monday's review also checks repeated stage goals, matching schedule names and times, repeated instruction lines and growth in active stages. Daily checks surface repeated steps, unnecessary runs, acceptance problems, repeated decisions and dependencies waiting a day. Matching text is a reason to inspect the work. The owner can reuse the existing task, trigger and evidence, or propose a change in the original decision thread.
 
-The inspection runs locally with the host's scoped workflow tools. A model turn is useful for changed findings or missing evidence. Quiet reviews and successful mechanical edits stay in the internal record. Briefs include aggregate counts and the highest-priority project details. Instruction text, stage goals and task outputs stay out of the brief.
+The inspection runs locally with the host's scoped workflow tools. A model turn is useful for changed findings or missing evidence. Quiet reviews and successful mechanical edits stay in the internal record. Briefs include aggregate counts and the highest-priority project details. If evidence is unavailable, the brief lists up to five affected projects with a short reason for each. Instruction text, stage goals and task outputs stay out of the brief.
 
 ## Measures and interpretation
 

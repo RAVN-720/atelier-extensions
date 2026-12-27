@@ -23,7 +23,7 @@ function setup(projects, actions = [], ok = true) {
     workflowProjects: () => Object.keys(projects),
     workflowActions: () => actions,
     workflowEvidence(id) {
-      if (!projects[id]) throw Error('private details')
+      if (!projects[id]) throw Error('Invalid workspace PostgreSQL operation')
       return projects[id]
     },
     applyWorkflowAction(id, key) { calls.push(['apply', id, key]); return ok },
@@ -136,7 +136,37 @@ test('one unavailable project leaves other evidence intact and the brief stays b
   assert.equal(result.metrics.repeatsPerTask, 2)
   assert.ok(result.facts.length < 16000)
   assert.ok(result.facts.includes('other projects included'))
-  assert.equal(result.facts.includes('private details'), false)
+  assert.deepEqual(JSON.parse(result.facts.split('\n')[1]).reasons, { missing: 'Invalid workspace PostgreSQL operation' })
+
+  const failure = { get missing() { throw Error(`Unexpected token 'x', "secret output" is not valid JSON\nprivate details`) }, ...many }
+  const changed = setup(failure).inspect()
+  assert.deepEqual(changed.metrics, result.metrics)
+  assert.equal(changed.fingerprint, result.fingerprint)
+  assert.deepEqual(JSON.parse(changed.facts.split('\n')[1]).reasons, { missing: 'Unexpected token …, … is not valid JSON' })
+  assert.doesNotMatch(changed.facts, /secret output|private details/)
+})
+
+test('reports short reasons for the first five missing projects and counts all of them', () => {
+  const failures = {
+    alpha: 'a'.repeat(150),
+    bravo: new Error(),
+    charlie: '  unable   to read `private details`\rstack',
+    delta: String.raw`bad "escaped \"private details\"" input`,
+    echo: Object.create(null),
+    foxtrot: 'omitted reason'
+  }
+  const workflows = {
+    workflowProjects: () => Object.keys(failures).reverse(),
+    workflowActions(id) { throw failures[id] }
+  }
+  const result = owner.inspect({ workflows, now, period: 'weekly', apply: true })
+  assert.equal(result.metrics.unavailable, 6)
+  const brief = JSON.parse(result.facts.split('\n')[1])
+  assert.deepEqual(brief.missing, ['alpha', 'bravo', 'charlie', 'delta', 'echo'])
+  assert.deepEqual(brief.reasons, {
+    alpha: 'a'.repeat(120), bravo: 'Unknown error', charlie: 'unable to read …',
+    delta: 'bad … input', echo: 'Unknown error'
+  })
 })
 
 test('archives up to five approved finished copies independently of active workflow reviews', () => {
