@@ -124,7 +124,7 @@ fn format_rule(text: &[u16], table: bool, out: &mut Vec<u16>) {
 }
 
 thread_local! {
-    static TEXT: RefCell<Vec<u16>> = const { RefCell::new(Vec::new()) };
+    pub(super) static TEXT: RefCell<Vec<u16>> = const { RefCell::new(Vec::new()) };
     static OUT: RefCell<Vec<u16>> = const { RefCell::new(Vec::new()) };
 }
 #[no_mangle]
