@@ -82,45 +82,90 @@ const ANSWER: u32 = 2;
 const TERMINAL: u32 = 4;
 const CLEAR_ACTIVE: u32 = 8;
 const FAILED: u32 = 16;
+const CANCEL_START: u32 = 32;
+const COUNT_CURRENT: u32 = 64;
 
 #[no_mangle]
 pub extern "C" fn dispatch(
     method: u32,
     addressed: bool,
     active: bool,
+    metered: bool,
+    same_meter: bool,
     waiting: bool,
-    same_waiter: bool,
 ) -> u32 {
-    let current = !addressed || active;
-    let target = waiting && (!addressed || same_waiter);
-    let mut flags = if current || target { CLIENT } else { 0 };
-    if method == 5 && target {
-        flags |= ANSWER
+    let current = !addressed || same_meter;
+    let opening = metered && !active;
+    let target = opening && waiting && current;
+    let terminal = matches!(method, 1 | 2);
+    let mut flags = 0;
+    if metered && (same_meter || (!addressed && (active || terminal))) {
+        flags |= COUNT_CURRENT;
     }
-    if matches!(method, 1 | 2) {
+    // The offer remains vulnerable to a close after SDP receipt until
+    // both the RPC and the answer have committed to a live session.
+    if terminal {
         flags |= TERMINAL;
-        if method == 1 {
-            flags |= FAILED
+        if method == 1 || (opening && current) {
+            flags |= FAILED;
         }
-        if current {
-            flags |= CLEAR_ACTIVE
+        if current && opening {
+            flags |= CANCEL_START;
+        } else if current && active {
+            flags |= CLEAR_ACTIVE;
         }
+    }
+    if method == 5 && target {
+        flags |= ANSWER;
+    }
+    if (!addressed || (current && active) || target || flags & CANCEL_START != 0)
+        && (metered || terminal)
+    {
+        flags |= CLIENT;
     }
     flags
 }
 
 #[test]
+fn startup_terminal_wins_on_both_sides_of_the_answer() {
+    for waiting in [false, true] {
+        for method in [1, 2] {
+            for addressed in [false, true] {
+                assert_eq!(
+                    dispatch(method, addressed, false, true, addressed, waiting),
+                    CLIENT | TERMINAL | CANCEL_START | FAILED | COUNT_CURRENT
+                );
+            }
+            let stale = dispatch(method, true, false, true, false, waiting);
+            assert_eq!(stale, TERMINAL | if method == 1 { FAILED } else { 0 });
+        }
+    }
+}
+
+#[test]
 fn stale_events_cannot_end_another_thread_or_answer_its_offer() {
-    assert_eq!(dispatch(1, true, false, true, false), TERMINAL | FAILED);
     assert_eq!(
-        dispatch(2, true, true, false, false),
-        CLIENT | TERMINAL | CLEAR_ACTIVE
+        dispatch(1, true, true, true, false, false),
+        TERMINAL | FAILED
     );
-    assert_eq!(dispatch(5, true, false, true, false), 0);
-    assert_eq!(dispatch(5, true, false, true, true), CLIENT | ANSWER);
-    assert_eq!(dispatch(5, false, false, true, false), CLIENT | ANSWER);
-    assert_eq!(dispatch(5, false, false, false, false), CLIENT);
-    assert_eq!(dispatch(4, true, false, true, true), CLIENT);
+    assert_eq!(
+        dispatch(2, true, true, true, true, false),
+        CLIENT | TERMINAL | CLEAR_ACTIVE | COUNT_CURRENT
+    );
+    assert_eq!(dispatch(5, true, false, true, false, true), 0);
+    assert_eq!(
+        dispatch(5, true, false, true, true, true),
+        CLIENT | ANSWER | COUNT_CURRENT
+    );
+    assert_eq!(
+        dispatch(5, false, false, true, false, true),
+        CLIENT | ANSWER
+    );
+    assert_eq!(dispatch(4, false, false, false, false, false), 0);
+    assert_eq!(
+        dispatch(4, true, false, true, true, true),
+        CLIENT | COUNT_CURRENT
+    );
 }
 
 // Voice fields are selected from presence bits. No provider text crosses

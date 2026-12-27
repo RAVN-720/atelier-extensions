@@ -697,3 +697,33 @@ it('decodes split UTF-8 transcripts and accounts for late events without publish
     ])
   } finally { bridge.dispose(); record.mockRestore() }
 })
+
+it.each([
+  ['closed', true, false], ['closed', false, true],
+  ['error', true, true], ['error', false, false]
+] as const)('rejects %s during startup (addressed=%s, answer first=%s)', async (event, addressed, answered) => {
+  const start = voiceStart({ sdp: 'offer' })
+  const fake = currentFake()
+  const reply = async (method: string, result = {}) => {
+    await new Promise(resolve => setImmediate(resolve))
+    fake.emitLine({ id: fake.allRpc().find(message => message.method === method)!.id, result })
+  }
+  const threadId = 'in-flight'
+  await reply('initialize')
+  await reply('thread/start', { thread: { id: threadId } })
+  await reply('thread/realtime/start')
+  const answer = () => fake.emitLine({ method: 'thread/realtime/sdp', params: { threadId, sdp: 'answer' } })
+  const finish = vi.spyOn(usage, 'finishVoiceSession').mockImplementation(() => undefined)
+  const record = vi.spyOn(usage, 'recordRealtimeUsageEvent').mockImplementation(() => undefined)
+  try {
+    if (answered) answer()
+    const params = { threadId: addressed ? threadId : undefined, usage: { input_tokens: 3 } }
+    fake.emitLine({ method: `thread/realtime/${event}`, params })
+    if (!answered) answer()
+    await expect(start).rejects.toThrow('voice session closed')
+    expect(isVoiceLive()).toBe(false)
+    expect(fake.allRpc().filter(m => m.method === 'thread/stop')).toHaveLength(1)
+    expect(finish).toHaveBeenCalledExactlyOnceWith({ threadId, status: 'failed' })
+    expect(record).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ threadId, eventId: 'evt-1', inputTokens: 3 }))
+  } finally { finish.mockRestore(); record.mockRestore() }
+})
