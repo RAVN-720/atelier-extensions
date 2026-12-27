@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PromptView } from '../../../../../../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
-import { promptSentences } from '../../../../../shared/prompt-text'
+import { promptSentences } from '../../../../../shared/prompt-spans'
 import { merge3, mergeNewest, mergeOn, settle } from './merge'
 
 const BASE = '---\nname: x\n---\n\n# Rules\n\nAlpha one. Beta two.\n\n- item a\n- item b\n\n```\ncode\n```\n\n| k | v |\n| - | - |\n| a | 1 |\n\nLast.'

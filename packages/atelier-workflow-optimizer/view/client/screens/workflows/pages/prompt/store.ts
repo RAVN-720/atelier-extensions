@@ -1,6 +1,5 @@
 import type { PromptDecision, PromptTarget, PromptView, PromptWriteResult } from '../../../../../../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
-import { sentenceSpan } from '../../../../../shared/prompt-spans'
-import { promptSentences } from '../../../../../shared/prompt-text'
+import { sentenceSpan, promptSentences } from '../../../../../shared/prompt-spans'
 import { flushDrafts } from './drafts'
 import type { WorkflowPagesAPI } from '../api'
 import { candidates, follow, issueAt, placeAtSentence, quoteOf, samePlace, sameSpan, sentencesOf, WHOLE, type Place } from './align'

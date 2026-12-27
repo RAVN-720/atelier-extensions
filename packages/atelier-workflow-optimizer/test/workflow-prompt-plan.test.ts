@@ -1,6 +1,7 @@
 import * as serverReader from '../rust/prompt.cjs'
-import { pairSentences as pairInView } from '../view/shared/prompt-spans'
-import * as viewReader from '../view/shared/prompt-text'
+import { pairSentences as pairInView, promptSentences as viewSentences } from '../view/shared/prompt-spans'
+// Captured from the retired TypeScript reader at 9410685, independent of the Rust implementation.
+import legacy from './legacy-reader.json'
 import { expect, it } from 'vitest'
 import type { PromptDecision, PromptIssue, PromptMoveTarget } from '../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
 import { applyEdits, pairSentences, diffText, promptSentences, sentenceSpan, sentenceTexts } from '../rust/prompt.cjs'
@@ -183,11 +184,22 @@ it('keeps Rust offsets and hidden text aligned with the editor across reader siz
     '1) Hello。', '   延續', '> > Quote', 'A. Next！中文；第二句', '  <!-- note -->',
     '~~~', 'line 1', ' --- ', '~~~', '***', '<!-- -->', '\ud800', '  @file'
   ].join('\n')
-  for (const input of [text, 'a'.repeat(33_000) + '\n' + text, '---\n', '', '🌕\n~~~\ncode']) {
-    for (const key of ['promptSentences', 'promptLocale', 'hiddenRegions', 'hiddenLines', 'frontMatter', 'promptLines'] as const) {
-      expect(serverReader[key](input)).toEqual(viewReader[key](input))
+  for (const [index, input] of [text, 'a'.repeat(33_000) + '\n' + text, '---\n', '', '🌕\n~~~\ncode'].entries()) {
+    expect(serverReader.promptSentences(input)).toEqual(viewSentences(input))
+    for (const key of ['promptLocale', 'hiddenRegions', 'hiddenLines', 'frontMatter', 'promptLines'] as const) {
+      expect(serverReader[key](input)).toEqual(legacy.structures[index][key])
     }
   }
+})
+
+it('keeps the table header through hidden blanks and resets it on visible ones', () => {
+  const text = [
+    '| Header |', '| --- |', '~~~', '', '| hidden |', '~~~', '# Title',
+    '<!-- note -->', '@file', '| first |', '  ', '| New |', '| second |'
+  ].join('\r\n')
+  const ranges = viewSentences(text)
+  expect(ranges.map(row => text.slice(row.start, row.end))).toEqual(['| first |', '| second |'])
+  expect(serverReader.promptSentences(text)).toEqual(ranges)
 })
 
 it('orders joined instruction groups by their latest merge, not by first appearance', () => {
@@ -200,14 +212,13 @@ it('orders joined instruction groups by their latest merge, not by first appeara
 it('matches the CSP-safe editor on repeated sentences, UTF-16 ranges and adjacent removals', () => {
   const text = '🪁。同一句！同一句！\n\n- Run.\r\n- Done.'
   const next = '- First.\n' + text
-  const rows = viewReader.promptSentences(text)
-  for (const row of rows) {
-    expect(serverReader.rebaseRange(text, next, row)).toEqual(viewReader.rebaseRange(text, next, row))
-    expect(serverReader.removalRange(text, row)).toEqual(viewReader.removalRange(text, row))
-    expect(serverReader.withoutFinalPunctuation(text, row)).toEqual(viewReader.withoutFinalPunctuation(text, row))
-  }
+  expect(viewSentences(text).map(row => ({
+    rebase: serverReader.rebaseRange(text, next, row),
+    removal: serverReader.removalRange(text, row),
+    trimmed: serverReader.withoutFinalPunctuation(text, row)
+  }))).toEqual(legacy.ranges)
   const edits = [{ start: 5, end: 9, text: '', tag: 'later' }, { start: 3, end: 7, text: '', tag: 'first' }]
-  expect(serverReader.orderEdits(text, edits)).toEqual(viewReader.orderEdits(text, edits))
+  expect(serverReader.orderEdits(text, edits)).toEqual(legacy.ordered)
   expect(edits[0].start).toBe(5)
   expect(serverReader.skillSummary('---\ndescription: "Alpha"\n---\nBeta.')).toBe('Alpha')
 })
@@ -364,7 +375,7 @@ it('orders active edits by UTF-16 offset and keeps replacement whitespace for ad
 it('keeps browser pairing aligned with Rust across aliases, ties and the comparison cutoff', () => {
   for (const [rows, columns] of [[8, 3], [3, 8], [17, 17], [1000, 1100], [1000, 1101]]) {
     const base = Array.from({ length: rows }, (_, i) => i % 3 ? 'same' : '甲')
-    const next = Array.from({ length: columns }, (_, i) => i % 2 ? 'same' : '乙')
+    const next: string[] = Array.from({ length: columns }, (_, i) => i % 2 ? 'same' : '乙')
     next[0] = 'start'
     next[next.length - 1] = 'end'
     const aliases = base.map((value, i) => value === '甲' && i % 2 ? '乙' : null)

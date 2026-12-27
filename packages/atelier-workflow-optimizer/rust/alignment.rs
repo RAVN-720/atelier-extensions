@@ -31,16 +31,79 @@ fn table(width: u8) -> Vec<u8> {
         })
         .collect()
 }
+
+// The editor cannot instantiate Wasm. Compile the fence/table state machine
+// into reusable transitions so scanning a line never allocates a step object.
+#[derive(Clone, Copy)]
+enum Line {
+    Fence,
+    Blank,
+    Skip,
+    Table,
+    Content,
+}
+const FENCED: u8 = 1;
+const HEADER: u8 = 2;
+
+#[derive(Debug, PartialEq)]
+enum Action {
+    Ignore,
+    Flush,
+    Row,
+    Content,
+}
+fn step(state: u8, line: Line) -> (u8, Action) {
+    match line {
+        Line::Fence => (state ^ FENCED, Action::Flush),
+        _ if state & FENCED != 0 => (state, Action::Ignore),
+        Line::Blank => (0, Action::Flush),
+        Line::Skip => (state, Action::Flush),
+        Line::Table if state & HEADER == 0 => (state | HEADER, Action::Flush),
+        Line::Table => (state, Action::Row),
+        Line::Content => (state, Action::Content),
+    }
+}
+fn transitions(line: Line) -> String {
+    (0..4)
+        .map(|state| {
+            let (next, action) = step(state, line);
+            let flush = matches!(action, Action::Flush | Action::Row);
+            let row = action == Action::Row;
+            let content = action == Action::Content;
+            format!(r#"{{"next":{next},"flush":{flush},"row":{row},"content":{content}}}"#)
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
 fn main() {
     println!(
-        r#"{{"cells":{CELLS},"four":{:?},"one":{:?}}}"#,
+        r#"{{"cells":{CELLS},"four":{:?},"one":{:?},"lines":{{"fence":[{}],"blank":[{}],"skip":[{}],"table":[{}],"content":[{}]}}}}"#,
         table(4),
-        table(1)
+        table(1),
+        transitions(Line::Fence),
+        transitions(Line::Blank),
+        transitions(Line::Skip),
+        transitions(Line::Table),
+        transitions(Line::Content),
     );
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_visible_blank_lines_reset_table_headers() {
+        for state in [0, HEADER] {
+            let (inside, _) = step(state, Line::Fence);
+            for line in [Line::Blank, Line::Skip, Line::Table, Line::Content] {
+                assert_eq!(step(inside, line), (inside, Action::Ignore));
+            }
+            assert_eq!(step(inside, Line::Fence), (state, Action::Flush));
+            assert_eq!(step(state, Line::Skip), (state, Action::Flush));
+            assert_eq!(step(state, Line::Blank), (0, Action::Flush));
+        }
+        assert_eq!(step(0, Line::Table), (HEADER, Action::Flush));
+        assert_eq!(step(HEADER, Line::Table), (HEADER, Action::Row));
+    }
     #[test]
     fn four_matches_four_single_steps() {
         let one = table(1);
