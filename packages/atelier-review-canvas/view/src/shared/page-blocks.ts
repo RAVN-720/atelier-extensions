@@ -1,10 +1,11 @@
+import editable from '../../fields.json'
 import viewCatalog from '../../../messages.compiled.json'
 import { compiledMessages } from '../../../../../view-ui/catalog'
 const { msg, t: uiText } = compiledMessages(viewCatalog)
 /**
  * Vendored from the core's src/shared/page-blocks.ts (docs/page-blocks.md): the `blocks` task page kind,
  * a layout of sections (or columns × rows) holding typed blocks. Types, the drawing reader and the text fields the
- * person edits in place (copied verbatim from the core's section of the same name); the daemon validates.
+ * person edits in place. Rust compiles the field paths and the daemon validates.
  */
 import type { CanvasImage } from './contracts/canvas'
 import type { DrawioDiff } from './drawio-xml'
@@ -170,34 +171,13 @@ const isObject = (value: unknown): value is Rec => !!value && typeof value === '
 
 /** `markdown`: paragraphs of Markdown; `inline`: one line of inline Markdown; `plain`: code, several lines, no Markdown. */
 export type TextFieldKind = 'markdown' | 'inline' | 'plain'
-/**
- * Every text field the person may edit on the page, by owner: a block type, or `section` / `column` /
- * `row` for the page's own titles. Field patterns are dot-separated keys, where `#` is any list index and
- * `*` any key (a table's cells). Numbers, ids, states, marks, urls, pictures, `ask` and `diagram` are not here.
- */
-export const TEXT_FIELDS: Readonly<Record<BlockType | 'section' | 'column' | 'row', Readonly<Record<string, TextFieldKind>>>> = {
-  section: { title: 'inline' }, column: { title: 'inline' }, row: { label: 'inline' },
-  heading: { text: 'inline', lead: 'inline' },
-  text: { markdown: 'markdown' },
-  callout: { title: 'inline', text: 'markdown' },
-  facts: { 'items.#.label': 'inline', 'items.#.value': 'markdown' },
-  quote: { text: 'markdown', source: 'inline' },
-  list: { 'items.#': 'markdown' },
-  questions: { 'items.#': 'markdown' },
-  code: { text: 'plain' },
-  table: { 'columns.#.label': 'inline', 'rows.#.group': 'inline', 'rows.#.cells.*': 'inline', 'rows.#.cells.*.text': 'inline' },
-  timeline: { 'items.#.when': 'inline', 'items.#.title': 'inline', 'items.#.text': 'inline' },
-  kanban: { 'columns.#.title': 'inline', 'columns.#.cards.#': 'inline' },
-  options: { 'items.#.title': 'inline', 'items.#.pros.#': 'inline', 'items.#.cons.#': 'inline' },
-  stepper: { 'steps.#.label': 'inline' },
-  checklist: { 'items.#.text': 'inline' },
-  links: { 'items.#.label': 'inline', 'items.#.meta': 'inline' },
-  metrics: { 'items.#.label': 'inline', 'items.#.note': 'inline' },
-  delta: { label: 'inline', 'before.label': 'inline', 'after.label': 'inline', change: 'inline' },
-  bars: { title: 'inline', 'items.#.label': 'inline' },
-  share: { label: 'inline' },
-  line: { title: 'inline', 'x.#': 'inline', 'series.#.name': 'inline' },
-  gallery: {}, compare: {}, annotated: {}, ask: {}, diagram: {}, drawio: {}
+// A Rust-compiled field path. The '#' edge accepts array indices, '*' accepts
+// a nonempty table cell key. Never consult the prototype for either data or rules.
+interface Branch { kind?: TextFieldKind; [key: string]: Branch | TextFieldKind | undefined }
+const fields = editable as Record<BlockType, Branch>
+function branch(node: Branch, key: string): Branch | undefined {
+  const edge = node['#'] ? INDEX.test(key) && node['#'] : node['*'] ? key && node['*'] : Object.hasOwn(node, key) && node[key]
+  return typeof edge === 'object' ? edge : undefined
 }
 
 export interface TextField { kind: TextFieldKind; value: string }
@@ -235,7 +215,7 @@ function placeOf(doc: BlocksDoc, path: string): PathPlace | 'missing' | null {
   return entry ? { section: s, block: entry, blockPath: `${parts[0]}.${parts[1]}`, field: parts.slice(2) } : 'missing'
 }
 
-/** The pattern of `TEXT_FIELDS[owner]` these segments follow, walking the object; what is found there. */
+/** Check the entire field path even if a value is missing, to preserve edit error codes. */
 function locate(doc: BlocksDoc, path: string): Located {
   const place = placeOf(doc, path)
   if (place === null) return { found: 'not_editable' }
@@ -247,26 +227,20 @@ function locate(doc: BlocksDoc, path: string): Located {
     const key = place.field[0]
     return typeof owner[key] === 'string' ? { found: 'field', kind: 'inline', value: owner[key] as string, owner, key } : { found: 'missing' }
   }
-  const fields = Object.hasOwn(TEXT_FIELDS, place.block.type) ? TEXT_FIELDS[place.block.type as BlockType] : {}
-  const segments = place.field
-  if (!segments.length || ['type', 'id', 'span'].includes(segments[0])) return { found: 'not_editable' }
-  let missing = false
-  for (const [pattern, kind] of Object.entries(fields)) {
-    const want = pattern.split('.')
-    if (want.length !== segments.length || !want.every((part, i) => part === '#' ? INDEX.test(segments[i]) : part === '*' ? segments[i].length > 0 : part === segments[i])) continue
-    let owner: unknown = place.block, key: string | number = ''
-    for (let i = 0; i < segments.length; i++) {
-      if (i > 0) owner = (owner as Rec)[key]
-      key = want[i] === '#' ? Number(segments[i]) : segments[i]
-      const holds = want[i] === '#' ? Array.isArray(owner) && (key as number) < owner.length : isObject(owner) && Object.hasOwn(owner, key)
-      if (!holds) { owner = null; break }
-    }
-    const value = owner ? (owner as Rec)[key] : undefined
-    // A table cell written as an object is edited through its `text`; a value of another shape is not text.
-    if (typeof value === 'string') return { found: 'field', kind, value, owner: owner as Rec, key }
-    if (value === undefined) missing = true
+  let node = Object.hasOwn(fields, place.block.type) ? fields[place.block.type as BlockType] : undefined
+  let value: unknown = place.block, owner: unknown, key: string | number = ''
+  if (!node) return { found: 'not_editable' }
+  for (const segment of place.field) {
+    owner = value
+    key = node['#'] ? Number(segment) : segment
+    node = branch(node, segment)
+    if (!node) return { found: 'not_editable' }
+    value = typeof key === 'number' ? Array.isArray(owner) && key < owner.length ? owner[key] : undefined
+      : isObject(owner) && Object.hasOwn(owner, key) ? owner[key] : undefined
   }
-  return missing ? { found: 'missing' } : { found: 'not_editable' }
+  if (!node?.kind) return { found: 'not_editable' }
+  if (typeof value === 'string') return { found: 'field', kind: node.kind, value, owner: owner as Rec, key }
+  return value === undefined ? { found: 'missing' } : { found: 'not_editable' }
 }
 
 /** The text at `path` and how it is edited; null when the path names no editable text field, or the field is not there. */
@@ -300,15 +274,23 @@ export function blockAtPath(doc: BlocksDoc, path: string): Block | null {
 export function listTextFields(doc: BlocksDoc): TextFieldEntry[] {
   const found: TextFieldEntry[] = []
   const fieldsOf = (entry: Block, prefix: string) => {
-    if (!Object.hasOwn(TEXT_FIELDS, entry.type) || !Object.keys(TEXT_FIELDS[entry.type as BlockType]).length) return
-    const walk = (value: unknown, segments: string[]) => {
+    if (!Object.hasOwn(fields, entry.type)) return
+    function walk(node: Branch, value: unknown, path: string, dotted = false) {
+      if (path.length > 400) return
       if (typeof value === 'string') {
-        const path = [prefix, ...segments].join('.'), field = textFieldAt(doc, path)
-        if (field) found.push({ path, ...field })
-      } else if (Array.isArray(value)) value.forEach((item, i) => walk(item, [...segments, String(i)]))
-      else if (isObject(value)) for (const [key, item] of Object.entries(value)) if (segments.length || !['type', 'id', 'span'].includes(key)) walk(item, [...segments, key])
+        // A dot inside a table key is ambiguous in the host's path format.
+        if (dotted) own(path)
+        else if (node.kind) found.push({ path, kind: node.kind, value })
+        return
+      }
+      const item = node['#']
+      if (Array.isArray(value) && typeof item === 'object') value.forEach((child, i) => walk(item, child, path + '.' + i))
+      else if (isObject(value)) for (const key of Object.keys(value)) {
+        const next = branch(node, key)
+        if (next) walk(next, value[key], path + '.' + key, dotted || key.includes('.'))
+      }
     }
-    walk(entry, [])
+    walk(fields[entry.type as BlockType], entry, prefix)
   }
   const own = (path: string) => { const field = textFieldAt(doc, path); if (field) found.push({ path, ...field }) }
   if (doc.layout === 'columns') {
