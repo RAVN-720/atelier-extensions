@@ -340,19 +340,23 @@ const limits = () => ({ runsPerDay: (idle ??= guest()).daily_limit() })
 // Drop slots on errors as well as success. A large sort arena is disposable.
 let inspector, guide
 const input = ['', '']
-function shape(mode, left, right = '') {
+function shape(mode, left, right = '', range, blank) {
   const api = inspector ??= guest({
     unit: (row, i) => input[row].charCodeAt(i),
     read(row, offset, data, at, size) { put(data, at, input[row], offset, size); return size }
   })
   input[0] = left
   input[1] = right
-  try { return api.shape(mode, left.length, right.length) }
+  try {
+    return range ? api.removal_end(left.length, range.lineEnd, range.kind === 'header', blank)
+      : api.shape(mode, left.length, right.length)
+  }
   finally {
     input[0] = input[1] = ''
     if (api.memory.buffer.byteLength > 1024 * 1024) inspector = undefined
   }
 }
+const removalEnd = (text, range, blank) => shape(0, text, '', range, blank)
 const marked = text => !!shape(0, text)
 const columns = text => shape(1, text)
 const sameLinks = (a, b) => a === b || (!a.includes('](') && !b.includes('](')) || !!shape(2, a, b)
@@ -398,9 +402,9 @@ function createWindowGuest() {
   })
   return state
 }
-function inspectWindow(next, base, start, end, most) {
+function inspectWindow(next, base, start, end, most, parsed) {
   const after = promptSentences(next)
-  const before = base === null ? null : promptSentences(base)
+  const before = base === null ? null : parsed ?? promptSentences(base)
   const state = windowGuest ??= createWindowGuest()
   const api = state.api
   state.before = before
@@ -415,7 +419,24 @@ function inspectWindow(next, base, start, end, most) {
   }
 }
 const sentenceCount = text => inspectWindow(text, null)
-const fitsWindow = (base, next, start, end, most) => inspectWindow(next, base, start, end, most)
+const editKinds = ['instruction', 'rewrite', 'carry', 'carry_new']
+// The existing table rows already cover the whole document. Borrow them
+// for this check only. Local prose still needs its own parsed window.
+function fitsEdit(work, rows, i, text, kind, edited = '', part) {
+  const current = rows[i], prev = rows[i - 1] ?? current, next = rows[i + 1] ?? current
+  const { start, end } = current, original = kind === 'instruction' ? '' : work.slice(start, end)
+  if (part) text = original.slice(0, part.from) + text + original.slice(part.to)
+  const row = current.form === 'row'
+  const table = row || prev.form === 'row' || next.form === 'row'
+  const limit = (idle ??= guest()).edit_limit(editKinds.indexOf(kind), row, !!part,
+    text.includes('\n'), original.includes('\n'), kind !== 'instruction' && marked(text),
+    row && !part && (kind === 'carry' || kind === 'carry_new') && columns(text) === columns(edited),
+    kind === 'carry' && (!row || part) ? sentenceCount(edited) : 0)
+  if (limit <= 0) return false
+  const from = table ? 0 : prev.lineStart, to = table ? work.length : next.end
+  return inspectWindow(work.slice(from, start) + text + work.slice(end, to), work.slice(from, to),
+    start - from, start - from + text.length, limit, table ? rows : undefined)
+}
 // Keep the source strings in Node. The guest orders edits and adjusts
 // deletion boundaries from the adjacent UTF-16 units alone.
 function composeParts(source, parts, off) {
@@ -485,7 +506,8 @@ function fitEdits(ops, off, blank, missing, back, validate) {
 }
 module.exports = {
   fitMoves, fitEdits, composeParts,
-  fitsWindow, sentenceCount,
+  fitsEdit, removalEnd, answerVerdict: (edit, translated, increased, whole, size, done) =>
+    (idle ??= guest()).answer_verdict(edit, translated, increased, whole, size, done),
   automaticRewrite, findingLinks,
   marked, columns, sameLinks, planGuide,
   ...reader.editor, proposal, limits, sentenceTexts, sentenceSpan, spansOverlap, layoutKernel, readPositions,

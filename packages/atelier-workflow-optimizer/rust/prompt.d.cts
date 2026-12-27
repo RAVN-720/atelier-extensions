@@ -14,8 +14,11 @@ export interface ProposalControls {
 }
 
 export type ProposalGeneration = { state: 'ready'; result: PlanResult } | { state: 'failed'; error: string } | { state: 'dismissed' }
-export declare function sentenceCount(text: string): number
-export declare function fitsWindow(base: string, next: string, start: number, end: number, most: number): boolean
+export declare function answerVerdict(edit: boolean, translated: boolean, increased: boolean,
+  whole: boolean, groupSize: number, done: boolean): 0 | 1 | 2 | 3
+export declare function fitsEdit(work: string, rows: readonly PromptSentence[], index: number, text: string,
+  kind: 'instruction' | 'rewrite' | 'carry' | 'carry_new', edited?: string, part?: { from: number; to: number } | null): boolean
+export declare function removalEnd(text: string, range: PromptLine, blank: boolean): number
 export declare function sentenceTexts(text: string): string[]
 export declare function sentenceSpan(text: string, first: number, last?: number): PromptSpan | null
 export declare function spansOverlap(a: PromptSpan | null, b: PromptSpan | null): boolean

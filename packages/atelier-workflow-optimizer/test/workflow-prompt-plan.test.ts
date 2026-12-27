@@ -413,3 +413,21 @@ it('checks a displaced heading once per layout and rolls back against the origin
   expect({ rejected, spaced, reads, validated }).toEqual({ rejected: ['b'], spaced: true, reads: 10, validated: true })
   expect([...off]).toEqual(['kept', 'b'])
 })
+
+it('borrows table rows while preserving column counts, neighbours and separator boundaries', () => {
+  const work = '| A | B |\n| --- | --- |\n| X | Y |\n| Z | Q |'
+  const rows = promptSentences(work), [header] = serverReader.promptLines(work)
+  expect(serverReader.removalEnd(work, header, false)).toBe(rows[0].start)
+  expect(serverReader.removalEnd(work, header, true)).toBe(rows[0].start - 1)
+  for (const edited of ['| one |', '| X | Y |\n| Z | Q |'])
+    expect(serverReader.fitsEdit(work, rows, 0, edited, 'carry', '| X | Y |')).toBe(false)
+  expect(serverReader.fitsEdit(work, rows, 0, '| 🪁 | 乙 |', 'carry', '| X | Y |')).toBe(true)
+  expect(rows).toEqual(promptSentences(work))
+})
+
+it('requires an increased literal count even when the model claims success', () => {
+  const decisions = [decision({ kind: 'edit', text: 'slides', locale: null }, null)]
+  const answer = (text: string) => run({ decisions }, [{ id: 'i1', edits: [{ sentence: 1, text }], done: [1] }])
+  expect(answer('Keep slides short.').skipped).toMatchObject([{ reason: '結果裡沒有你寫的這段字' }])
+  expect(answer('Keep slides short and cite slides.').skipped).toEqual([])
+})

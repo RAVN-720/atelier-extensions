@@ -1,6 +1,6 @@
 import type { PromptChoice, PromptDecision, PromptDestination, PromptIssue, PromptMoveTarget, PromptProposal } from '../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
 import { lastJsonValue } from '../dist/shared/model-json.js'
-import { fitMoves, fitEdits, composeParts, fitsWindow, sentenceCount, automaticRewrite, findingLinks, marked, columns, sameLinks, planGuide, exposesHiddenText, matches, instructionGroups, diffText, draftSentences, draftCells, layoutKernel, readPositions, sentenceTexts, supersededByOverlap, applyEdits, hiddenLines, hiddenRegions, orderEdits, promptLines, promptSentences, removalRange, type PromptLine, type PromptSentence } from '../rust/prompt.cjs'
+import { fitMoves, fitEdits, composeParts, fitsEdit, removalEnd, answerVerdict, automaticRewrite, findingLinks, marked, columns, sameLinks, planGuide, exposesHiddenText, matches, instructionGroups, diffText, draftSentences, draftCells, layoutKernel, readPositions, sentenceTexts, supersededByOverlap, applyEdits, hiddenLines, hiddenRegions, orderEdits, promptLines, promptSentences, removalRange, type PromptLine, type PromptSentence } from '../rust/prompt.cjs'
 
 /**
  * 優化, without its model: start from the draft, carry out the decisions, handle
@@ -457,11 +457,12 @@ export class PromptPlan {
    */
   accept(reply: string): void {
     if (!this.items.length) return
-    const answers = lastJsonValue(reply, '['), ids = new Set(this.items.map(item => item.id))
+    const answers = lastJsonValue(reply, '[')
     if (!Array.isArray(answers)) throw new PlanError('沒有拿到可用的結果，請再優化一次')
-    const byId = new Map<string, Record<string, unknown>>()
+    const byId = new Map<string, Record<string, unknown> | null>()
+    for (const item of this.items) byId.set(item.id, null)
     for (const answer of answers as Array<Record<string, unknown> | null>) {
-      if (!answer || typeof answer.id !== 'string' || byId.has(answer.id) || !ids.has(answer.id)) throw new PlanError('結果改到了沒有要改的地方，請再優化一次')
+      if (!answer || typeof answer.id !== 'string' || byId.get(answer.id) !== null) throw new PlanError('結果改到了沒有要改的地方，請再優化一次')
       byId.set(answer.id, answer)
     }
     for (const item of this.items) {
@@ -496,31 +497,31 @@ export class PromptPlan {
     const owner = this.owners.get(item.id)!, op = this.opOf(item)
     if (item.kind === 'instruct' || item.kind === 'whole') {
       if (!Array.isArray(answer.edits)) throw new ItemError('沒有拿到可用的結果')
-      const edits = (answer.edits as Array<Record<string, unknown> | null>).map(edit => {
+      const edits: Array<{ sentence: number; text: string }> = []
+      for (const edit of answer.edits as Array<Record<string, unknown> | null>) {
         if (typeof edit?.sentence !== 'number' || !item.sentences.includes(edit.sentence) || typeof edit.text !== 'string') throw new ItemError('結果改到了沒有要改的地方')
-        if (this.keeps.has(edit.sentence)) throw new ItemError('結果改到了要留著的句子')
+        const { sentence } = edit
+        if (this.keeps.has(sentence)) throw new ItemError('結果改到了要留著的句子')
         const text = line(edit.text)
-        if (text && !this.fits(edit.sentence, text, Infinity)) throw new ItemError('結果會蓋掉別的句子')
-        if (item.kind === 'instruct' && text !== this.exact(edit.sentence)) this.spoils(edit.sentence, text)
-        return { sentence: edit.sentence, text }
-      }).filter(edit => edit.text !== (item.kind === 'instruct' ? this.exact(edit.sentence) : this.cells[edit.sentence].text))
+        if (text && !fitsEdit(this.work, this.sentences, sentence, text, 'instruction')) throw new ItemError('結果會蓋掉別的句子')
+        if (text === (item.kind === 'instruct' ? this.exact(sentence) : this.cells[sentence].text)) continue
+        if (item.kind === 'instruct') this.spoils(sentence, text)
+        edits.push({ sentence, text })
+      }
       if (!edits.length) throw new ItemError('照這個決定沒有改到任何一句')
-      const before = new Map(edits.map(edit => [edit.sentence, this.compose(edit.sentence) ?? '']))
-      const written = (words: string, text: (edit: typeof edits[number]) => string) => edits.reduce((sum, edit) => sum + occurrences(text(edit), words), 0)
+      // Retain counts only for literal edits, never copies of the composed sentences.
+      const written = (words: string) => edits.reduce((n, edit) => n + matches(this.compose(edit.sentence) ?? '', words, 'plain'), 0)
+      const before = owner.asked.map(({ choice }) => choice.kind === 'edit' && choice.locale === null ? written(choice.text) : null)
       for (const edit of edits) this.rewrite(item, edit.sentence, edit.text, op)
-      // One answer for several: each counts on its own, or stays held.
       const done = new Set(Array.isArray(answer.done) ? answer.done : [])
-      owner.asked.forEach((decision, at) => {
-        const { choice } = decision
-        if (choice.kind === 'edit') {
-          if (choice.locale !== null) { this.partly.set(decision.id, SEEN); this.answered.add(decision.id) }
-          else if (written(choice.text, edit => this.compose(edit.sentence) ?? '') <= written(choice.text, edit => before.get(edit.sentence)!)) this.partly.set(decision.id, '結果裡沒有你寫的這段字')
-        } else if (owner.asked.length > 1 && !done.has(at + 1)) this.partly.set(decision.id, '和別的決定一起處理，不確定這一個有沒有做到')
-        else if (item.kind === 'whole') {
-          // The model's completion claim is not proof that a free-form request was met.
-          this.partly.set(decision.id, SEEN)
-          this.answered.add(decision.id)
-        }
+      owner.asked.forEach(({ choice, id }, at) => {
+        const prior = before[at]
+        const verdict = answerVerdict(choice.kind === 'edit', prior === null,
+          choice.kind === 'edit' && prior !== null && written(choice.text) > prior,
+          item.kind === 'whole', owner.asked.length, done.has(at + 1))
+        if (verdict === 1) { this.partly.set(id, SEEN); this.answered.add(id) }
+        else if (verdict === 2) this.partly.set(id, '結果裡沒有你寫的這段字')
+        else if (verdict === 3) this.partly.set(id, '和別的決定一起處理，不確定這一個有沒有做到')
       })
       return
     }
@@ -534,22 +535,15 @@ export class PromptPlan {
       line.text = text
       return
     }
-    const place = item.kind === 'carry_new' ? owner.cell! : item.sentence, row = this.sentences[place].form === 'row'
-    // A row of a table is one line of the same cells.
-    if (row && item.kind !== 'rewrite' && !owner.part) {
-      if (text.includes('\n') || columns(text) !== columns(item.edited) || !this.fits(place, text, 1)) throw new ItemError('結果不是同樣格式的一列')
-      this.cells[place].whole = { text, op }
-      if (item.kind === 'carry') this.cells[place].decisionId = owner.decision?.id ?? null
-    } else if (item.kind === 'carry_new') {
-      if (text.includes('\n') || marked(text) || !this.fits(owner.cell!, text, 1)) throw new ItemError('結果不是一句話')
-      this.cells[owner.cell!].whole = { text, op }
-    } else {
-      const most = item.kind === 'rewrite' ? 1 : Math.max(1, sentenceCount(item.edited)), cell = this.cells[item.sentence]
-      if (!this.oneSentence(item.sentence, owner.part ? this.withPart(item.sentence, owner.part, text) : text, most)) throw new ItemError('結果不是一句話')
-      if (owner.part) owner.part.text = text
-      // An instruction about the whole prompt already wrote this sentence.
-      else if (item.kind === 'rewrite' && cell.whole) return
-      else { cell.whole = { text, op }; cell.decisionId = owner.decision?.id ?? null }
+    const place = item.kind === 'carry_new' ? owner.cell! : item.sentence, cell = this.cells[place]
+    if (!fitsEdit(this.work, this.sentences, place, text, item.kind, item.kind === 'rewrite' ? '' : item.edited, owner.part))
+      throw new ItemError(this.sentences[place].form === 'row' && item.kind !== 'rewrite' && !owner.part ? '結果不是同樣格式的一列' : '結果不是一句話')
+    if (owner.part) owner.part.text = text
+    // An instruction about the whole prompt already wrote this sentence.
+    else if (item.kind === 'rewrite' && cell.whole) return
+    else {
+      cell.whole = { text, op }
+      if (item.kind !== 'carry_new') cell.decisionId = owner.decision?.id ?? null
     }
     if (item.kind !== 'rewrite' && owner.locale) this.carried.push({ sentence: text, text: item.edited, locale: owner.locale, op })
   }
@@ -584,26 +578,6 @@ export class PromptPlan {
     for (const row of this.handovers) if (cell.handed?.has(row.op) && !this.off.has(row.op) && count(text, row.quote) < 1) throw new ItemError('結果沒有留住要交出去的字')
   }
 
-  private withPart(index: number, part: { from: number; to: number }, text: string): string {
-    const whole = this.cells[index].text
-    return whole.slice(0, part.from) + text + whole.slice(part.to)
-  }
-  /**
-   * Whether the text can stand for a sentence in at most `most` sentences, with its neighbours still there. What
-   * edits do to sentences further away, or to each other, is checked once for all of them (`together`).
-   */
-  private fits(index: number, text: string, most: number): boolean {
-    const { start, end } = this.sentences[index], nearby = this.sentences.slice(Math.max(0, index - 1), index + 2)
-    // A table row is read by the rows above it.
-    const row = nearby.some(sentence => sentence.form === 'row'), from = row ? 0 : nearby[0].lineStart, to = row ? this.work.length : nearby[nearby.length - 1].end
-    return fitsWindow(this.work.slice(from, to), this.work.slice(from, start) + text + this.work.slice(end, to),
-      start - from, start - from + text.length, most)
-  }
-  /** `fits`, as one sentence in the original's own form: no marker of its own, and lines only where the original has them. */
-  private oneSentence(index: number, text: string, most: number): boolean {
-    return (!text.includes('\n') || this.cells[index].text.includes('\n')) && !marked(text) && this.fits(index, text, most)
-  }
-
   private locate(item: Extract<PlanItem, { kind: 'locate' }>, answer: Record<string, unknown>): void {
     const words = answer.words, { decision: owned, text: known } = this.owners.get(item.id)!, decision = owned!, cell = this.cells[item.sentence], op = byDecision(decision.id)
     if (typeof words !== 'string' || !words || matches(cell.text, words, 'exact') !== 1) throw new ItemError('找不到原文裡對應的字，請改選整句或換成原文')
@@ -612,7 +586,7 @@ export class PromptPlan {
     if (decision.choice.kind === 'edit') {
       const text = known ?? answer.text
       if (typeof text !== 'string') throw new ItemError('沒有拿到可用的結果')
-      if (known === null && line(text) && !this.oneSentence(item.sentence, this.withPart(item.sentence, { from, to }, line(text)), 1)) throw new ItemError('結果不是一句話')
+      if (known === null && line(text) && !fitsEdit(this.work, this.sentences, item.sentence, line(text), 'rewrite', '', { from, to })) throw new ItemError('結果不是一句話')
       cell.parts.push({ from, to, text: line(text), op })
     } else this.take(item.sentence, from, to, decision, decision.choice, decision.choice.kind === 'move' ? this.destination(decision, decision.choice) : null)
   }
@@ -701,9 +675,7 @@ export class PromptPlan {
       const carried = this.off.has(op) ? null : text, next = carried ?? base, at = { decisionId: null, issueId: null, movedTo: null, translated: null }
       // Its line goes too, unless what is around it would run together.
       if (next === null) {
-        // The head of a table takes the line under it along.
-        const stop = range.lineEnd + (range.kind === 'header' ? /^\n\s*\|[\s:|-]+\|[^\S\n]*(?=\n|$)/.exec(this.work.slice(range.lineEnd))?.[0].length ?? 0 : 0)
-        edits.push({ start: range.lineStart, end: blank ? stop : Math.min(this.work.length, stop + (this.work.startsWith('\n\n', stop) ? 2 : 1)), text: '', ...at })
+        edits.push({ start: range.lineStart, end: removalEnd(this.work, range, blank), text: '', ...at })
       }
       else if (next !== this.work.slice(range.start, range.end)) edits.push({ start: range.start, end: range.end, text: next, ...at })
     }
@@ -773,7 +745,6 @@ export class PromptPlan {
   }
 }
 
-const occurrences = (text: string, words: string) => matches(text, words, 'plain')
 const count = (text: string, words: string) => matches(text, words, 'fold')
 /** What one answer has to follow; several are numbered, and name the words each is about. */
 const told = (asked: readonly PromptDecision[]): string => asked.map(({ span, choice, quote }, index) => {
