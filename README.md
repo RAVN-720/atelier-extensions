@@ -45,7 +45,7 @@ index.json                {"extensions": ["<id>", ...]}, sorted; SDK and managed
    ```sh
    npm install --legacy-peer-deps   # npm 10.9 crashes resolving peers in this workspace without it; npm ci works from the lockfile
    npm run build
-   npm test
+   npm run test:affected
    npm run stage
    npm run scan        # Run the dist forbidden-term check on the Mac mini after staging.
    npm run verify

@@ -81,6 +81,6 @@ test('the push build has read permissions on a hosted runner and no publishing c
   assert.match(workflow, /push:\s+branches: \[main\]/)
   assert.match(workflow, /runs-on: ubuntu-latest/)
   assert.match(workflow, /contents: read/)
-  assert.match(workflow, /npm test && npm run stage && npm run verify/)
+  assert.match(workflow, /npm run test:affected && npm run stage && npm run verify/)
   assert.doesNotMatch(workflow,/self-hosted|secrets\.|contents: write|pull_request/)
 })

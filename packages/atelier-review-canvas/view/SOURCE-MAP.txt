@@ -84,7 +84,6 @@ src/shared/contracts/model-settings.ts
 src/shared/contracts/owners.ts
 src/shared/contracts/projects.ts
 src/shared/contracts/provider-accounts.ts
-src/shared/contracts/stage-brief.ts
 src/shared/contracts/stage-follow-up.ts
 src/shared/contracts/task-plan.ts
 src/shared/contracts/task-recovery.ts
@@ -102,8 +101,7 @@ src/shared/page-blocks.ts
 src/shared/prompt-keys.ts
 src/shared/release-evidence.ts
 src/shared/stage-decision.ts
-src/shared/stage-review-content.ts
+src/shared/stage-review-content.ts (report types only)
 src/shared/task-appearance.ts
 src/shared/validation.ts
 src/shared/workflow-canvas.ts
-src/shared/workflow-names.ts

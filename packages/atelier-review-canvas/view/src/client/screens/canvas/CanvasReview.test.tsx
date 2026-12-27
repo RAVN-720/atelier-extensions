@@ -2,7 +2,7 @@ import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } f
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 import type { Task } from '../../../shared/contracts/tasks'
-import { stageReviewContent } from '../../../shared/stage-review-content'
+import { stageReviewContent } from '@atelier-host/src/shared/stage-review-content'
 import { mergeTestReport } from '@atelier-host/src/shared/fixtures/merge-test-report'
 import { indexedDB, IDBKeyRange } from 'fake-indexeddb'
 import { closeLocalForTests, writeLocal } from '../../canvas/canvas-db'
