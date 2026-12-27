@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { requestAllowed, runnerAllowed, recoverySql, getDb, text, key, repo, commit, timestamp, ValidationError, isDeploymentProviderId, ReleaseInvariantError, ReleaseWait } from './host'
+import { retryDelay, circuitWindow, requestAllowed, runnerAllowed, recoverySql, getDb, text, key, repo, commit, timestamp, ValidationError, isDeploymentProviderId, ReleaseInvariantError, ReleaseWait } from './host'
 import type Database from 'better-sqlite3'
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
@@ -69,8 +69,6 @@ type HeldFailure = ClassifiedFailure & { attempts: number; shared: boolean; file
 const pendingFailures = new WeakMap<Database.Database, Map<string, HeldFailure>>()
 const persistTimers = new WeakMap<Database.Database, ReturnType<typeof setTimeout>>()
 const adoptionsQueued = new WeakSet<Database.Database>()
-const PERSIST_RETRY_BASE_MS = 50
-const PERSIST_RETRY_MAX_MS = 30_000
 const HELD_FILE = /^[0-9a-f-]{36}\.json$/
 const HELD_MAX_BYTES = 4096
 const HELD_SCAN_MAX = 200
@@ -239,9 +237,14 @@ function persistPendingFailures(store: ReleaseLifecycleStore): void {
       removeHeldFile(db, failure)
     } catch (error) {
       failure.attempts += 1
-      next = Math.max(next, Math.min(PERSIST_RETRY_MAX_MS, PERSIST_RETRY_BASE_MS * 2 ** Math.min(failure.attempts - 1, 10)))
+      next = retryDelay(next, failure.attempts)
       console.warn(`[release] circuit not yet durable (${failure.category}:${failure.reason}, attempt ${failure.attempts}):`, (error as { code?: string })?.code ?? error)
     }
+  }
+  if (!pending.size) {
+    clearTimeout(persistTimers.get(db))
+    persistTimers.delete(db)
+    return
   }
   if (!next || persistTimers.has(db)) return
   const timer = setTimeout(() => {
@@ -1182,20 +1185,17 @@ export class ReleaseLifecycleStore {
       .transaction(() => {
         const c = this.control(),
           now = this.now()
-        let failures: number[]
+        let history: unknown
         try {
-          failures = JSON.parse(c.failures)
+          history = JSON.parse(c.failures)
         } catch {
           return fail('請求失敗紀錄損毀。')
         }
-        if (!Array.isArray(failures) || !failures.every(Number.isFinite)) fail('請求失敗紀錄損毀。')
-        failures = [...failures.filter((at) => at > now - 900000), now]
+        const window = circuitWindow(history, now, c.cooldownUntil, retryAfterMs)
+        if (!window) return fail('請求失敗紀錄損毀。')
+        const { failures, cooldown, recovery } = window
         // The first latched cause stays visible until an explicit repair clears it.
         const circuit = category === 'service' ? c.circuitReason : (c.circuitReason ?? `${category}:${reason}`)
-        const cooldown = Math.max(
-          c.cooldownUntil,
-          retryAfterMs === undefined ? (failures.length >= 5 ? now + 900000 : 0) : now + retryAfterMs,
-        )
         this.db
           .prepare(
             'UPDATE release_control SET circuit_reason=?,cooldown_until=?,failures=?,recovery_required=?,probe_scope=NULL,probe_until=0 WHERE id=1',
@@ -1203,8 +1203,8 @@ export class ReleaseLifecycleStore {
           .run(
             circuit,
             cooldown,
-            JSON.stringify(failures.slice(-100)),
-            c.recoveryRequired || failures.length >= 5 ? 1 : 0,
+            JSON.stringify(failures),
+            c.recoveryRequired || recovery ? 1 : 0,
           )
         this.audit('request-failure', null, { reason, category, latched: category !== 'service', cooldown, failureId })
       })
