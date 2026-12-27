@@ -28,6 +28,10 @@ export interface DiskCleanupHost {
   taskUpdated(id: string): void
   /** undefined keeps the last known wait; null clears it. */
   chatQuotaWait?(taskId: string): DiskCleanupChatWait | null | undefined
+  /** Worker only. The coordinator owns the chat and sends its first turn time. */
+  remoteChatStartedAt?(taskId: string): number | undefined
+  /** Worker only. Acknowledge only after the report file is queued. */
+  reportRemoteClosure?(record: DiskCleanupRecord): boolean
   hasPendingChatMessages(conversationId: string): boolean
   notify(record: DiskCleanupRecord, title: string, message: string): void
   pruneWorktrees(): Promise<ArtifactPruneSummary | null>

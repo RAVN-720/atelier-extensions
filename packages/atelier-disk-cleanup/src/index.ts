@@ -22,7 +22,7 @@ interface DiskPolicy {
   poll(): number
   settle_grace(): number
   ready_to_settle(workflow: boolean, chats: number, turns: number, running: boolean, completed: number, at: number): number
-  after_prune(recovering: boolean, busy: boolean, freed: boolean, elapsed: number): number
+  after_prune(recovering: boolean, busy: boolean, freed: boolean, remoteDone: boolean, elapsed: number): number
   interval(): number
   outcome(total: number, freed: number, below: boolean): number
   threshold(): number
@@ -206,13 +206,18 @@ function recoveredBytes(root: string, start: number, end: number) {
   return bytes
 }
 
+function retentionGain(host: DiskCleanupHost, pending: Pending, sample: DiskSample, recovering: boolean): number {
+  const history = recovering ? recoveredBytes(host.dataPath(), pending.at, sample.at) : 0
+  return policy.deduction(pending.before, sample.availableBytes, pending.worktrees, pending.other, history)
+}
+
 // Keep the pre-prune sample on the open run. A restart can see both the saved
 // summary and its history line, or just one of them. Never add the two together.
 function pruneAccounting(host: DiskCleanupHost, sample: DiskSample, starting: boolean,
   onWriteFailure: (error: unknown) => void) {
   const sql = host.db
-  const row = sql().prepare(`SELECT id,pending_prune,latest_used_percent FROM disk_cleanup_runs
-    WHERE kind='task' AND status='open'`).get() as { id: string; pending_prune: string | null; latest_used_percent: number | null } | undefined
+  const row = sql().prepare(`SELECT id,task_id,pending_prune,latest_used_percent FROM disk_cleanup_runs
+    WHERE kind='task' AND status='open'`).get() as { id: string; task_id: string; pending_prune: string | null; latest_used_percent: number | null } | undefined
   if (!row || (!starting && !row.pending_prune)) return
   const { id } = row
   let previous = row.pending_prune
@@ -233,6 +238,7 @@ function pruneAccounting(host: DiskCleanupHost, sample: DiskSample, starting: bo
   if (!recovering) save()
   return {
     recovering,
+    taskId: row.task_id,
     previousUsage: row.latest_used_percent,
     record(domain: 'worktrees' | 'other', bytes: number) {
       if (!bytes) return
@@ -240,9 +246,7 @@ function pruneAccounting(host: DiskCleanupHost, sample: DiskSample, starting: bo
       save()
     },
     settle(after: DiskSample) {
-      const history = recovering ? recoveredBytes(host.dataPath(), pending.at, after.at) : 0
-      // Cap the deduction if the chat also freed space during recovery.
-      const gain = policy.deduction(pending.before, after.availableBytes, pending.worktrees, pending.other, history)
+      const gain = retentionGain(host, pending, after, recovering)
       // Consume the checkpoint and adjust the same task in one conditional write.
       return sql().prepare(`UPDATE disk_cleanup_runs SET pending_prune=NULL,
         baseline_available_bytes=COALESCE(baseline_available_bytes,available_bytes)+?,
@@ -403,9 +407,59 @@ function createService(host: DiskCleanupHost, installation?: Installation, platf
     return { key: `disk-cleanup:${notice.id}`, version: 'v1', taskId: notice.task_id,
       ...noticeText(notice.outcome === 'waiting_account' ? { ...notice, chat_wait: last.chat_wait } : notice) }
   }
-  function finish(run: Run, sample: DiskSample, outcome: DiskCleanupOutcome): void {
-    sql().prepare(`UPDATE disk_cleanup_runs SET status='closed',outcome=?,finished_at=?,final_available_bytes=?,final_used_percent=?,freed_bytes=? WHERE id=? AND status='open'`)
+  // The worker can sample before the first-turn sync arrives. Undo only the
+  // provisional changes at or after dispatch. Retention credits are applied
+  // separately by pruneAccounting and must survive this correction.
+  function freezeRemoteBaseline(run: Run, startedAt: number): void {
+    sql().transaction(() => {
+      const delta = sql().prepare(`SELECT SUM(delta_bytes) FROM disk_cleanup_baseline_changes
+        WHERE run_id=? AND sampled_at>=?`).pluck().get(run.id, startedAt) as number | null
+      if (delta) {
+        run.baseline_available_bytes = (run.baseline_available_bytes ?? run.available_bytes) - delta
+        sql().prepare("UPDATE disk_cleanup_runs SET baseline_available_bytes=? WHERE id=? AND status='open'")
+          .run(run.baseline_available_bytes, run.id)
+      }
+      sql().prepare('DELETE FROM disk_cleanup_baseline_changes WHERE run_id=?').run(run.id)
+    })()
+  }
+  function advanceBaseline(run: Run, sample: DiskSample): void {
+    const delta = sample.availableBytes - (run.baseline_available_bytes ?? run.available_bytes)
+    if (delta && host.remoteChatStartedAt) {
+      sql().prepare('INSERT INTO disk_cleanup_baseline_changes(run_id,sampled_at,delta_bytes) VALUES(?,?,?)')
+        .run(run.id, sample.at, delta)
+    }
+    sql().prepare('UPDATE disk_cleanup_runs SET baseline_available_bytes=? WHERE id=?').run(sample.availableBytes, run.id)
+  }
+  // A dispatch can arrive while retention is awaiting a child. Save this
+  // reading before yielding, even when the child never returns.
+  function checkpointBeforePrune(sample: DiskSample): void {
+    if (!host.remoteChatStartedAt) return
+    const run = sql().prepare("SELECT * FROM disk_cleanup_runs WHERE kind='task' AND status='open'").get() as Run | undefined
+    if (!run?.task_id || host.remoteChatStartedAt(run.task_id) !== undefined) return
+    const task = host.readTask(run.task_id)
+    if (!task || task.status === 'done' || task.status === 'canceled') return
+    // On restart this reading can already include retained bytes. Settlement
+    // adds the full deduction later, so exclude that portion from this delta.
+    const prior = run.pending_prune ? retentionGain(host, JSON.parse(run.pending_prune), sample, true) : 0
+    advanceBaseline(run, { ...sample, availableBytes: sample.availableBytes - prior })
+  }
+  function flushRemoteClosures(): void {
+    const report = host.reportRemoteClosure
+    if (!report) return
+    const pending = sql().prepare(`SELECT r.* FROM disk_cleanup_pending_closures p
+      JOIN disk_cleanup_runs r ON r.id=p.run_id ORDER BY r.rowid`).all() as Run[]
+    for (const run of pending) {
+      if (!report(record(run))) break
+      sql().prepare('DELETE FROM disk_cleanup_pending_closures WHERE run_id=?').run(run.id)
+    }
+  }
+  function finish(run: Run, sample: DiskSample, outcome: DiskCleanupOutcome, report = false): void {
+    sql().prepare('DELETE FROM disk_cleanup_baseline_changes WHERE run_id=?').run(run.id)
+    const closed = sql().prepare(`UPDATE disk_cleanup_runs SET status='closed',outcome=?,finished_at=?,final_available_bytes=?,final_used_percent=?,freed_bytes=? WHERE id=? AND status='open'`)
       .run(outcome, sample.at, sample.availableBytes, sample.usedPercent, measured(run, sample, belowTaskLine(sample)).freed, run.id)
+    if (closed.changes && report && host.reportRemoteClosure) {
+      sql().prepare('INSERT INTO disk_cleanup_pending_closures(run_id) VALUES(?)').run(run.id)
+    }
   }
   function insertRun(kind: 'task' | 'notice', taskId: string | null, sample: DiskSample, outcome: DiskCleanupOutcome | null): Run {
     const id = randomUUID()
@@ -475,6 +529,7 @@ function createService(host: DiskCleanupHost, installation?: Installation, platf
     const log = (decision: string, s: DiskSample, r: Run) => deps.log(JSON.stringify({ decision, usedPercent: s.usedPercent, availableBytes: s.availableBytes, runId: r.id, taskId: r.task_id }))
     return async (options: { simulateUsedPercent?: number } = {}): Promise<DiskCleanupStatus> => {
       validateSimulation(options.simulateUsedPercent)
+      if (startedIn === generation && !installation?.disposed) flushRemoteClosures()
       if (!active()) return getDiskCleanupStatus()
       if (running) {
         // A slow release cleanup or B2 upload owns task decisions, never the next lock probe.
@@ -496,13 +551,18 @@ function createService(host: DiskCleanupHost, installation?: Installation, platf
           return getDiskCleanupStatus()
         }
         // A full database must not block the very operation that can free space.
-        try { recordSample(sample) }
-        catch (error) {
+        const starting = due(sample)
+        try {
+          if (starting && host.remoteChatStartedAt) sql().transaction(() => {
+            recordSample(sample)
+            checkpointBeforePrune(sample)
+          })()
+          else recordSample(sample)
+        } catch (error) {
           if (!diskFull(error)) throw error
           deps.log('disk full while saving sample')
         }
         let pruned: ArtifactPruneSummary | null = null
-        const starting = due(sample)
         const accounting = sample.simulated ? undefined : pruneAccounting(host, sample, starting,
           error => deps.log('could not save retention result', (error as NodeJS.ErrnoException).code))
         if (starting) {
@@ -510,8 +570,10 @@ function createService(host: DiskCleanupHost, installation?: Installation, platf
           pruned = await pressurePass(before.at, accounting)
           if (!active()) return getDiskCleanupStatus()
           if (pruned) deps.log(pruned.failures && Object.keys(pruned.failures).length ? 'artifact prune failed' : 'artifact prune', JSON.stringify(pruned))
+          // Completion can arrive while even a zero-byte pass is in flight.
+          const remoteDone = !!accounting && !!host.reportRemoteClosure && host.readTask(accounting.taskId)?.status === 'done'
           const action = policy.after_prune(!!accounting?.recovering, pruned?.skipped['worktree-caches'] === 'cleanup-busy',
-            !!pruned?.freedBytes, deps.now() - before.at)
+            !!pruned?.freedBytes, remoteDone, deps.now() - before.at)
           if (action === 0) return getDiskCleanupStatus()
           if (action === 2) {
             try { sample = sampleDisk(deps) }
@@ -526,6 +588,8 @@ function createService(host: DiskCleanupHost, installation?: Installation, platf
         const open = sql().prepare("SELECT rowid,* FROM disk_cleanup_runs WHERE status='open' AND kind='task'").get() as Run | undefined
         if (open) {
           if (open.pending_prune) return getDiskCleanupStatus()
+          const remoteStart = host.remoteChatStartedAt?.(open.task_id!)
+          if (remoteStart !== undefined) freezeRemoteBaseline(open, remoteStart)
           const task = host.readTask(open.task_id!)
           if (!task || task.status === 'canceled') {
             sql().transaction(() => finish(open, sample, task ? 'canceled' : 'deleted'))()
@@ -547,7 +611,8 @@ function createService(host: DiskCleanupHost, installation?: Installation, platf
               const result = measured(open, sample, belowTaskLine(sample))
               try { if (task.status !== 'done') deps.close(task.id, result.summary) }
               catch (error) { deps.log('close failed', error instanceof Error ? error.message : String(error)); return getDiskCleanupStatus() }
-              sql().transaction(() => finish(open, sample, result.outcome))()
+              sql().transaction(() => finish(open, sample, result.outcome, task.status === 'done'))()
+              flushRemoteClosures()
               log(result.outcome, sample, open)
             } else {
               let updated = false, waitChanged = false, waitCleared = false, notice: Run | undefined
@@ -568,7 +633,7 @@ function createService(host: DiskCleanupHost, installation?: Installation, platf
                   }
                 }
                 // Keep the latest pre-execution reading; never credit space freed before dispatch.
-                if (!turns?.count) sql().prepare('UPDATE disk_cleanup_runs SET baseline_available_bytes=? WHERE id=?').run(sample.availableBytes, open.id)
+                if (!turns.count && remoteStart === undefined) advanceBaseline(open, sample)
                 sql().prepare('UPDATE disk_cleanup_runs SET latest_at=?,latest_available_bytes=?,latest_used_percent=? WHERE id=?').run(sample.at, sample.availableBytes, sample.usedPercent, open.id)
                 if (Math.round(sample.usedPercent) !== Math.round(accounting?.previousUsage ?? open.latest_used_percent ?? open.used_percent)) {
                   const notes = task.notes ?? '', prefix = '最新量測：'
@@ -663,7 +728,7 @@ function createService(host: DiskCleanupHost, installation?: Installation, platf
     timer = undefined
   }
 
-  return { status: getDiskCleanupStatus, saveSettings: saveDiskCleanupSettings, attention: diskCleanupAttention,
+  return { reportsRemoteClosures: !!host.reportRemoteClosure, status: getDiskCleanupStatus, saveSettings: saveDiskCleanupSettings, attention: diskCleanupAttention,
     check: runDiskCleanupCheck, start: startDiskCleanupMonitor, stop: stopDiskCleanupMonitor,
     createMonitor: createDiskCleanupMonitor, pruneBeforeCleanup, pruneArtifactRoots }
 }

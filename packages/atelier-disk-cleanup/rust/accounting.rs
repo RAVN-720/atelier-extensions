@@ -410,12 +410,18 @@ pub extern "C" fn ready_to_settle(
 }
 
 #[no_mangle]
-pub extern "C" fn after_prune(recovering: bool, busy: bool, freed: bool, elapsed: f64) -> u32 {
+pub extern "C" fn after_prune(
+    recovering: bool,
+    busy: bool,
+    freed: bool,
+    remote_done: bool,
+    elapsed: f64,
+) -> u32 {
     if recovering && busy {
         // A previous parent can die while its CLI is still writing history.
         // Keep the old checkpoint until a check gets past its lock.
         0
-    } else if recovering || freed || elapsed >= poll() {
+    } else if recovering || freed || remote_done || elapsed >= poll() {
         2 // remeasure
     } else {
         1 // reuse this poll's sample
@@ -424,11 +430,13 @@ pub extern "C" fn after_prune(recovering: bool, busy: bool, freed: bool, elapsed
 
 #[test]
 fn checkpoint_and_settlement_boundaries() {
-    assert_eq!(after_prune(true, true, true, poll()), 0);
-    assert_eq!(after_prune(true, false, false, 0.), 2);
-    assert_eq!(after_prune(false, true, false, poll() - 1.), 1);
-    assert_eq!(after_prune(false, false, false, poll()), 2);
-    assert_eq!(after_prune(false, false, true, 0.), 2);
+    assert_eq!(after_prune(true, true, true, false, poll()), 0);
+    assert_eq!(after_prune(true, false, false, false, 0.), 2);
+    assert_eq!(after_prune(false, true, false, false, poll() - 1.), 1);
+    assert_eq!(after_prune(false, false, false, false, poll()), 2);
+    assert_eq!(after_prune(false, false, true, false, 0.), 2);
+    assert_eq!(after_prune(false, false, false, true, 0.), 2);
+    assert_eq!(after_prune(true, true, false, true, 0.), 0);
     let at = 100. + settle_grace();
     assert!(ready_to_settle(false, 1., 1., false, 100., at));
     assert!(!ready_to_settle(false, 1., 1., false, 101., at));
