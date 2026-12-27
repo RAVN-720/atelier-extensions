@@ -4,7 +4,7 @@
   "displayNames": {"zh-TW": "發佈驗證", "en": "Release Verification"},
   "tags": ["releases", "checks"],
   "category": "workflow",
-  "version": "1.1.9",
+  "version": "1.1.10",
   "description": "Release lifecycle engine for pinned release graphs: merge evidence, production rounds, tracker effects and rollout control",
   "private": true,
   "type": "commonjs",
@@ -25,6 +25,7 @@
   "scripts": {
     "build:rust": "sh rust/build.sh",
     "build": "shasum -a 256 -c rust/policy.sha256 && esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=index.cjs",
+    "test": "node --test test/*.test.cjs",
     "test:integration": "vitest run"
   },
   "devDependencies": {

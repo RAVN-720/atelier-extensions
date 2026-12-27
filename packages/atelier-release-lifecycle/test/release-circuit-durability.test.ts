@@ -364,3 +364,17 @@ it('latches as unreadable a hold that vanished inside a transaction and is still
   expect(durable()).toBe('invariant:held_failure_unreadable')
   expect(failures()).toHaveLength(1)
 })
+
+it('releases the scheduled retry when a held failure becomes durable early', () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const error = new ReleaseInvariantError('retained_evidence_changed')
+    lockFromOtherProcess()
+    latchReleaseFailure(store, error)
+    expect(vi.getTimerCount()).toBe(1)
+    writer.exec('ROLLBACK')
+    latchReleaseFailure(store, error)
+    expect(audits('request-failure')).toBe(1)
+    expect(vi.getTimerCount()).toBe(0)
+  } finally { vi.useRealTimers() }
+})
