@@ -1,0 +1,24 @@
+name: Nightly extension tests
+on:
+  schedule:
+    - cron: '17 17 * * *' # 01:17 Asia/Taipei
+permissions:
+  contents: read
+jobs:
+  nightly:
+    if: github.repository_id == '1484715650' && github.repository_owner_id == '96278763'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Run full suite within the Taipei window
+        run: |
+          case "$(TZ=Asia/Taipei date +%H)" in
+            0[1-5]) npm ci && npm run build && npm test ;;
+            *) echo "Scheduled job delayed beyond the nightly window" >&2; exit 1 ;;
+          esac

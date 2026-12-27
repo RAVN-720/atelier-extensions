@@ -65,6 +65,12 @@ The parent task performs installation, activation and edit/save/reopen acceptanc
 Official runner documentation: [service installation](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/configure-the-application)
 and [job hooks](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/run-scripts).
 
+## Test selection
+
+Run `npm run test:affected` after fetching main and dist. The default base is the source recorded on origin/dist so skipped or canceled pushes remain covered. Pass `-- --base <sha>` for a local checkout without the dist ref, and `-- --list` to inspect the plan. The selector checks package sources, workspace and shared consumers, lock changes and the associated repository tests. A missing or divergent base stops publication. Stage, scan, verification and immutability checks still cover the complete distribution.
+
+Both push workflows use that selection. The hosted nightly workflow runs `npm test` in the Taipei 01:00–06:00 window and never publishes.
+
 ## Public repository
 
 Each main push starts **Prepare public distribution** on a GitHub-hosted runner. It has read access, builds and tests the packages, verifies the staged tree and uploads it for seven days. The separate **Public distribution** workflow rebuilds the same commit, requires an exact match to the private scan's output fingerprint and checks that main is still current before publishing. Only its final job can write the distribution branch. Unchanged output keeps the previous commit.

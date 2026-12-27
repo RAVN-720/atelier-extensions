@@ -24,6 +24,8 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
@@ -35,7 +37,7 @@ jobs:
       - name: Build
         run: ~/.local/bin/agent-resource-guard run -- npm run build
       - name: Test
-        run: ~/.local/bin/agent-resource-guard run -- npm test
+        run: ~/.local/bin/agent-resource-guard run -- npm run test:affected
       - name: Stage
         run: ~/.local/bin/agent-resource-guard run -- npm run stage
       - name: Scan tracked sources and staged output
