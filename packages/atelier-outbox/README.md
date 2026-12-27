@@ -109,3 +109,11 @@ An active task reads its own project’s applied style with `node "$ATELIER_TASK
 ## Service requests (API 1.39)
 
 Pending API requests from Slack, Asana, GitHub, Linear, Notion, Google Calendar and Google Slides appear in the pending list. Each decision identifies one provider and one stored request. Requests are excluded from batch actions, scheduling and automatic sending. The provider checks the original account and task before execution and returns the result to that task.
+
+## Discord (2.24)
+
+In 訊息匣 → 直接送出設定, connect **Discord Webhook** for announcements and **Discord Bot** for replies separately. Select the project, then a Vault item shared by the Discord integration or a credential in Vault. The first holds an incoming webhook URL; the second holds a bot token without its authorization prefix. The bot needs access to read the original message and send in the selected channel or thread. Each project can connect one of each. A grant scoped to a different project is refused.
+
+Use `atelier-outbox.agent.propose` with `service: "Discord"`, `mode: "direct"` and up to 2,000 characters of text. Use a public channel link (`https://discord.com/channels/<guild>/<channel>`) for announcements. Use the original message link with its final message ID for bot replies. For an intake wake copy its exact `discord:<guild>:<channel>:<message>` key and target. Never put credentials in a draft. Replies do not ping the original author; all sends disable mention parsing and link previews.
+
+Approval and scheduling use the existing queue. The sender checks the guild and channel, claims one write, records a message permalink and reads back the text and sender. A missing receipt after an interrupted write requires review in the channel. Due items need a running coordinator. Keep the independent outage monitor outside this queue.
