@@ -2,65 +2,27 @@ import editable from '../../fields.json'
 import viewCatalog from '../../../messages.compiled.json'
 import { compiledMessages } from '../../../../../view-ui/catalog'
 const { msg, t: uiText } = compiledMessages(viewCatalog)
-/**
- * Vendored from the core's src/shared/page-blocks.ts (docs/page-blocks.md): the `blocks` task page kind,
- * a layout of sections (or columns × rows) holding typed blocks. Types, the drawing reader and the text fields the
- * person edits in place. Rust compiles the field paths and the daemon validates.
- */
-import type { CanvasImage } from './contracts/canvas'
+// Host block types are erased at build time. The view keeps its drawing reader and text editor.
+// Rust compiles field paths and the daemon validates edits.
+import type {
+  BlocksDoc, DNode, DEdge, DrawingElement, BlockBody, Block, BlockType, TextFieldKind, TextField,
+  TextFieldEntry
+} from '@atelier-host/src/shared/page-blocks'
+export type {
+  BlocksDoc, Img, Cell, DNode, DEdge, DrawingElement, BlockBody, Block, BlockType, TextFieldKind,
+  TextField, TextFieldEntry
+} from '@atelier-host/src/shared/page-blocks'
 import type { DrawioDiff } from './drawio-xml'
 import { ValidationError } from './validation'
 
-export type BlocksDoc =
-  | { layout: 'longform' | 'dashboard' | 'slides'; sections: BlocksSection[] }
-  | { layout: 'columns'; columns: { id: string; title: string }[]; rows: { label: string; cells: Record<string, Block> }[] }
 /** longform: a TOC entry; slides: one slide. */
 export interface BlocksSection { id?: string; title?: string; blocks: Block[] }
-
-/** As the agent wrote it; `image` is the stored copy the daemon keeps in the revision (read with `canvas.asset`). */
-export interface Img { imagePath?: string; caption?: string; label?: string; image?: CanvasImage }
-export type Cell = string | { text?: string; mark?: 'yes' | 'partial' | 'no'; status?: 'pass' | 'fail' | 'skip' | 'info' }
 export type DShape = 'box' | 'diamond' | 'pill'
-export interface DNode { id: string; label: string; shape: DShape; x?: number; y?: number }
-export interface DEdge { id?: string; from: string; to: string; label?: string }
-/** One Excalidraw element of the person's drawing, kept as it is; the daemon reads the flowchart from it (`drawingGraph`). */
-export interface DrawingElement { id: string; type: string; [field: string]: unknown }
 /** The element types a drawing may hold, and its size limits (the core's `BLOCKS_LIMITS`). */
 export const DRAWING_TYPES: readonly string[] = ['rectangle', 'diamond', 'ellipse', 'arrow', 'line', 'freedraw', 'text', 'frame']
 export const DRAWING_LIMITS = { elements: 2000, bytes: 160 * 1024, nodes: 200, edges: 400, short: 200 } as const
-
-export type BlockBody =
-  | { type: 'heading'; text: string; lead?: string }
-  | { type: 'text'; markdown: string }
-  | { type: 'callout'; tone: 'conclusion' | 'warning' | 'info'; title?: string; text: string }
-  | { type: 'facts'; items: { label: string; value: string }[] }
-  | { type: 'quote'; text: string; source?: string }
-  | { type: 'list'; ordered?: boolean; items: string[] }
-  | { type: 'code'; text: string; language?: string }
-  | { type: 'metrics'; items: { label: string; value: string | number; unit?: string; note?: string }[] }
-  | { type: 'delta'; label: string; before: { label: string; value: string | number }; after: { label: string; value: string | number }; change?: string; good?: boolean }
-  | { type: 'bars'; title?: string; unit?: string; max?: number; items: { label: string; value: number }[] }
-  | { type: 'share'; label: string; value: number; total: number; unit?: string }
-  | { type: 'line'; title?: string; x: string[]; series: { name: string; values: number[] }[] }
-  | { type: 'table'; columns: { key: string; label: string }[]; rows: ({ group: string } | { cells: Record<string, Cell> })[] }
-  | { type: 'gallery'; images: Img[] }
-  | { type: 'compare'; before: Img; after: Img }
-  | { type: 'annotated'; image: Img; pins: { x: number; y: number; text: string; tone?: 'warning' }[] }
-  | { type: 'links'; items: { label: string; url?: string; meta?: string }[] }
-  | { type: 'stepper'; steps: { label: string; state: 'done' | 'current' | 'todo' }[] }
-  | { type: 'timeline'; items: { when: string; title: string; text?: string; state?: 'done' | 'next' }[] }
-  | { type: 'checklist'; id: string; items: { id: string; text: string; checked: boolean }[] }
-  | { type: 'kanban'; columns: { title: string; cards: string[] }[] }
-  | { type: 'options'; items: { title: string; pros: string[]; cons: string[]; recommended?: boolean }[] }
-  | { type: 'ask'; id: string; question: string; choices: { id: string; label: string }[]; answer?: string }
-  | { type: 'questions'; items: string[] }
-  | { type: 'diagram'; id: string; title?: string; nodes: DNode[]; edges: DEdge[]; /** When present, what the editor shows; nodes and edges are read from it. */ drawing?: DrawingElement[] }
-  /** A native draw.io file (`<mxfile>`, uncompressed), edited in place in the bundled draw.io editor and by agents (drawio-xml.ts). */
-  | { type: 'drawio'; id: string; title?: string; xml: string }
 /** An extension's block: `ext:<extId>/<name>`; a client without its renderer shows `data` in the generic output view. */
 export interface ExtBlock { type: `ext:${string}`; data: Record<string, unknown> }
-/** span: dashboard only, default 12. */
-export type Block = { id?: string; span?: 3 | 4 | 6 | 8 | 12 } & (BlockBody | ExtBlock)
 export type BlockOf<T extends BlockBody['type']> = { id?: string; span?: 3 | 4 | 6 | 8 | 12 } & Extract<BlockBody, { type: T }>
 export type DiagramBlock = BlockOf<'diagram'>
 export type DrawioBlock = BlockOf<'drawio'>
@@ -162,15 +124,8 @@ export function describeDrawioDiff(diff: DrawioDiff, limit = 24): string[] {
   const listed = parts.length > limit ? [...parts.slice(0, limit), msg`另有 ${parts.length - limit} 處`] : parts
   return diff.changed ? [...listed, msg`移動或調整了 ${diff.changed} 個圖形`] : listed
 }
-
-export type BlockType = BlockBody['type']
 type Rec = Record<string, unknown>
 const isObject = (value: unknown): value is Rec => !!value && typeof value === 'object' && !Array.isArray(value)
-
-// ---- text fields the person edits in place -----------------------------------------
-
-/** `markdown`: paragraphs of Markdown; `inline`: one line of inline Markdown; `plain`: code, several lines, no Markdown. */
-export type TextFieldKind = 'markdown' | 'inline' | 'plain'
 // A Rust-compiled field path. The '#' edge accepts array indices, '*' accepts
 // a nonempty table cell key. Never consult the prototype for either data or rules.
 interface Branch { kind?: TextFieldKind; [key: string]: Branch | TextFieldKind | undefined }
@@ -179,9 +134,6 @@ function branch(node: Branch, key: string): Branch | undefined {
   const edge = node['#'] ? INDEX.test(key) && node['#'] : node['*'] ? key && node['*'] : Object.hasOwn(node, key) && node[key]
   return typeof edge === 'object' ? edge : undefined
 }
-
-export interface TextField { kind: TextFieldKind; value: string }
-export interface TextFieldEntry extends TextField { path: string }
 
 const INDEX = /^(0|[1-9]\d*)$/
 type Located =
