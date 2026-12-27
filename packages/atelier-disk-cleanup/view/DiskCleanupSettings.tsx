@@ -7,11 +7,14 @@ import { SettingRow } from '../../../view-ui/Layout'
 import { Switch } from '../../../view-ui/Switch'
 import { ChevronRight } from 'lucide-react'
 import type { ExternalViewBridge as ViewBridge } from '../../../view-ui/bridge'
-import type { DiskCleanupRecord } from './contracts'
+import type { DiskCleanupRecord, DiskCleanupStatus } from './contracts'
 import { LoadingSkeleton } from '../../../view-ui/LoadingSkeleton'
-import { useDiskSettings } from './useDiskSettings'
+import { useSettings } from '../../../tools/view-reads/settings'
 import '../../../view-ui/connections.css'
 import './disk-cleanup.css'
+
+const nextId = () => typeof crypto.randomUUID === 'function' ? crypto.randomUUID()
+  : Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
 
 const date = (timestamp: number) => new Intl.DateTimeFormat(getLocale(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(timestamp)
 
@@ -25,15 +28,16 @@ function diskRecordResult(record: DiskCleanupRecord): string {
 }
 export function DiskCleanupSettings({ view }: { view: ViewBridge }) {
   useUiLocale()
-  const settings = useDiskSettings(view)
-  const { status, active, writing, uncertain, lockedLook, readError, staleError, writeError } = settings
+  const settings = useSettings<DiskCleanupStatus>(view, 'disk', 'diskCleanup.status', nextId)
+  const writing = !!settings.writing
+  const { data: status, active, uncertain, lockedLook, readError, staleError, writeError } = settings
   return <SettingsPage title={uiText("磁碟清理")} className="disk-cleanup" aria-label={uiText("磁碟清理設定")} aria-busy={!status && !readError} inert={!active || undefined}>
     {status?.available === false && <p className="page-subtitle">{uiText("請先在主機啟用磁碟清理擴充。")}</p>}
     {status && status.available !== false && <>
       <SettingsSection title={uiText("磁碟空間")}>
         <SettingRow label={uiText("自動清理")}>
           <Switch checked={status.enabled} aria-label={uiText("自動清理")} disabled={lockedLook || uncertain}
-            onClick={() => { if (!writing && !uncertain) void settings.save(!status.enabled) }}/>
+            onClick={() => { if (!writing && !uncertain) void settings.send('diskCleanup.saveSettings', { enabled: !status.enabled }) }}/>
         </SettingRow>
         {status.lastSample && <SettingRow label={uiText("使用率")}>
           <span data-part="setting-value">{msg`${Math.round(status.lastSample.usedPercent)}%，剩 ${(status.lastSample.availableBytes / 1e9).toFixed(1)} GB · ${date(status.lastSample.at)} 量測`}</span>

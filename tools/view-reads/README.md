@@ -10,3 +10,12 @@ valid read completes. A hidden view invalidates old responses. The polling
 adapter handles native visibility events, abort signals and timers. Timebox
 keeps its existing stop-on-null contract. Run `node --test tools/test/view-reads.test.mjs`
 to check the artifact and the lifecycle in the browser adapter.
+
+Run `sh tools/view-reads/build-receipts.sh` after changing `receipts.rs`.
+Asana Sync has explicit retries and non-settings responses. Disk Cleanup
+replays pending saves only while active and revalidates each receipt.
+The browser keeps payloads and request IDs local and uses the compiled
+table to choose the action. Both settings views and the Matters and Usage
+Analytics resource hooks share one visibility lifecycle per reader.
+Confirmed queries retain at most 32 entries per bridge, independent of
+each mounted reader's current snapshot.
