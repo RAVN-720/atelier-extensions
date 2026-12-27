@@ -3,7 +3,7 @@ import { Button } from '../../../view-ui/Controls'
 import { useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { ExternalViewBridge as ViewBridge } from '../../../view-ui/bridge'
-import type { DiskCleanupRecord, DiskCleanupStatus } from './contracts'
+import type { DiskCleanupRecord, DiskCleanupStatus } from '../src/host'
 import { DiskCleanupSettings } from './DiskCleanupSettings'
 
 const at = Date.UTC(2026, 10, 3, 6, 5)
