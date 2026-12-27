@@ -2,6 +2,7 @@
 //! synchronous, import-free Wasm module never receives environment values.
 use std::cell::UnsafeCell;
 mod admission;
+mod circuit;
 mod recovery;
 const SIZE: usize = 8192;
 thread_local! {static DATA: UnsafeCell<[u16; SIZE]> = const { UnsafeCell::new([0; SIZE]) };}

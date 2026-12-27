@@ -31,11 +31,15 @@ interface Kernel {
   delivery_retry(attempts: number): number
   counter_rule(index: number): number
   counter_days(days: number): number
+  counter_history(days: number): number
+  counter_sql_ptr(): number
+  counter_sql_len(): number
   stage_flags(failed: boolean, awaiting: boolean, removed: boolean, attempt: number): number
   counter_decision(a: number, n: number, b: number, m: number): number
   window_action(changed: boolean, now: number, ready: number, sufficient: boolean, extended: boolean): number
   form_limit(mode: number): number
   form_part(limit: number, used: number, length: number): number
+  mood_rule(index: number, penalty: boolean): number
   mood_limit(index: number): number
   mood_probe(state: number, earlier: boolean): number
   mood_cut(context: boolean, units: number): number
@@ -140,9 +144,16 @@ export function waitQueries(live: boolean) {
   return waits[Number(live)]
 }
 export function waitPolicy(): Pick<Kernel, 'wait_action' | 'quiet_hour'> { return kernel() }
-export function moodPolicy(): Pick<Kernel, 'form_limit' | 'form_part' | 'mood_limit' | 'mood_pending' | 'mood_capacity' | 'mood_cut' | 'mood_probe'> {
+export function moodPolicy(): Pick<Kernel, 'form_limit' | 'form_part' | 'mood_rule' | 'mood_limit' | 'mood_pending' | 'mood_capacity' | 'mood_cut' | 'mood_probe'> {
   return kernel()
 }
+function readCounterQueries() {
+  const api = kernel()
+  const [stages, asks, ends, done, own] = Buffer.from(api.memory.buffer, api.counter_sql_ptr(), api.counter_sql_len()).toString().split('\0')
+  return { stages, asks, ends, done, own }
+}
+let counterSql: ReturnType<typeof readCounterQueries> | undefined
+const counterQueries = () => counterSql ??= readCounterQueries()
 let stageQuery: string | undefined
 export function deliveryRows() {
   const reader = kernel()
@@ -437,6 +448,10 @@ interface Day {
   day_presence(at: number): void
   day_finish(): number
   day_response(end: number, now: number, elapsed: number, slow: number, verySlow: number): number
+  mood_entry(index: number, attempts: number): number
+  day_mood(index: number, eligible: boolean): void
+  day_pending(): number
+  mood_mean(): number
   response_median(): number
   day_times(): number
   sessions(): number
@@ -556,8 +571,8 @@ function ownerCounterDays(db: Database.Database, from: string, to: string): { us
   const originOf = (taskId: string | null | undefined): 'user' | 'owner' => taskId && ownerTasks.has(taskId) ? 'owner' : 'user'
   const day = (at: number, origin: 'user' | 'owner') => buckets.get(ownerDateOf(at))?.[origin]
 
-  const stages = db.prepare(`SELECT task_id, status, error_code, attempt, completed_at FROM task_stage_records
-    WHERE completed_at >= ? AND completed_at < ? AND status IN ('done','failed') AND decided_by IS NOT 'human'`)
+  const queries = counterQueries()
+  const stages = db.prepare(queries.stages)
     .iterate(start, end) as Iterable<{ task_id: string; status: string; error_code: string | null; attempt: number; completed_at: number }>
   for (const row of stages) {
     const bucket = day(row.completed_at, originOf(row.task_id))
@@ -568,9 +583,7 @@ function ownerCounterDays(db: Database.Database, from: string, to: string): { us
     bucket.stageRetries += flags >> 1
   }
 
-  const asks = db.prepare(`SELECT a.task_id, a.conversation_id, a.created_at, c.task_id AS conversation_task_id
-    FROM agent_interactions a LEFT JOIN conversations c ON c.id = a.conversation_id
-    WHERE a.created_at >= ? AND a.created_at < ? AND a.scope_kind IN ('workflow-stage','chat-turn')`)
+  const asks = db.prepare(queries.asks)
     .iterate(start, end) as Iterable<{ task_id: string | null; conversation_id: string | null; created_at: number; conversation_task_id: string | null }>
   for (const row of asks) {
     if (row.conversation_id && ownerConversations.has(row.conversation_id)) { result.ownerAsks++; continue }
@@ -579,8 +592,7 @@ function ownerCounterDays(db: Database.Database, from: string, to: string): { us
     if (bucket) bucket.asks++
   }
 
-  const ends = db.prepare(`SELECT body, ended_at FROM workflow_incident_ends
-    WHERE ended_at >= ? AND ended_at < ? AND json_extract(body, '$.ask') IS NOT NULL`).iterate(start, end) as Iterable<{ body: string; ended_at: number }>
+  const ends = db.prepare(queries.ends).iterate(start, end) as Iterable<{ body: string; ended_at: number }>
   for (const row of ends) {
     const assessment = JSON.parse(row.body) as IncidentAssessment
     if (!isAvoidableAsk(assessment.ask)) continue
@@ -591,19 +603,7 @@ function ownerCounterDays(db: Database.Database, from: string, to: string): { us
 
   // Aggregate once per completed task. Do not retain a second list of task IDs,
   // a JSON copy of that list or maps of every token and rework total in JS.
-  const done = db.prepare(`WITH done AS (
-      SELECT id, completed_at FROM tasks WHERE status='done' AND completed_at >= ? AND completed_at < ?
-    ), visits AS (
-      SELECT task_id, MAX(COUNT(DISTINCT visit_id) - 1, 0) AS extra FROM task_stage_records
-      WHERE task_id IN (SELECT id FROM done) AND visit_id IS NOT NULL AND completed_at IS NOT NULL GROUP BY task_id, node_id
-    ), reworks AS (
-      SELECT task_id, SUM(extra) AS extra FROM visits GROUP BY task_id
-    ), tokens AS (
-      SELECT source_id, SUM(COALESCE(input_tokens, 0)) AS input FROM token_usage_events
-      WHERE source='task' AND source_id IN (SELECT id FROM done) GROUP BY source_id
-    )
-    SELECT d.id, d.completed_at, r.extra, t.input FROM done d
-      LEFT JOIN reworks r ON r.task_id=d.id LEFT JOIN tokens t ON t.source_id=d.id`)
+  const done = db.prepare(queries.done)
     .iterate(start, end) as Iterable<{ id: string; completed_at: number; extra: number | null; input: number | null }>
   for (const task of done) {
     const bucket = day(task.completed_at, originOf(task.id))
@@ -616,26 +616,39 @@ function ownerCounterDays(db: Database.Database, from: string, to: string): { us
 }
 
 
-function ownerRate(counter: OwnerCounterId, days: OwnerCounterDay[]): OwnerRate {
-  const rule = OWNER_COUNTER_RULES[counter]
-  const numerator = days.reduce((sum, day) => sum + day[rule.numerator], 0)
-  const denominator = days.reduce((sum, day) => sum + day[rule.denominator], 0)
-  return { numerator, denominator, rate: denominator ? rule.scale * numerator / denominator : null, days: days.length }
+const countIndex: Record<CountKey, number> = { stageRecords: 0, stageFailures: 1, stageRetries: 2, asks: 3, avoidableAsks: 4, tasksDone: 5, taskReworks: 6 }
+
+function windowRates(days: OwnerCounterDay[]) {
+  const guest = new WebAssembly.Instance(moduleBytes).exports as unknown as {
+    counter_day(records: number, failures: number, retries: number, asks: number, avoidable: number, done: number, reworks: number): void
+    counter_sum(index: number): number
+    counter_rate(numerator: number, denominator: number, scale: number): number
+  }
+  for (const day of days) guest.counter_day(day.stageRecords, day.stageFailures, day.stageRetries, day.asks, day.avoidableAsks, day.tasksDone, day.taskReworks)
+  return (counter: OwnerCounterId): OwnerRate => {
+    const rule = OWNER_COUNTER_RULES[counter]
+    const numerator = guest.counter_sum(countIndex[rule.numerator]), denominator = guest.counter_sum(countIndex[rule.denominator])
+    return { numerator, denominator, rate: nullable(guest.counter_rate(numerator, denominator, rule.scale)), days: days.length }
+  }
 }
 
+function ownerRate(counter: OwnerCounterId, days: OwnerCounterDay[]): OwnerRate {
+  return windowRates(days)(counter)
+}
 
 function buildOwnerScoreboard(db: Database.Database, options: { now: number; days?: number; counterCommit?: string | null }): OwnerScoreboard {
   const days = kernel().counter_days(options.days ?? 14)
   const today = ownerDateOf(options.now)
-  const from = shiftDate(today, -(days - 1))
+  // Even short views need all seven completed days for the rates.
+  const from = shiftDate(today, -kernel().counter_history(days))
   const counters = ownerCounterDays(db, from, today)
-  const recent = days >= 8 ? counters.user.slice(1, 8)
-    : ownerCounterDays(db, shiftDate(today, -7), shiftDate(today, -1)).user
+  const rate = windowRates(counters.user.slice(1, VERDICT_RULES.window + 1))
+  counters.user.length = counters.owner.length = days
   return {
     generatedAt: options.now,
     counterCommit: options.counterCommit ?? null,
     counters: { user: counters.user, owner: counters.owner },
-    rates: Object.fromEntries(OWNER_COUNTERS.map(counter => [counter, ownerRate(counter, recent)])) as OwnerScoreboard['rates']
+    rates: Object.fromEntries(OWNER_COUNTERS.map(counter => [counter, rate(counter)])) as OwnerScoreboard['rates']
   }
 }
 
@@ -643,7 +656,8 @@ function buildOwnerScoreboard(db: Database.Database, options: { now: number; day
 /** Ask-user forms from the owner's own conversation over the last 7 days. */
 function ownerOwnAsks(db: Database.Database, now: number): number {
   const today = ownerDateOf(now)
-  return ownerCounterDays(db, shiftDate(today, -6), today).ownerAsks
+  const first = shiftDate(today, 1 - VERDICT_RULES.window)
+  return db.prepare(counterQueries().own).pluck().get(dayStart(first), dayEnd(today)) as number
 }
 
 

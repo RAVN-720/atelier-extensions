@@ -12,13 +12,19 @@ export function activate(context: {
   onDispose(callback: () => void): void
 }): void {
   const services = new Set<FaviconService>()
+  let disposed = false
   context.onDispose(() => {
+    disposed = true
     for (const service of services) service.dispose()
     services.clear()
   })
   context.features.register('project-favicons', {
     createProjectFaviconService(host: FaviconHost) {
       const service = createProjectFaviconService(host)
+      if (disposed) {
+        service.dispose()
+        return service
+      }
       const dispose = service.dispose
       service.dispose = () => { if (services.delete(service)) dispose() }
       services.add(service)

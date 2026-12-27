@@ -7,7 +7,6 @@ import { manifestFromOwners } from '../bin/worktree-owners.mjs'
 import type { WorktreeCacheHost, WorktreeCacheSummary, WorktreeOwnersManifest, WorktreePressureSummary, WorktreePruneOptions } from './host'
 
 export type { WorktreeCacheHost, WorktreeCacheSummary, WorktreePressureSummary, WorktreePruneOptions } from './host'
-export const WORKTREE_CHILD_TIMEOUT_MS = 30 * 60_000
 
 interface ReportPolicy {
   memory: WebAssembly.Memory
@@ -21,7 +20,10 @@ interface ReportPolicy {
     caches: number, removal: number, deferred: number, failed: number, reason: number, pressureDeferred: number,
     onlyDiscovery: boolean, total: number, errors: number, digests: number, incomplete: number): number
   count(value: number, min: number): number
-  owner_age(): number
+  child_timeout(): number
+  request_timeout(): number
+  refresh_deadline(at: number, started: number, previous: number): number
+  refresh_allowed(generated: number, now: number, deadline: number, bytes: number): number
   fresh(generated: number, now: number): number
   volume(before: number, after: number, delta: number): number
   pressure(mode: number, early: boolean, dry: boolean, disabled: boolean, queued: number,
@@ -153,9 +155,8 @@ function runEvidence(report: ChildReport, home: string, started: number, dryRun:
 const CONTROL = 'ATELIER_REFRESH_OWNERS_V1'
 const COMPLETION = 'ATELIER_REFRESH_OWNERS_V2'
 const MAX_CONTROL = COMPLETION.length + 2
-const MAX_OWNER_AGE = policy.owner_age()
-const OWNER_REQUEST_MS = 90_000
-const MAX_REFRESH_BYTES = 16 * 1024 ** 2
+export const WORKTREE_CHILD_TIMEOUT_MS = policy.child_timeout()
+const OWNER_REQUEST_MS = policy.request_timeout()
 const fresh = (manifest: WorktreeOwnersManifest, now: number) =>
   !!policy.fresh(numeric(manifest.generatedAt), now)
 
@@ -168,11 +169,13 @@ function transientOwnerRead(error: unknown) {
     !!code && ['EAGAIN', 'EINTR', 'ECONNRESET', 'ETIMEDOUT'].includes(code)
 }
 
-function sameRoots(a: WorktreeOwnersManifest, b: WorktreeOwnersManifest) {
+type Roots = Pick<WorktreeOwnersManifest, 'home' | 'stableCheckout' | 'dataDir' | 'repositories' | 'extraExcludedRoots'>
+const samePaths = (a?: string[], b?: string[]) =>
+  a === b || !!a && !!b && a.length === b.length && a.every((path, i) => path === b[i])
+function sameRoots(a: Roots, b: Roots) {
   // The manifest builder sorts and deduplicates both lists on every read.
   return a.home === b.home && a.stableCheckout === b.stableCheckout && a.dataDir === b.dataDir &&
-    JSON.stringify(a.repositories) === JSON.stringify(b.repositories) &&
-    JSON.stringify(a.extraExcludedRoots) === JSON.stringify(b.extraExcludedRoots)
+    samePaths(a.repositories, b.repositories) && samePaths(a.extraExcludedRoots, b.extraExcludedRoots)
 }
 
 /** Trusted child protocol. Frame the exact control line independently of
@@ -182,7 +185,11 @@ function relay(child: ChildProcess, initial: WorktreeOwnersManifest, started: nu
   if (!child?.stdin || !child.stdout) return () => false
   const { stdin, stdout } = child
   let pending = '', skip = false, closed = false, failed = false
-  let requested = 0, sent = 0, previous = initial
+  // A refresh needs the roots and previous timestamp, never the old task
+  // graph. Keep them separate even if a coordinator read outlives the child.
+  const { home, stableCheckout, dataDir, repositories, extraExcludedRoots } = initial
+  const roots = { home, stableCheckout, dataDir, repositories, extraExcludedRoots }
+  let requested = 0, sent = 0, previous = initial.generatedAt
   let timer: ReturnType<typeof setTimeout> | undefined
   const refuse = () => {
     if (closed || failed) return
@@ -193,8 +200,7 @@ function relay(child: ChildProcess, initial: WorktreeOwnersManifest, started: nu
   }
   const request = async (line: string) => {
     const at = Date.now()
-    const deadline = Math.min(at + OWNER_REQUEST_MS, started + 15 * 60_000, started + WORKTREE_CHILD_TIMEOUT_MS,
-      previous.generatedAt + MAX_OWNER_AGE)
+    const deadline = policy.refresh_deadline(at, started, previous)
     const seq = requested + 1
     if (closed || failed || at < started || deadline <= at || requested !== sent ||
         (completion ? seq > 2 || line !== `${COMPLETION} ${seq}` : seq !== 1 || line !== CONTROL)) return refuse()
@@ -204,15 +210,16 @@ function relay(child: ChildProcess, initial: WorktreeOwnersManifest, started: nu
     // discarded even if the child exits or a duplicate frame arrives first.
     const next = await read(() => !closed && !failed && Date.now() < deadline)
     if (closed || failed) return
-    if (!next || next.generatedAt < at || next.generatedAt <= previous.generatedAt || !sameRoots(initial, next)) return refuse()
+    if (!next || next.generatedAt < at || next.generatedAt <= previous || !sameRoots(roots, next)) return refuse()
     const reply = JSON.stringify(completion ? { seq, manifest: next } : next) + '\n'
     const now = Date.now()
-    if (Buffer.byteLength(reply) > MAX_REFRESH_BYTES || now >= deadline || !fresh(next, now) ||
+    if (!policy.refresh_allowed(numeric(next.generatedAt), now, deadline, Buffer.byteLength(reply)) ||
         stdin.destroyed || !stdin.writable) return refuse()
+    const generatedAt = next.generatedAt
     const delivered = (error?: Error | null) => {
       if (error || Date.now() >= deadline || Date.now() < now) return refuse()
       sent = seq
-      previous = next
+      previous = generatedAt
       clearTimeout(timer)
     }
     // A completion child may exit after the first reply if no pressure
@@ -350,6 +357,7 @@ export function createWorktreeCacheService(host: WorktreeCacheHost, script: stri
         env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, timeout: WORKTREE_CHILD_TIMEOUT_MS, maxBuffer: 64 * 1024 ** 2
       })
       const finish = early && manifest ? relay(pending.child, manifest, started, snapshot, completion) : () => true
+      manifest = null
       let report: ChildReport, relaySucceeded: boolean
       try {
         const stdout = await pending.output

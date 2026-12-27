@@ -36,15 +36,53 @@ pub extern "C" fn sd(n: f64, sum: f64, squares: f64) -> f64 {
         variance.sqrt()
     }
 }
+// At most min_runs raw values are used for an extended baseline. Accumulate
+// in query order to match the original floating-point sums exactly.
+thread_local! {static BASELINE:Cell<[f64;2]>=const{Cell::new([0.;2])};}
+#[no_mangle]
+pub extern "C" fn baseline_sample(first: bool, value: f64) {
+    let [sum, squares] = if first { [0.; 2] } else { BASELINE.get() };
+    BASELINE.set([sum + value, squares + value * value]);
+}
+#[no_mangle]
+pub extern "C" fn baseline_sum(squares: bool) -> f64 {
+    BASELINE.get()[squares as usize]
+}
+#[test]
+fn baseline_restarts_for_each_group() {
+    for v in [2., 3., 4.] {
+        baseline_sample(v == 2., v);
+    }
+    assert_eq!(baseline_sum(false), 9.);
+    assert_eq!(baseline_sum(true), 29.);
+    baseline_sample(true, 1.);
+    assert_eq!(baseline_sum(true), 1.);
+}
 #[derive(Default, Clone, Copy)]
 struct Comparison {
     base: f64,
     treated: f64,
     variance: f64,
+    total: f64,
+    eligible: f64,
+    ready: f64,
+    contaminated: bool,
 }
 impl Comparison {
-    fn add(&mut self, total: f64, b: [f64; 3], a: [f64; 3]) {
-        let weight = (b[0] + a[0]) / total;
+    fn include(&mut self, before: f64, after: f64, contaminated: bool) -> u32 {
+        let status = rates::volume(before, after);
+        if status > 0 {
+            self.eligible += after;
+        }
+        if status == 2 {
+            self.ready += after;
+            self.total += before + after;
+            self.contaminated |= contaminated;
+        }
+        status
+    }
+    fn add(&mut self, b: [f64; 3], a: [f64; 3]) {
+        let weight = (b[0] + a[0]) / self.total;
         self.base += weight * if b[0] == 0. { 0. } else { b[1] / b[0] };
         self.treated += weight * if a[0] == 0. { 0. } else { a[1] / a[0] };
         let s1 = sd(b[0], b[1], b[2]);
@@ -73,10 +111,42 @@ pub extern "C" fn reset() {
     VALUE.with(|x| x.set(Comparison::default()))
 }
 #[no_mangle]
-pub extern "C" fn add(total: f64, n: f64, s: f64, q: f64, m: f64, t: f64, r: f64) {
+pub extern "C" fn include(before: f64, after: f64, extended: bool) -> u32 {
     VALUE.with(|x| {
         let mut v = x.get();
-        v.add(total, [n, s, q], [m, t, r]);
+        let status = v.include(before, after, extended);
+        x.set(v);
+        status
+    })
+}
+#[no_mangle]
+pub extern "C" fn share() -> f64 {
+    let v = VALUE.get();
+    v.ready / v.eligible
+}
+#[no_mangle]
+pub extern "C" fn complete() -> bool {
+    let v = VALUE.get();
+    rates::settled(v.ready, v.eligible)
+}
+#[no_mangle]
+pub extern "C" fn extended() -> bool {
+    VALUE.get().contaminated
+}
+#[no_mangle]
+pub extern "C" fn change() -> f64 {
+    let v = VALUE.get();
+    if v.base == 0. {
+        f64::NAN
+    } else {
+        (v.treated - v.base) / v.base
+    }
+}
+#[no_mangle]
+pub extern "C" fn add(n: f64, s: f64, q: f64, m: f64, t: f64, r: f64) {
+    VALUE.with(|x| {
+        let mut v = x.get();
+        v.add([n, s, q], [m, t, r]);
         x.set(v)
     })
 }
@@ -126,15 +196,44 @@ mod tests {
     #[test]
     fn pooled() {
         reset();
-        add(80., 20., 200., 2000., 20., 100., 500.);
-        add(80., 20., 600., 18000., 20., 500., 12500.);
+        assert!(share().is_nan());
+        assert_eq!(include(19., 100., true), 0);
+        assert_eq!(include(20., 4., true), 1);
+        assert!(!extended());
+        assert_eq!(include(20., 20., false), 2);
+        assert!(!complete());
+        assert_eq!(include(20., 20., true), 2);
+        assert!(extended());
+        assert!(complete());
+        assert_eq!(share(), 40. / 44.);
+        add(20., 200., 2000., 20., 100., 500.);
+        add(20., 600., 18000., 20., 500., 12500.);
         assert_eq!(before(), 20.);
         assert_eq!(after(), 15.);
+        assert_eq!(change(), -0.25);
         assert_eq!(decision(1, 0.25), 1);
         assert_eq!(decision(0, 0.25), -1);
         assert_eq!(decision(1, 0.26), 0);
         reset();
         assert_eq!(before(), 0.);
+    }
+    #[test]
+    fn mix_shift_and_real_drop() {
+        let mut v = Comparison::default();
+        v.include(80., 20., false);
+        v.include(20., 80., false);
+        let moments = |n: f64, mean: f64| [n, n * mean, n * (mean * mean + 1_000_000.)];
+        v.add(moments(80., 30000.), moments(20., 30000.));
+        v.add(moments(20., 18000.), moments(80., 18000.));
+        assert_eq!(v.base, v.treated);
+        assert_eq!(v.decision(true, 0.05), 0);
+        let mut d = Comparison::default();
+        d.include(80., 60., false);
+        d.include(20., 60., false);
+        d.add(moments(80., 30000.), moments(60., 20000.));
+        d.add(moments(20., 18000.), moments(60., 17000.));
+        assert_eq!(d.decision(true, 0.05), 1);
+        assert!(d.treated / d.base < 0.8)
     }
     #[test]
     fn sample_sd() {

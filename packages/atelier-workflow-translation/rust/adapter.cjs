@@ -194,13 +194,26 @@ exports.createTranslationService = host => {
 }
 
 exports.activate = context => {
-  const stops = new Set()
-  context.onDispose(() => { for (const stop of stops) stop(); stops.clear() })
+  // The host wraps one shared wake object in a new adapter on restart.
+  const stops = new Map()
+  let disposed = false
+  context.onDispose(() => {
+    disposed = true
+    for (const stop of stops.values()) stop()
+    stops.clear()
+  })
   context.features.register('workflow-translation-scheduler', {
     start(host) {
+      if (disposed) return () => {}
+      const key = host.wake
       const stop = exports.startTranslationScheduler(host)
-      stops.add(stop)
-      return () => { if (stops.delete(stop)) stop() }
+      stops.get(key)?.()
+      stops.set(key, stop)
+      return () => {
+        if (stops.get(key) !== stop) return
+        stops.delete(key)
+        stop()
+      }
     }
   })
   context.features.register('workflow-translation', { createTranslationService: exports.createTranslationService })

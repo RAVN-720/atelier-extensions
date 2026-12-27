@@ -9,14 +9,7 @@ export function activate(context: Context): void {
     controller(host: ContextExperimentHost) {
       let controller = controllers.get(host)
       if (!controller) {
-        controller = createController({ ...host, active: () => !disposed && host.active() }, { profile: () => context.profile?.() ?? {} })
-        const start = controller.startContextExperiments
-        controller.startContextExperiments = getDb => {
-          if (disposed) return () => {}
-          const stop = start(getDb)
-          stops.add(stop)
-          return () => { stops.delete(stop); stop() }
-        }
+        controller = createController({ ...host, active: () => !disposed }, { profile: () => context.profile?.() ?? {}, stops })
         controllers.set(host, controller)
       }
       return controller

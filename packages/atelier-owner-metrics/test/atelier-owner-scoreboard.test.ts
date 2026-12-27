@@ -5,7 +5,7 @@ beforeMetrics(registerOwnerMetrics)
 import Database from 'better-sqlite3'
 import { migratedMemoryDb } from '@atelier-test/migrated-db'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { buildOwnerScoreboard, dayStart, ownerBetVerdict, ownerCounterDays, ownerRate, settleOwnerBet, shiftDate, verdictReadyAt } from './modules/atelier-owner-scoreboard'
+import { buildOwnerScoreboard, dayStart, ownerBetVerdict, ownerCounterDays, ownerOwnAsks, ownerRate, settleOwnerBet, shiftDate, verdictReadyAt } from './modules/atelier-owner-scoreboard'
 import type { OwnerBet } from '@atelier-shared/contracts/atelier-owner'
 import { attentionMs, buildOwnerKpi, judgeOwnerBet, OWNER_KPI_RULES } from './modules/owner-kpi'
 import { WORK_POINTS_VERSION } from './modules/work-points-v2'
@@ -65,6 +65,20 @@ describe('owner counters', () => {
         expect(board.counters.user[1]).toMatchObject({ inputTokens: 19, taskReworks: 0 })
       }
     }
+  })
+
+  it('counts only the requested seven owner days without reading unrelated reports', () => {
+    const today = '2026-10-20', first = dayStart(shiftDate(today, -6)), end = dayStart(shiftDate(today, 1))
+    db.prepare("INSERT INTO owner_conversations (conversation_id, created_at) VALUES ('owner-chat', 0)").run()
+    conversation('owner-chat')
+    conversation('other-chat')
+    for (const at of [first - 1, first, end - 1, end]) ask(at, { conversationId: 'owner-chat' })
+    ask(first, { conversationId: 'owner-chat', scope: 'chat-turn' })
+    ask(first, { conversationId: 'other-chat' })
+    ask(first, {})
+    expect(ownerCounterDays(db, shiftDate(today, -6), today).ownerAsks).toBe(3)
+    db.prepare('INSERT INTO workflow_incident_ends VALUES (?, ?, ?, ?, ?, ?)').run('unrelated', 'h', first, 'assessed', 0, JSON.stringify({ ask: 'avoidable_wrong_workflow', end: null }))
+    expect(ownerOwnAsks(db, at(today))).toBe(3)
   })
 
   it('releases a failed assessment cursor before the next write', () => {

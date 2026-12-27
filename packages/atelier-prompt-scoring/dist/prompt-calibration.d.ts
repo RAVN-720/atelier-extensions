@@ -93,8 +93,8 @@ export declare const CALIBRATION_FIXTURES: {
             readonly text: "Chats run without subagents unless the user asks for parallel work; do the work yourself.";
             readonly reaches: RunKind[];
             readonly placement: Placement;
-            readonly source: string;
             readonly kind: BlockKind;
+            readonly source: string;
             readonly label: string;
             readonly block: "system:chat";
         };
@@ -102,8 +102,8 @@ export declare const CALIBRATION_FIXTURES: {
             readonly text: "Whenever a request has independent parts (separate files, separate investigations, or an implementation plus a review), spawn sub-agents for them without waiting to be asked.";
             readonly reaches: RunKind[];
             readonly placement: Placement;
-            readonly source: string;
             readonly kind: BlockKind;
+            readonly source: string;
             readonly label: string;
             readonly block: "global";
         };
@@ -114,8 +114,8 @@ export declare const CALIBRATION_FIXTURES: {
             readonly text: "A summary leads with the root cause and what changed, then what was verified and what was not.";
             readonly reaches: RunKind[];
             readonly placement: Placement;
-            readonly source: string;
             readonly kind: BlockKind;
+            readonly source: string;
             readonly label: string;
             readonly block: "system:core";
         };
@@ -123,8 +123,8 @@ export declare const CALIBRATION_FIXTURES: {
             readonly text: "Final reply: the outcome first (what changed and where), then what you verified and what you did not, then any decision the user needs as numbered options.";
             readonly reaches: RunKind[];
             readonly placement: Placement;
-            readonly source: string;
             readonly kind: BlockKind;
+            readonly source: string;
             readonly label: string;
             readonly block: "global";
         };
@@ -245,8 +245,8 @@ export declare const CALIBRATION_FIXTURES: {
             readonly text: "Check evidence only: no implementation, merge, push or new PR.";
             readonly reaches: RunKind[];
             readonly placement: Placement;
-            readonly source: string;
             readonly kind: BlockKind;
+            readonly source: string;
             readonly block: string;
             readonly label: string;
         };
@@ -266,8 +266,8 @@ export declare const CALIBRATION_FIXTURES: {
             readonly text: "Blocking issue: return_to_dev.";
             readonly reaches: RunKind[];
             readonly placement: Placement;
-            readonly source: string;
             readonly kind: BlockKind;
+            readonly source: string;
             readonly block: string;
             readonly label: string;
         };
@@ -275,8 +275,8 @@ export declare const CALIBRATION_FIXTURES: {
             readonly text: "Otherwise push the branch and open or update its pull request without merging; mergeStatus awaiting_user_approval; deploymentTargets per the project rules.";
             readonly reaches: RunKind[];
             readonly placement: Placement;
-            readonly source: string;
             readonly kind: BlockKind;
+            readonly source: string;
             readonly block: string;
             readonly label: string;
         };
@@ -287,8 +287,8 @@ export declare const CALIBRATION_FIXTURES: {
             readonly text: "Open such a child without asking the user: `node \"$ATELIER_TASK_HELPER\" create '{\"kind\":\"side|follow_up\",\"title\":\"…\",\"notes\":\"…\"}'`; side when you must wait for it (then `node \"$ATELIER_TASK_HELPER\" wait <id>`, end the turn on SIDE TASK QUEUED, never poll), follow_up otherwise.";
             readonly reaches: RunKind[];
             readonly placement: Placement;
-            readonly source: string;
             readonly kind: BlockKind;
+            readonly source: string;
             readonly label: string;
             readonly block: "system:core";
         };
@@ -296,8 +296,8 @@ export declare const CALIBRATION_FIXTURES: {
             readonly text: "Create a top-level task only when the user asks for one.";
             readonly reaches: RunKind[];
             readonly placement: Placement;
-            readonly source: string;
             readonly kind: BlockKind;
+            readonly source: string;
             readonly label: string;
             readonly block: "system:core";
         };
@@ -308,8 +308,8 @@ export declare const CALIBRATION_FIXTURES: {
             readonly text: "Do not publish; a later stage delivers.";
             readonly reaches: RunKind[];
             readonly placement: Placement;
-            readonly source: string;
             readonly kind: BlockKind;
+            readonly source: string;
             readonly block: string;
             readonly label: string;
         };
@@ -317,8 +317,8 @@ export declare const CALIBRATION_FIXTURES: {
             readonly text: "An Example Web workflow task is the user's request to publish: Review opens a PR into main and merges it with `gh pr merge --merge`.";
             readonly reaches: RunKind[];
             readonly placement: Placement;
-            readonly source: string;
             readonly kind: BlockKind;
+            readonly source: string;
             readonly block: string;
             readonly label: string;
         };
@@ -329,8 +329,8 @@ export declare const CALIBRATION_FIXTURES: {
             readonly text: "Confirm Agent UAT approved the published version; Review's reviewedCommitSha and the mergedCommitSha of whichever stage reported it (Review, or Deploy Watch when the user merges) resolve and are ancestors of the fetched remote branch (descendants are fine); the PR state when there is one; the deployment evidence for each target. merged when complete, keeping the same SHAs.";
             readonly reaches: RunKind[];
             readonly placement: Placement;
-            readonly source: string;
             readonly kind: BlockKind;
+            readonly source: string;
             readonly block: string;
             readonly label: string;
         };
@@ -338,8 +338,8 @@ export declare const CALIBRATION_FIXTURES: {
             readonly text: "Check evidence only: no implementation, merge, push or new PR.";
             readonly reaches: RunKind[];
             readonly placement: Placement;
-            readonly source: string;
             readonly kind: BlockKind;
+            readonly source: string;
             readonly block: string;
             readonly label: string;
         };
@@ -350,8 +350,8 @@ export declare const CALIBRATION_FIXTURES: {
             readonly text: "Tests to add or update and checks to run.";
             readonly reaches: RunKind[];
             readonly placement: Placement;
-            readonly source: string;
             readonly kind: BlockKind;
+            readonly source: string;
             readonly block: string;
             readonly label: string;
         };
@@ -359,8 +359,8 @@ export declare const CALIBRATION_FIXTURES: {
             readonly text: "Design only: no product code, commits or tasks.";
             readonly reaches: RunKind[];
             readonly placement: Placement;
-            readonly source: string;
             readonly kind: BlockKind;
+            readonly source: string;
             readonly block: string;
             readonly label: string;
         };
@@ -371,8 +371,8 @@ export declare const CALIBRATION_FIXTURES: {
             readonly text: "Text colleagues read (PRs, commits, branches, issues, team chat, code comments) never mentions Atelier, this machine, agents, local paths, task ids, our tooling or review process.";
             readonly reaches: RunKind[];
             readonly placement: Placement;
-            readonly source: string;
             readonly kind: BlockKind;
+            readonly source: string;
             readonly block: string;
             readonly label: string;
         };
@@ -380,8 +380,8 @@ export declare const CALIBRATION_FIXTURES: {
             readonly text: "Ask with `node --no-warnings \"$ATELIER_INTERACTION_HELPER\" '<json>'` and continue from its answer; reuse the same key when you ask again.";
             readonly reaches: RunKind[];
             readonly placement: Placement;
-            readonly source: string;
             readonly kind: BlockKind;
+            readonly source: string;
             readonly label: string;
             readonly block: "system:core";
         };
@@ -392,8 +392,8 @@ export declare const CALIBRATION_FIXTURES: {
             readonly text: "When you choose merged, close out the issue: an internal one moves to Done; a customer-reported one stays open, and your summary carries a short customer reply draft with no technical detail, since the user replies and closes it.";
             readonly reaches: RunKind[];
             readonly placement: Placement;
-            readonly source: string;
             readonly kind: BlockKind;
+            readonly source: string;
             readonly block: string;
             readonly label: string;
         };
@@ -401,8 +401,8 @@ export declare const CALIBRATION_FIXTURES: {
             readonly text: "Check evidence only: no implementation, merge, push or new PR.";
             readonly reaches: RunKind[];
             readonly placement: Placement;
-            readonly source: string;
             readonly kind: BlockKind;
+            readonly source: string;
             readonly block: string;
             readonly label: string;
         };
@@ -413,8 +413,8 @@ export declare const CALIBRATION_FIXTURES: {
             readonly text: "E2E Deploy, not Review, publishes here.";
             readonly reaches: RunKind[];
             readonly placement: Placement;
-            readonly source: string;
             readonly kind: BlockKind;
+            readonly source: string;
             readonly block: string;
             readonly label: string;
         };
@@ -422,8 +422,8 @@ export declare const CALIBRATION_FIXTURES: {
             readonly text: "Do not publish; a later stage delivers.";
             readonly reaches: RunKind[];
             readonly placement: Placement;
-            readonly source: string;
             readonly kind: BlockKind;
+            readonly source: string;
             readonly block: string;
             readonly label: string;
         };
@@ -434,8 +434,8 @@ export declare const CALIBRATION_FIXTURES: {
             readonly text: "Delivery: Review pushes the branch and opens or updates a pull request into main without merging; the user checks the preview deployment and merges it. Never push to main.";
             readonly reaches: RunKind[];
             readonly placement: Placement;
-            readonly source: string;
             readonly kind: BlockKind;
+            readonly source: string;
             readonly block: string;
             readonly label: string;
         };
@@ -443,8 +443,8 @@ export declare const CALIBRATION_FIXTURES: {
             readonly text: "If it looks right: merge this PR on GitHub, then press \"Merged\"; the production deployment is then followed and verified automatically.";
             readonly reaches: RunKind[];
             readonly placement: Placement;
-            readonly source: string;
             readonly kind: BlockKind;
+            readonly source: string;
             readonly block: string;
             readonly label: string;
         };
@@ -455,8 +455,8 @@ export declare const CALIBRATION_FIXTURES: {
             readonly text: "An Example Web workflow task is the user's request to publish: Review opens a PR into main and merges it with `gh pr merge --merge`.";
             readonly reaches: RunKind[];
             readonly placement: Placement;
-            readonly source: string;
             readonly kind: BlockKind;
+            readonly source: string;
             readonly block: string;
             readonly label: string;
         };
@@ -464,8 +464,8 @@ export declare const CALIBRATION_FIXTURES: {
             readonly text: "Check evidence only: no implementation, merge, push or new PR.";
             readonly reaches: RunKind[];
             readonly placement: Placement;
-            readonly source: string;
             readonly kind: BlockKind;
+            readonly source: string;
             readonly block: string;
             readonly label: string;
         };
@@ -476,8 +476,8 @@ export declare const CALIBRATION_FIXTURES: {
             readonly text: "Chats run without subagents unless the user asks for parallel work; do the work yourself.";
             readonly reaches: RunKind[];
             readonly placement: Placement;
-            readonly source: string;
             readonly kind: BlockKind;
+            readonly source: string;
             readonly label: string;
             readonly block: "system:chat";
         };
@@ -485,8 +485,8 @@ export declare const CALIBRATION_FIXTURES: {
             readonly text: "Open such a child without asking the user: `node \"$ATELIER_TASK_HELPER\" create '{\"kind\":\"side|follow_up\",\"title\":\"…\",\"notes\":\"…\"}'`; side when you must wait for it (then `node \"$ATELIER_TASK_HELPER\" wait <id>`, end the turn on SIDE TASK QUEUED, never poll), follow_up otherwise.";
             readonly reaches: RunKind[];
             readonly placement: Placement;
-            readonly source: string;
             readonly kind: BlockKind;
+            readonly source: string;
             readonly label: string;
             readonly block: "system:core";
         };
@@ -497,8 +497,8 @@ export declare const CALIBRATION_FIXTURES: {
             readonly text: "Create a top-level task only when the user asks for one. Split a job with `workflow.extendOneOff` only when its pieces each need their own run, retry and record.";
             readonly reaches: RunKind[];
             readonly placement: Placement;
-            readonly source: string;
             readonly kind: BlockKind;
+            readonly source: string;
             readonly label: string;
             readonly block: "system:chat";
         };
@@ -506,8 +506,8 @@ export declare const CALIBRATION_FIXTURES: {
             readonly text: "Open such a child without asking the user: `node \"$ATELIER_TASK_HELPER\" create '{\"kind\":\"side|follow_up\",\"title\":\"…\",\"notes\":\"…\"}'`; side when you must wait for it (then `node \"$ATELIER_TASK_HELPER\" wait <id>`, end the turn on SIDE TASK QUEUED, never poll), follow_up otherwise.";
             readonly reaches: RunKind[];
             readonly placement: Placement;
-            readonly source: string;
             readonly kind: BlockKind;
+            readonly source: string;
             readonly label: string;
             readonly block: "system:core";
         };
@@ -518,8 +518,8 @@ export declare const CALIBRATION_FIXTURES: {
             readonly text: "Check evidence only: no implementation, merge, push or new PR.";
             readonly reaches: RunKind[];
             readonly placement: Placement;
-            readonly source: string;
             readonly kind: BlockKind;
+            readonly source: string;
             readonly block: string;
             readonly label: string;
         };
@@ -527,8 +527,8 @@ export declare const CALIBRATION_FIXTURES: {
             readonly text: "Delivery: chat and manual sessions commit only their task's files and run `git push origin HEAD:main` from the worktree (standing authorization, no PR, never force); if the push is rejected, merge `origin/main` (a merge commit, never rebase), rerun checks and push again, then confirm with `git merge-base --is-ancestor HEAD origin/main`. Workflow stages never push: Review publishes per the Atelier project rules.";
             readonly reaches: RunKind[];
             readonly placement: Placement;
-            readonly source: string;
             readonly kind: BlockKind;
+            readonly source: string;
             readonly label: string;
             readonly block: "repo:AGENTS.md";
         };
@@ -539,8 +539,8 @@ export declare const CALIBRATION_FIXTURES: {
             readonly text: "Naming and formatting preferences never block; mention them in the summary.";
             readonly reaches: RunKind[];
             readonly placement: Placement;
-            readonly source: string;
             readonly kind: BlockKind;
+            readonly source: string;
             readonly block: string;
             readonly label: string;
         };
@@ -548,8 +548,8 @@ export declare const CALIBRATION_FIXTURES: {
             readonly text: "Anything missing is blocking.";
             readonly reaches: RunKind[];
             readonly placement: Placement;
-            readonly source: string;
             readonly kind: BlockKind;
+            readonly source: string;
             readonly block: string;
             readonly label: string;
         };

@@ -964,3 +964,25 @@ describe('host draft migration boundaries', () => {
     expect(store.decisionDraft('new')).toBe('retained in memory')
   })
 })
+
+describe('local readiness', () => {
+  it('drops each expired waiter while a blocked read can still complete', async () => {
+    vi.useFakeTimers()
+    const db = await import('./canvas-db')
+    let finish!: (rows: Awaited<ReturnType<typeof readLocal>>) => void
+    const read = vi.spyOn(db, 'readLocal').mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    try {
+      const store = canvasStore(canvasHost().client, 'task')
+      const first = store.localReady()
+      await vi.advanceTimersByTimeAsync(1500)
+      const next = store.localReady()
+      await vi.advanceTimersByTimeAsync(500)
+      await first
+      expect(vi.getTimerCount()).toBe(1)
+      finish([])
+      await next
+      expect(vi.getTimerCount()).toBe(0)
+      expect(read).toHaveBeenCalledTimes(1)
+    } finally { read.mockRestore() }
+  })
+})

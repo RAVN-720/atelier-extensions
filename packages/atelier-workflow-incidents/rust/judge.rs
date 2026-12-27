@@ -52,23 +52,72 @@ pub extern "C" fn request_budget() -> usize {
 extern "C" {
     fn fill(offset: usize, length: usize, ptr: *mut u16);
 }
+// The host does not retain the scratch view. Wipe the complete window even
+// when malformed input ends the scan early.
 #[cfg(target_arch = "wasm32")]
-fn count(mut offset: usize, mut length: usize) -> usize {
+fn windows(mut offset: usize, mut length: usize, mut visit: impl FnMut(&[u16]) -> bool) {
     let mut buffer = [0u16; WINDOW];
-    let mut count = 0;
     while length > 0 {
         let n = length.min(WINDOW);
-        // The synchronous host callback writes n code units to this stack frame.
         unsafe { fill(offset, n, buffer.as_mut_ptr()) };
-        count += buffer[..n].iter().filter(|&&c| wide(c)).count();
+        if !visit(&buffer[..n]) {
+            break;
+        }
         offset += n;
         length -= n;
     }
     for unit in &mut buffer {
         unsafe { std::ptr::write_volatile(unit, 0) }
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn count(offset: usize, length: usize) -> usize {
+    let mut count = 0;
+    windows(offset, length, |chunk| {
+        count += chunk.iter().filter(|&&c| wide(c)).count();
+        true
+    });
     count
 }
+
+include!("../../../tools/incident-index.rs");
+
+#[cfg(target_arch = "wasm32")]
+#[no_mangle]
+pub extern "C" fn candidate_index(len: usize, limit: usize) -> i32 {
+    if len < 2 || limit == 0 {
+        return -1;
+    }
+    let mut initial = true;
+    let mut value = Some(0);
+    windows(0, len, |chunk| {
+        let digits = if initial {
+            initial = false;
+            if chunk[0] != b'i' as u16 {
+                value = None;
+                return false;
+            }
+            &chunk[1..]
+        } else {
+            chunk
+        };
+        value = value.and_then(|v| advance(v, digits, limit));
+        value.is_some()
+    });
+    value.map_or(-1, |v| v as i32)
+}
+
+#[test]
+fn candidate_digits_are_bounded_across_windows() {
+    assert_eq!(advance(0, &[48; WINDOW], 1), Some(0));
+    assert_eq!(advance(3, &[57], 40), Some(39));
+    assert_eq!(advance(4, &[48], 40), None);
+    assert_eq!(advance(0, &[0xff11], 40), None);
+    assert_eq!(advance(0, &[49, 10], 40), None);
+    assert_eq!(advance(usize::MAX, &[48], usize::MAX), None);
+}
+
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub extern "C" fn estimate_tokens(len: usize) -> usize {

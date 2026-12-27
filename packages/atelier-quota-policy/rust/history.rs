@@ -1,4 +1,4 @@
-//! Keep sorted histories allocation-free. For unordered input only timestamps and row
+//! Keep contiguous histories allocation-free. For unordered input only timestamps and row
 //! indices enter the guest, so a large poll never copies account objects.
 fn ordered(n: usize, mut at: impl FnMut(usize) -> f64) -> bool {
     let mut previous = f64::NEG_INFINITY;
@@ -77,12 +77,11 @@ fn chronological(
 }
 
 #[cfg(target_arch = "wasm32")]
-pub fn prepare(n: usize) -> Option<&'static [u32]> {
+pub fn prepare(n: usize) -> Option<(&'static [u32], &'static mut [u32])> {
     use core::arch::wasm32::{memory_grow, memory_size};
     #[link(wasm_import_module = "env")]
     extern "C" {
         fn timestamp(i: usize) -> f64;
-        fn sorted(ptr: *const u32, n: usize);
     }
     let at = |i| unsafe { timestamp(i) };
     if ordered(n, at) {
@@ -102,8 +101,7 @@ pub fn prepare(n: usize) -> Option<&'static [u32]> {
     let (index, scratch) = columns.split_at_mut(n);
     let len = chronological(index, scratch, keys, at);
     let result = &index[..len];
-    unsafe { sorted(result.as_ptr(), result.len()) };
-    Some(result)
+    Some((result, scratch))
 }
 
 // Only the final account name and percentages come from the host.
@@ -143,4 +141,69 @@ fn interleaved_times_match_stable_sort() {
         .collect();
     expected.sort_by(|&a, &b| times[a as usize].partial_cmp(&times[b as usize]).unwrap());
     assert_eq!(index[..len], expected);
+}
+
+// Keep one dense range until a poll interleaves providers or invalid rows.
+// Sparse providers share a single index column, reusing radix scratch when
+// timestamps were unordered. No accounts, labels or gains enter that column.
+#[derive(Default)]
+pub struct Selection {
+    pub first: usize,
+    pub count: usize,
+    sparse: bool,
+}
+impl Selection {
+    pub fn add<'a>(
+        &mut self,
+        index: usize,
+        slots: &mut Option<&'a mut [u32]>,
+        allocate: impl FnOnce() -> &'a mut [u32],
+    ) {
+        if self.count == 0 {
+            self.first = index;
+        }
+        if self.sparse || index != self.first + self.count {
+            let rows = slots.get_or_insert_with(allocate);
+            if !self.sparse {
+                for (offset, row) in rows[..self.count].iter_mut().enumerate() {
+                    *row = (self.first + offset) as u32;
+                }
+                self.sparse = true;
+            }
+            rows[self.count] = index as u32;
+        }
+        self.count += 1;
+    }
+    pub fn rows<'a>(&self, slots: Option<&'a [u32]>) -> Option<&'a [u32]> {
+        self.sparse.then(|| &slots.unwrap()[..self.count])
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn indices(n: usize) -> &'static mut [u32] {
+    use core::arch::wasm32::memory_grow;
+    let bytes = n.checked_mul(4).unwrap();
+    assert!(bytes <= isize::MAX as usize);
+    let base = memory_grow::<0>(bytes.div_ceil(65536));
+    assert_ne!(base, usize::MAX);
+    // Only the newly added pages belong to this poll's index.
+    unsafe { core::slice::from_raw_parts_mut((base * 65536) as *mut u32, n) }
+}
+
+#[test]
+fn dense_and_sparse_accounts_reuse_one_column() {
+    let mut scratch = [0; 8];
+    let mut slots = None;
+    let mut first = Selection::default();
+    first.add(2, &mut slots, || unreachable!());
+    first.add(3, &mut slots, || unreachable!());
+    assert!(first.rows(slots.as_deref()).is_none());
+    first.add(1, &mut slots, || &mut scratch);
+    first.add(5, &mut slots, || unreachable!());
+    assert_eq!(first.rows(slots.as_deref()).unwrap(), [2, 3, 1, 5]);
+    let mut second = Selection::default();
+    second.add(0, &mut slots, || unreachable!());
+    assert!(second.rows(slots.as_deref()).is_none());
+    second.add(7, &mut slots, || unreachable!());
+    assert_eq!(second.rows(slots.as_deref()).unwrap(), [0, 7]);
 }

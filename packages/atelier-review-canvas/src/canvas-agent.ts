@@ -9,20 +9,52 @@ import type { CanvasResponder, ResponderJob, CanvasReplyHost, CanvasRow, CliUsag
 
 const recipientStatus = { queued: 0, done: 1, failed: 2, disabled: 3 } as const
 
-// Keep the common scratch space small. A large paste gets a disposable
-// instance, whose linear memory can be collected after parsing.
+// A sparse cursor keeps even very large pasted messages in the host.
+// The parser requests only delimiters and bounded handle characters.
+function mentionParser() {
+  let text = ''
+  let handles: string[] = []
+  // Both cursors advance independently. Cache misses too, so a long list of
+  // addresses with no backticks only searches for a backtick once.
+  const next = [0, 0, 0, 0]
+  function position(slot: number, delimiter: string, at: number) {
+    if (next[slot] < at) {
+      const hit = text.indexOf(delimiter, at)
+      next[slot] = hit < 0 ? text.length : hit
+    }
+    return next[slot]
+  }
+  const kernel = canvasKernel(undefined, {
+    find(kind: number, at: number) {
+      if (kind === 2) return text.indexOf('```', at)
+      const slot = 2 * kind
+      return Math.min(position(slot, kind ? '\n' : '@', at), position(slot + 1, '`', at))
+    },
+    unit: (at: number) => text.charCodeAt(at),
+    emit: (at: number, length: number) => {
+      // Copy at most 24 ASCII units without retaining a slice of the message.
+      let handle = ''
+      for (let i = at; i < at + length; i++) handle += text[i]
+      handles.push(handle.toLowerCase())
+    }
+  })
+  return (input: string) => {
+    text = input
+    next.fill(-1)
+    try {
+      kernel.mentions(text.length)
+      return handles
+    } finally {
+      text = ''
+      handles = []
+    }
+  }
+}
+let shortParser: ReturnType<typeof mentionParser> | undefined
 function parseOwnerMentions(text: string): string[] {
   if (!text.includes('@')) return []
-  const size = Buffer.byteLength(text)
-  const kernel = size <= 4096 ? settlement : canvasKernel()
-  const ptr = kernel.mention_input(size)
-  Buffer.from(kernel.memory.buffer, ptr, size).write(text)
-  const n = kernel.mentions()
-  // Parsing may grow memory and invalidate the input view.
-  const bytes = Buffer.from(kernel.memory.buffer, ptr, size)
-  const handles = n ? bytes.toString('ascii', 0, n).split(',') : []
-  bytes.fill(0)
-  return handles
+  const parse = text.length <= 4096 ? (shortParser ??= mentionParser()) : mentionParser()
+  return parse(text)
 }
 
 function createCanvasResponders(host: CanvasReplyHost) {

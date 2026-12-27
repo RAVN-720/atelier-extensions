@@ -1,104 +1,133 @@
-//! Parse canvas message addresses in order, excluding code and email addresses.
-//! Masking a span with spaces keeps the same word boundaries as one replacement
-//! space, including inline spans that cross a multi-line fence.
-use std::{cell::RefCell, collections::BTreeSet};
+//! Read only delimiters and bounded handles. Fence masking precedes inline
+//! matching, so even a newline inside a fenced block is hidden from a quote.
+use std::collections::BTreeSet;
 
-fn mask(body: &mut [u8]) {
-    let mut i = 0;
-    while i < body.len() {
-        if body[i..].starts_with(b"```") {
-            let start = i;
-            i += 3;
-            while i < body.len() && !body[i..].starts_with(b"```") {
-                i += 1;
-            }
-            i = (i + 3).min(body.len());
-            body[start..i].fill(b' ');
-        } else {
-            i += 1;
-        }
-    }
-    let mut quote = None;
-    for i in 0..body.len() {
-        match body[i] {
-            b'\n' => quote = None,
-            b'`' => {
-                if let Some(start) = quote.take() {
-                    body[start..=i].fill(b' ');
-                } else {
-                    quote = Some(i);
-                }
-            }
-            _ => {}
-        }
-    }
-}
+const MARKER: u32 = 0;
+const INLINE: u32 = 1;
+const FENCE: u32 = 2;
+const TICK: u32 = 96;
 
 fn lead(c: char) -> bool {
     matches!(c, '(' | '（' | '，' | ',' | '。' | ':' | '：') || super::whitespace(c)
 }
 
-fn parse(body: &mut [u8]) -> usize {
-    if body.contains(&b'`') {
-        mask(body);
-    }
-    body.make_ascii_lowercase();
-    let Ok(text) = std::str::from_utf8(body) else {
-        return 0;
-    };
+fn scan(
+    len: usize,
+    find: impl Fn(u32, usize) -> usize,
+    unit: impl Fn(usize) -> u32,
+    mut emit: impl FnMut(usize, usize),
+) {
+    let fenced = |i: usize| i + 2 < len && unit(i + 1) == TICK && unit(i + 2) == TICK;
+    let after_block = |i: usize| find(FENCE, i + 3).saturating_add(3).min(len);
     let mut seen = BTreeSet::new();
-    let mut ranges = Vec::new();
-    for (at, _) in text.match_indices('@') {
-        if at > 0 && !text[..at].ends_with(lead) {
+    let mut start = 0;
+    let mut boundary = 0;
+    while start < len {
+        let i = find(MARKER, start);
+        if i >= len {
+            break;
+        }
+        start = i + 1;
+        if unit(i) == TICK {
+            if fenced(i) {
+                start = after_block(i);
+                boundary = start;
+            } else {
+                // An unpaired tick is literal. Look ahead without storing
+                // its contents and skip nested fences just as the mask did.
+                let mut at = start;
+                while at < len {
+                    let end = find(INLINE, at);
+                    if end >= len || unit(end) != TICK {
+                        break;
+                    }
+                    if fenced(end) {
+                        at = after_block(end);
+                        continue;
+                    }
+                    start = end + 1;
+                    boundary = start;
+                    break;
+                }
+            }
             continue;
         }
-        let start = at + 1;
-        let n = body[start..]
-            .iter()
-            .take(25)
-            .take_while(|&&c| c.is_ascii_alphanumeric() || c == b'-')
-            .count();
-        if (2..=24).contains(&n) && seen.insert(&body[start..start + n]) {
-            ranges.push(start..start + n);
+        if i != boundary && !char::from_u32(unit(i - 1)).is_some_and(lead) {
+            continue;
         }
-    }
-    drop(seen);
-    // A comma replaces each subsequent @, so output never overtakes input.
-    let mut length = 0;
-    for range in ranges {
-        if length != 0 {
-            body[length] = b',';
-            length += 1;
+        let mut handle = [0_u8; 25];
+        let mut n = 0;
+        while n < handle.len() && start + n < len {
+            let Ok(c) = u8::try_from(unit(start + n)) else {
+                break;
+            };
+            if !(c.is_ascii_alphanumeric() || c == b'-') {
+                break;
+            }
+            handle[n] = c.to_ascii_lowercase();
+            n += 1;
         }
-        let n = range.len();
-        body.copy_within(range, length);
-        length += n;
+        if (2..=24).contains(&n) && seen.insert(handle) {
+            emit(start, n);
+        }
+        start += n;
     }
-    length
 }
 
-thread_local! { static INPUT: RefCell<Vec<u8>> = const {RefCell::new(Vec::new())}; }
-
-#[no_mangle]
-pub extern "C" fn mention_input(size: usize) -> *mut u8 {
-    INPUT.with_borrow_mut(|body| {
-        body.resize(size, 0);
-        body.as_mut_ptr()
-    })
+#[cfg(target_arch = "wasm32")]
+#[link(wasm_import_module = "message")]
+extern "C" {
+    fn find(kind: u32, from: usize) -> usize;
+    fn unit(i: usize) -> u32;
+    fn emit(start: usize, len: usize);
 }
-
+#[cfg(target_arch = "wasm32")]
 #[no_mangle]
-pub extern "C" fn mentions() -> usize {
-    INPUT.with_borrow_mut(|body| parse(body))
+pub extern "C" fn mentions(len: usize) {
+    scan(
+        len,
+        |k, i| unsafe { find(k, i) },
+        |i| unsafe { unit(i) },
+        |i, n| unsafe { emit(i, n) },
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     fn handles(s: &str) -> String {
-        let mut body = s.as_bytes().to_vec();
-        let n = parse(&mut body);
-        String::from_utf8(body[..n].to_vec()).unwrap()
+        let text: Vec<u16> = s.encode_utf16().collect();
+        let mut found = Vec::new();
+        let next = |kind, from: usize| {
+            (from..text.len())
+                .find(|&i| match kind {
+                    MARKER => matches!(text[i], 64 | 96),
+                    INLINE => matches!(text[i], 10 | 96),
+                    _ => text[i..].starts_with(&[96; 3]),
+                })
+                .unwrap_or(usize::MAX)
+        };
+        scan(
+            text.len(),
+            next,
+            |i| u32::from(text[i]),
+            |i, n| {
+                found.push(
+                    String::from_utf16(&text[i..i + n])
+                        .unwrap()
+                        .to_ascii_lowercase(),
+                )
+            },
+        );
+        found.join(",")
+    }
+    #[test]
+    fn masked_boundaries_and_unpaired_backticks() {
+        assert_eq!(
+            handles("a`skip`@yes ```x```@keep `@no @last"),
+            "yes,keep,last"
+        );
+        assert_eq!(handles("🙂＠other\r@kept @a-@missing"), "kept,a-");
     }
     #[test]
     fn delimiters_and_lengths() {

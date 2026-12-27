@@ -69,7 +69,11 @@ const ROUTE: Record<CanvasWrite['kind'], string> = { choose: 'canvas.choose', re
 const LEFT_BEHIND = '上次離開前沒有送到主機。'
 /** This device's storage may never answer (a blocked database); the words typed since are in memory. */
 const LOCAL_TIMEOUT_MS = 2000
-const within = <T,>(work: Promise<T>, fallback: T): Promise<T> => Promise.race([work.catch(() => fallback), new Promise<T>(resolve => setTimeout(() => resolve(fallback), LOCAL_TIMEOUT_MS))])
+const within = <T,>(work: Promise<T>, fallback: T): Promise<T> => new Promise(resolve => {
+  const timer = setTimeout(() => resolve(fallback), LOCAL_TIMEOUT_MS)
+  const finish = (value: T) => { clearTimeout(timer); resolve(value) }
+  work.then(finish, () => finish(fallback))
+})
 /** A host without canvases is asked again this much later; until then decisions go as they always did. */
 const OFF_RETRY_MS = 5 * 60_000
 const STORES_KEPT = 24
@@ -103,6 +107,7 @@ export class CanvasStore {
   private notes: Notes | null = null
   private readonly strays = new Map<string, { notes: Notes; list: ScreenComment[] }>()
   private local: Promise<void> | null = null
+  private readonly localWaiters = new Set<() => void>()
   private localDone = false
   private queue: Promise<void> = Promise.resolve()
   private reading: Promise<Error | null> | null = null
@@ -349,9 +354,22 @@ export class CanvasStore {
   }
   private get scope() { return JSON.stringify([(this.client as Partial<WorkspaceClient>).connection?.url ?? '', ...(this.canvasHost.kind === 'task' ? [this.canvasHost.id] : [this.canvasHost.kind, this.canvasHost.id])]) }
   /** What this device typed for the task before, back from its storage. Never waits long for it. */
-  localReady = (): Promise<void> => this.localDone ? Promise.resolve() : within(this.loadLocal(), undefined)
+  // A blocked read never settles. Attach one handler per store and remove
+  // each caller as its own deadline expires, even if storage stays blocked.
+  localReady = (): Promise<void> => {
+    if (this.localDone) return Promise.resolve()
+    void this.loadLocal()
+    return new Promise(resolve => {
+      const finish = () => { clearTimeout(timer); this.localWaiters.delete(finish); resolve() }
+      const timer = setTimeout(finish, LOCAL_TIMEOUT_MS)
+      this.localWaiters.add(finish)
+    })
+  }
   private loadLocal(): Promise<void> {
-    return this.local ??= readLocal(this.scope).then(rows => { for (const row of rows) this.restore(row) }).catch(() => {}).then(() => { this.localDone = true })
+    return this.local ??= readLocal(this.scope).then(rows => { for (const row of rows) this.restore(row) }).catch(() => {}).then(() => {
+      this.localDone = true
+      for (const finish of this.localWaiters) finish()
+    })
   }
   private restore(row: LocalRow) {
     const id = row.canvasId
