@@ -17,7 +17,7 @@ exports.isIpLiteral = isIpLiteral;
 // Host adapters for the Rust source policy. WHATWG URLs, canonicalization
 // and callers' resource objects stay on this side of the boundary.
 const policy = require('../dist/rules.js');
-exports.transfers = Object.freeze({ refresh: policy.refresh, grow: policy.grow, transferLimit: policy.transferLimit });
+exports.transfers = Object.freeze({ refresh: policy.refresh, bodyEnd: policy.bodyEnd, grow: policy.grow, transferLimit: policy.transferLimit });
 const KIND_PRIORITY = policy.catalog(2);
 exports.VENDOR_ICON_HOSTS = policy.catalog(0);
 exports.FAVICON_MIME_TYPES = policy.catalog(1);

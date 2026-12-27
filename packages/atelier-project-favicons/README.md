@@ -40,3 +40,9 @@ addresses for each connection. Rebuild the embedded module with
 `sh rust/build.sh` (Rust 1.91.1, `wasm32-unknown-unknown`) before `npm run build`.
 
 The Rust policy ranks source candidates and checks vendor and local name suffixes. The host retains WHATWG URL parsing, literal address checks through the existing Rust classifier and DNS pinning.
+
+Version 1.0.9 enforces deadlines even when a DNS or transport adapter does
+not handle cancellation. Disposal aborts pending transfers and releases
+locked web streams. Rust checks declared image lengths and streamed chunks,
+allowing only HTML to retain a truncated prefix. Pages and images share the
+same redirect and final-URL checks.

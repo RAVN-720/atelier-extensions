@@ -19,7 +19,7 @@ const REQUEST_TIMEOUT_MS = transfers.transferLimit(0), MAX_HTML_BYTES = transfer
 /** A response body, however the fetch implementation chooses to hand it over. */
 type BodyLike =
   | AsyncIterable<Uint8Array>
-  | { getReader(): { read(): Promise<{ done: boolean; value?: Uint8Array }>; cancel?(): unknown } }
+  | { getReader(): { read(): Promise<{ done: boolean; value?: Uint8Array }>; cancel?(): unknown; releaseLock?(): void } }
   | null
   | undefined
 
@@ -144,16 +144,25 @@ function dataUrl(contentType: string, bytes: Uint8Array): string {
   return `data:${mime};base64,${Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64')}`
 }
 
-async function withTimeout<T>(run: (signal: AbortSignal, controller: AbortController) => Promise<T>): Promise<T | null> {
+interface Remote {
+  fetchImpl: FetchLike
+  lookupImpl: LookupLike
+  decode: FaviconHost['decodePaintableIcon']
+  lifetime: AbortSignal
+}
+
+// DNS and custom transports may not observe socket cancellation. Settle the
+// caller independently, then fence any late completion before its next effect.
+async function withTimeout(lifetime: AbortSignal, run: (controller: AbortController) => Promise<string | null>) {
+  if (lifetime.aborted) return null
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
-  try {
-    return await run(controller.signal, controller)
-  } catch {
-    return null
-  } finally {
-    clearTimeout(timer)
-  }
+  let stop!: () => void
+  const stopped = new Promise<null>(resolve => { stop = () => { resolve(null); controller.abort() } })
+  const timer = setTimeout(stop, REQUEST_TIMEOUT_MS)
+  lifetime.addEventListener('abort', stop, { once: true })
+  try { return await Promise.race([run(controller), stopped]) }
+  catch { return null }
+  finally { clearTimeout(timer); lifetime.removeEventListener('abort', stop) }
 }
 
 /**
@@ -197,80 +206,57 @@ function discard(response: FaviconResponse): void {
   }
 }
 
-async function* streamChunks(response: FaviconResponse): AsyncGenerator<Uint8Array> {
+async function* streamChunks(response: FaviconResponse, signal: AbortSignal): AsyncGenerator<Uint8Array> {
   const body = response.body
-  if (!body) {
-    yield new Uint8Array(await response.arrayBuffer())
-    return
+  if (!body) { yield new Uint8Array(await response.arrayBuffer()); return }
+  if (!('getReader' in body)) { yield* body; return }
+  const reader = body.getReader()
+  const cancel = () => {
+    try { void Promise.resolve(reader.cancel?.()).catch(() => {}) } catch { /* closed */ }
   }
-  if (typeof (body as AsyncIterable<Uint8Array>)[Symbol.asyncIterator] === 'function') {
-    yield* body as AsyncIterable<Uint8Array>
-    return
-  }
-  const reader = (body as { getReader(): { read(): Promise<{ done: boolean; value?: Uint8Array }>; cancel?(): unknown } }).getReader()
+  signal.addEventListener('abort', cancel, { once: true })
   try {
-    for (;;) {
+    while (!signal.aborted) {
       const { done, value } = await reader.read()
-      if (done) break
+      if (done) return
       if (value) yield value
     }
   } finally {
-    try {
-      void Promise.resolve(reader.cancel?.()).catch(() => {})
-    } catch {
-      /* already closed */
-    }
+    signal.removeEventListener('abort', cancel)
+    if (!signal.aborted) cancel()
+    reader.releaseLock?.()
   }
 }
 
-/**
- * Read at most `cap` bytes and abort the transfer the moment the body crosses
- * it, so a hostile endpoint can never make this long-lived daemon allocate an
- * arbitrarily large buffer. `reject` refuses an oversized body outright (an
- * image that big is not a favicon); `truncate` keeps the head of it (we only
- * need a page's `<head>` to find its icon links).
- */
-async function readCapped(
-  response: FaviconResponse,
-  cap: number,
-  controller: AbortController,
-  mode: 'reject' | 'truncate'
-): Promise<Uint8Array | null> {
-  if (mode === 'reject') {
-    const declared = response.headers.get('content-length')?.trim()
-    if (declared && /^\d+$/.test(declared) && Number(declared) > cap) {
-      controller.abort()
-      discard(response)
-      return null
-    }
-  }
-  // A byte limit alone does not bound the number of retained stream chunks.
-  // Copy each chunk immediately, including streams which reuse a read buffer.
-  let bytes = new Uint8Array(0)
-  let total = 0
-  let overflowed = false
-  for await (const chunk of streamChunks(response)) {
-    if (chunk.byteLength === 0) continue
-    const length = Math.min(chunk.byteLength, cap - total)
-    overflowed = length < chunk.byteLength
-    if (overflowed && mode === 'reject') break
-    if (total + length > bytes.length) {
-      const next = new Uint8Array(transfers.grow(total + length, bytes.length, cap))
-      next.set(bytes)
-      bytes = next
-    }
-    bytes.set(length === chunk.byteLength ? chunk : chunk.subarray(0, length), total)
-    total += length
-    if (overflowed) break
-  }
-  // Tear the transfer down only after leaving the loop: aborting mid-iteration
-  // makes the stream we are reading throw instead of ending.
-  if (overflowed) {
+// Copy each chunk before the next read. A stream can reuse its transport
+// buffer or expose a tiny view backed by a much larger allocation.
+async function readCapped(response: FaviconResponse, controller: AbortController, page: boolean) {
+  const cap = page ? MAX_HTML_BYTES : FAVICON_MAX_BYTES
+  const declared = !page && response.headers.get('content-length')?.trim()
+  if (declared && /^\d+$/.test(declared) && transfers.bodyEnd(false, 0, Number(declared)) < 0) {
     controller.abort()
     discard(response)
-    if (mode === 'reject') return null
+    return null
   }
-  return total === bytes.length ? bytes : bytes.slice(0, total)
+  let bytes = new Uint8Array(0), total = 0, end = 0
+  for await (const chunk of streamChunks(response, controller.signal)) {
+    if (controller.signal.aborted) return null
+    end = transfers.bodyEnd(page, total, chunk.byteLength)
+    if (end === -1) break
+    const next = Math.abs(end)
+    if (next > bytes.length) {
+      const grown = new Uint8Array(transfers.grow(next, bytes.length, cap))
+      grown.set(bytes)
+      bytes = grown
+    }
+    bytes.set(end < 0 ? chunk.subarray(0, next - total) : chunk, total)
+    total = next
+    if (end < 0) break
+  }
+  if (controller.signal.aborted) return null
+  // Exit iteration before aborting so an oversized HTML head remains usable.
+  if (end < 0) { controller.abort(); discard(response) }
+  return end === -1 ? null : total === bytes.length ? bytes : bytes.slice(0, total)
 }
 
 /**
@@ -311,10 +297,11 @@ async function guardedFetch(
     return null
   }
   for (let hop = 0; hop <= FAVICON_MAX_REDIRECTS; hop += 1) {
-    if (!allow(current)) return null
+    if (signal.aborted || !allow(current)) return null
     const addresses = await resolvePublicAddresses(current, lookupImpl)
-    if (!addresses) return null
+    if (!addresses || signal.aborted) return null
     const response = await fetchImpl(current.toString(), { signal, redirect: 'manual', addresses })
+    if (signal.aborted) { discard(response); return null }
     if (response.status < 300 || response.status >= 400) return response
     const location = response.headers.get('location')
     discard(response)
@@ -328,82 +315,32 @@ async function guardedFetch(
   return null
 }
 
-/**
- * Fetch one candidate mark. `allowOwnerAvatar` is the caller saying this URL is
- * an account picture on a code host rather than the code host's own logo.
- */
-async function fetchIcon(
-  url: string,
-  fetchImpl: FetchLike,
-  lookupImpl: LookupLike,
-  decodePaintableIcon: FaviconHost['decodePaintableIcon'],
-  allowOwnerAvatar = false
-): Promise<string | null> {
-  const allow = (candidate: URL): boolean => isFetchableIconUrl(candidate, allowOwnerAvatar)
-  return withTimeout(async (signal, controller) => {
-    const response = await guardedFetch(url, fetchImpl, lookupImpl, signal, allow)
+// A single guarded path for pages, declared icons and code-host avatars.
+// Even a transport that followed redirects must pass the final URL check.
+function fetchSource(url: string, remote: Remote, kind: 'page' | 'icon' | 'avatar') {
+  const page = kind === 'page'
+  const allow = (candidate: URL) => isFetchableIconUrl(candidate, kind === 'avatar')
+  return withTimeout(remote.lifetime, async controller => {
+    const response = await guardedFetch(url, remote.fetchImpl, remote.lookupImpl, controller.signal, allow)
     if (!response) return null
-    if (!response.ok) {
+    if (!response.ok || controller.signal.aborted) { discard(response); return null }
+    const type = response.headers.get('content-type') ?? ''
+    if (!isAllowedFinalUrl(response.url, allow)
+      || !(page ? /text\/html|application\/xhtml/i.test(type) : isFaviconContentType(type))) {
       discard(response)
       return null
     }
-    // Belt and braces: a fetch implementation that resolved the redirect chain
-    // itself would arrive here at a URL `guardedFetch` never got to vet.
-    if (!isAllowedFinalUrl(response.url, allow)) {
-      discard(response)
-      return null
-    }
-    const contentType = response.headers.get('content-type')
-    if (!isFaviconContentType(contentType)) {
-      discard(response)
-      return null
-    }
-    const bytes = await readCapped(response, FAVICON_MAX_BYTES, controller, 'reject')
-    // An empty body is what many hosts answer with instead of a 404, and an
-    // oversized one has no business living inside every project row.
-    if (!bytes || bytes.byteLength === 0) return null
-    // The header is a claim; the bytes are the fact. Refusing something no
-    // <img> can paint is what sends the resolver on to the next source instead
-    // of caching a mark that renders as a broken image.
-    if (!(await decodePaintableIcon(bytes, contentType))) return null
-    return dataUrl(contentType!, bytes)
+    const bytes = await readCapped(response, controller, page)
+    if (!bytes?.length || remote.lifetime.aborted) return null
+    if (page) return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('utf8')
+    if (!await remote.decode(bytes, type) || controller.signal.aborted) return null
+    return dataUrl(type, bytes)
   })
 }
 
-/** True when a response's own URL, if it reports one, is still allowed. */
 function isAllowedFinalUrl(url: string | undefined, allow: (url: URL) => boolean): boolean {
   if (!url) return true
-  try {
-    return allow(new URL(url))
-  } catch {
-    return false
-  }
-}
-
-async function fetchIconCandidates(
-  source: FaviconSource,
-  fetchImpl: FetchLike,
-  lookupImpl: LookupLike
-): Promise<string[]> {
-  const html = await withTimeout(async (signal, controller) => {
-    // A project site that redirects onto its own GitHub repo must not have
-    // GitHub's <head> mined for icon links.
-    const response = await guardedFetch(source.pageUrl, fetchImpl, lookupImpl, signal, (url) => isFetchableIconUrl(url, false))
-    if (!response) return null
-    if (!response.ok) {
-      discard(response)
-      return null
-    }
-    const type = response.headers.get('content-type') ?? ''
-    if (!/text\/html|application\/xhtml/i.test(type)) {
-      discard(response)
-      return null
-    }
-    const bytes = await readCapped(response, MAX_HTML_BYTES, controller, 'truncate')
-    return bytes ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('utf8') : null
-  })
-  const declared = html ? parseIconLinks(html, source.pageUrl) : []
-  return [...declared, `${source.origin}/favicon.ico`]
+  try { return allow(new URL(url)) } catch { return false }
 }
 
 export function createProjectFaviconService(host: FaviconHost) {
@@ -419,6 +356,7 @@ export function createProjectFaviconService(host: FaviconHost) {
    * wearing the wrong mark until the next sweep.
    */
   const resolveGeneration = new Map<string, symbol>()
+  const lifetime = new AbortController()
   let disposed = false
   let stopLoop: (() => void) | undefined
 
@@ -460,8 +398,7 @@ export function createProjectFaviconService(host: FaviconHost) {
     project: { name: string; directory: string | null; iconPath: string | null },
     resources: readonly ProjectResource[],
     webSource: FaviconSource | null,
-    fetchImpl: FetchLike,
-    lookupImpl: LookupLike
+    remote: Remote
   ): Promise<IconResolution | null> {
     const roots = projectIconRoots(project.directory, resources)
     if (project.iconPath) {
@@ -475,17 +412,24 @@ export function createProjectFaviconService(host: FaviconHost) {
     if (logo) return logo
 
     if (webSource) {
-      for (const candidate of await fetchIconCandidates(webSource, fetchImpl, lookupImpl)) {
-        const url = await fetchIcon(candidate, fetchImpl, lookupImpl, decodePaintableIcon)
+      const html = await fetchSource(webSource.pageUrl, remote, 'page')
+      if (disposed) return null
+      const candidates = html ? parseIconLinks(html, webSource.pageUrl) : []
+      candidates.push(`${webSource.origin}/favicon.ico`)
+      for (const candidate of candidates) {
+        if (disposed) return null
+        const url = await fetchSource(candidate, remote, 'icon')
         if (url) return { url, sourceKey: webSource.pageUrl }
       }
     }
 
+    if (disposed) return null
     const lesser = await firstLocalIcon([...candidatesOfTier(local, 'icon'), ...candidatesOfTier(local, 'avatar')])
     if (lesser) return lesser
 
     for (const avatar of pickVendorAvatarUrls(resources)) {
-      const url = await fetchIcon(avatar, fetchImpl, lookupImpl, decodePaintableIcon, true)
+      if (disposed) return null
+      const url = await fetchSource(avatar, remote, 'avatar')
       if (url) return { url, sourceKey: avatar }
     }
     return null
@@ -520,7 +464,8 @@ export function createProjectFaviconService(host: FaviconHost) {
       const resources = host.readResources(projectId)
       const webSource = pickFaviconSource(resources)
 
-      const found = await resolveIconSources(project, resources, webSource, fetchImpl, lookupImpl)
+      const found = await resolveIconSources(project, resources, webSource, { fetchImpl, lookupImpl, decode: decodePaintableIcon, lifetime: lifetime.signal })
+      if (disposed) return null
       const resolution: IconResolution | null = found ?? (isPixelProject(project) ? null : {
         url: generateProjectMonogramIcon(project.name, project.color),
         sourceKey: monogramSourceKey(project.name, project.color)
@@ -531,7 +476,7 @@ export function createProjectFaviconService(host: FaviconHost) {
       // Latest intent wins: a newer resolve for this project, or a resource edit
       // that moved the project to another site while we were waiting, both make
       // this answer stale. Drop it instead of overwriting fresher truth.
-      if (disposed || resolveGeneration.get(projectId) !== generation) return url
+      if (resolveGeneration.get(projectId) !== generation) return url
 
       const stored = host.readProject(projectId)
       if (!stored) return url
@@ -646,6 +591,7 @@ export function createProjectFaviconService(host: FaviconHost) {
     resolveProjectFavicon, refreshProjectFavicons, scheduleProjectFaviconRefresh, startProjectFaviconLoop,
     dispose() {
       disposed = true
+      lifetime.abort()
       stopLoop?.()
       resolveGeneration.clear()
     }

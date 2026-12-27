@@ -151,3 +151,44 @@ fn sweep_and_growth() {
     assert_eq!(grow(14000, 10000, 128 * 1024), 20000);
     assert_eq!(grow(501000, 300000, 512 * 1024), 512 * 1024);
 }
+
+// Response framing only. The host checks addresses, URLs, MIME and decoder
+// acceptance independently for every hop. A page can keep its bounded prefix,
+// while even a one-byte overflow invalidates an image.
+#[no_mangle]
+pub extern "C" fn body_end(page: bool, total: usize, chunk: f64) -> i32 {
+    let cap = if page {
+        transfer_limit(1)
+    } else {
+        image_limit()
+    };
+    if total > cap || !(chunk >= 0.) {
+        return -1;
+    }
+    if chunk > (cap - total) as f64 {
+        return if page { -(cap as i32) } else { -1 };
+    }
+    (total + chunk as usize) as i32
+}
+
+#[test]
+fn only_pages_may_keep_a_truncated_prefix() {
+    for page in [false, true] {
+        let cap = if page {
+            transfer_limit(1)
+        } else {
+            image_limit()
+        };
+        assert_eq!(body_end(page, 0, 0.), 0);
+        assert_eq!(body_end(page, cap - 1, 1.), cap as i32);
+        assert_eq!(body_end(page, cap, 0.), cap as i32);
+        for n in [1., 4_294_967_296., f64::INFINITY] {
+            assert_eq!(
+                body_end(page, cap, n),
+                if page { -(cap as i32) } else { -1 }
+            );
+        }
+        assert_eq!(body_end(page, cap + 1, 1.), -1);
+        assert_eq!(body_end(page, 0, f64::NAN), -1);
+    }
+}

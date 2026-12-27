@@ -1205,3 +1205,84 @@ it('keeps the restarted loop owned by the installed service until disposal', () 
     vi.useRealTimers()
   }
 })
+
+it('resolves after hung DNS deadlines and ignores late answers', async () => {
+  vi.useFakeTimers()
+  try {
+    const id = makeProject()
+    addResource(id, 'website', 'https://slow.example')
+    let release!: (rows: { address: string }[]) => void
+    const pending = new Promise<{ address: string }[]>(resolve => { release = resolve })
+    const fetchImpl = stubFetch({})
+    const result = resolveProjectFavicon(id, { lookupImpl: () => pending, fetchImpl })
+    // The page and fallback /favicon.ico each have their own deadline.
+    await vi.advanceTimersByTimeAsync(12001)
+    expect(row(id).faviconUrl).toBe(drawnFor(id))
+    release([{ address: PUBLIC_IP }])
+    await result
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetchImpl).not.toHaveBeenCalled()
+  } finally { vi.useRealTimers() }
+})
+
+it('cancels a locked response body and stops all network fallback on disposal', async () => {
+  const id = makeProject()
+  addResource(id, 'website', 'https://cancel.example')
+  const cancel = vi.fn()
+  let enter!: () => void
+  const started = new Promise<void>(resolve => { enter = resolve })
+  const body = new ReadableStream<Uint8Array>({ pull() { enter() }, cancel }, { highWaterMark: 0 })
+  const fetchImpl = vi.fn(async () => ({
+    ok: true, status: 200, headers: { get: () => 'text/html' }, body,
+    arrayBuffer: async () => new ArrayBuffer(0)
+  }))
+  const pending = resolveProjectFavicon(id, { lookupImpl: publicLookup, fetchImpl })
+  await started
+  service.dispose()
+  await new Promise(resolve => setImmediate(resolve))
+  expect(cancel).toHaveBeenCalledOnce()
+  expect(body.locked).toBe(false)
+  await pending
+  expect(fetchImpl).toHaveBeenCalledOnce()
+  expect(row(id).faviconFetchedAt).toBeNull()
+})
+
+it('discards a transport response that arrives after shutdown without following its redirect', async () => {
+  const id = makeProject()
+  addResource(id, 'website', 'https://delay.example')
+  let respond!: () => void
+  const cancel = vi.fn()
+  let enter!: () => void
+  const entered = new Promise<void>(resolve => { enter = resolve })
+  const fetchImpl = vi.fn<FetchLike>(() => new Promise(resolve => {
+    enter()
+    respond = () => resolve({
+      status: 302, ok: false, headers: { get: () => '/next' },
+      body: new ReadableStream({ cancel }), arrayBuffer: async () => new ArrayBuffer(0)
+    })
+  }))
+  const pending = resolveProjectFavicon(id, { fetchImpl, lookupImpl: publicLookup })
+  await entered
+  service.dispose()
+  await expect(pending).resolves.toBeNull()
+  respond()
+  await new Promise(resolve => setImmediate(resolve))
+  expect(cancel).toHaveBeenCalledOnce()
+  expect(fetchImpl).toHaveBeenCalledOnce()
+  expect(row(id).faviconFetchedAt).toBeNull()
+})
+
+it('skips icon links from a vendor page when the transport followed a redirect', async () => {
+  const id = makeProject()
+  addResource(id, 'website', 'https://redirect.example')
+  const routes = stubFetch({
+    'https://redirect.example': { type: 'text/html', body: '<link rel="icon" href="/wrong.png">' },
+    'https://redirect.example/wrong.png': { type: 'image/png', body: PNG }
+  })
+  const fetchImpl: FetchLike = async (url, init) => {
+    const response = await routes(url, init)
+    return new URL(url).pathname === '/' ? { ...response, url: 'https://github.com/example' } : response
+  }
+  await expect(resolveProjectFavicon(id, { fetchImpl, lookupImpl: publicLookup })).resolves.toBe(drawnFor(id))
+  expect(routes.mock.calls.map(([url]) => url)).toEqual(['https://redirect.example/', 'https://redirect.example/favicon.ico'])
+})

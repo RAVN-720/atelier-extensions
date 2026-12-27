@@ -7,6 +7,7 @@ type BodyLike = AsyncIterable<Uint8Array> | {
             value?: Uint8Array;
         }>;
         cancel?(): unknown;
+        releaseLock?(): void;
     };
 } | null | undefined;
 export interface FaviconResponse {
