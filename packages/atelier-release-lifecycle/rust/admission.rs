@@ -90,3 +90,56 @@ fn lease_snapshot_matches_occupancy_and_task_exclusion() {
         assert_eq!(runner_allowed(state, false), occupied < 2 && !same);
     }
 }
+
+// The caller retains the evidence strings and check names. Carry only a
+// scalar verdict between checks, including across nested host calls.
+const INVALID: u32 = 0;
+const NON_PASS: u32 = 1;
+const PASS: u32 = 2;
+const CONFLICT: u32 = 3;
+
+#[no_mangle]
+pub extern "C" fn round_begin(status: u32, checks: usize, replay: bool) -> u32 {
+    if !(1..=100).contains(&checks) {
+        return INVALID;
+    }
+    match status {
+        0 => PASS,
+        1 | 2 if !replay => NON_PASS,
+        _ => INVALID,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn round_check(state: u32, status: u32, references: usize) -> u32 {
+    if status > 2 || !(1..=100).contains(&references) {
+        return INVALID;
+    }
+    match state {
+        PASS if status != 0 => CONFLICT,
+        PASS | NON_PASS | CONFLICT => state,
+        _ => INVALID,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn round_verdict_requires_complete_checks_before_reporting_conflicts() {
+    for n in [0, 101, usize::MAX] {
+        assert_eq!(round_begin(0, n, false), INVALID);
+        assert_eq!(round_check(PASS, 0, n), INVALID);
+    }
+    for n in [1, 100] {
+        assert_eq!(round_begin(0, n, true), PASS);
+        assert_eq!(round_begin(3, n, false), INVALID);
+        for status in [1, 2] {
+            assert_eq!(round_begin(status, n, true), INVALID);
+            assert_eq!(round_begin(status, n, false), NON_PASS);
+            assert_eq!(round_check(NON_PASS, status, n), NON_PASS);
+            let conflict = round_check(PASS, status, n);
+            assert_eq!(conflict, CONFLICT);
+            assert_eq!(round_check(conflict, 0, n), CONFLICT);
+            assert_eq!(round_check(conflict, 3, n), INVALID);
+        }
+    }
+}

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { retryDelay, circuitWindow, requestAllowed, runnerAllowed, recoverySql, getDb, text, key, repo, commit, timestamp, ValidationError, isDeploymentProviderId, ReleaseInvariantError, ReleaseWait } from './host'
+import { roundPolicy, retryDelay, circuitWindow, requestAllowed, runnerAllowed, recoverySql, getDb, text, key, repo, commit, timestamp, ValidationError, isDeploymentProviderId, ReleaseInvariantError, ReleaseWait } from './host'
 import type Database from 'better-sqlite3'
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
@@ -339,36 +339,41 @@ const bounded = (v: unknown, max = 262144) => {
 const strings = (v: unknown, max = 100): v is string[] =>
   Array.isArray(v) && v.length > 0 && v.length <= max && v.every((x) => text(x)) && new Set(v).size === v.length
 type BlockedEffect = { id: string; lifecycle_id: string; payload_hash: string; readback: string | null; subject_digest: string }
-/** Accepted PASS carries forward only while its recorded checks cover the current required criteria. */
+const outcomes = ['pass', 'fail', 'blocked']
+/** Replay validates only what a recorded PASS must prove. New submissions
+ * also require a version receipt and a description of the sample window. */
+function checkedNames(result: ReleaseRoundSubmission, replay: boolean) {
+  const reject = (message: string) => replay ? null : fail(message)
+  let state = roundPolicy.begin(outcomes.indexOf(result.result), Array.isArray(result.checks) ? result.checks.length : 0, replay)
+  if (!state || !strings(result.evidenceIds) ||
+      (!replay && (!versions(result.actualVersionParts) || !key(result.versionReceiptId) || !text(result.windowEvidence))))
+    return reject('查驗結果缺少檢查、版本或證據。')
+
+  // Each ID was already validated above. Stamp it once per check instead
+  // of allocating another Set and rescanning the evidence for each ID.
+  const seen = new Map<string, number>(), names = new Set<string>()
+  for (const id of result.evidenceIds) seen.set(id, -1)
+  for (const [i, check] of result.checks.entries()) {
+    const refs = check?.evidenceIds
+    state = roundPolicy.check(state, outcomes.indexOf(check?.result), Array.isArray(refs) ? refs.length : 0)
+    if (!state || !text(check.name)) return reject('查驗項目證據不完整。')
+    for (const id of refs) {
+      const last = seen.get(id)
+      if (last === undefined || last === i) return reject('查驗項目證據不完整。')
+      seen.set(id, i)
+    }
+    names.add(check.name)
+  }
+  if (state === 3) return reject('未通過的項目不得計為通過。')
+  return names
+}
+
 function passingCriteriaCovered(resultJson: string | null, criteria: unknown): boolean {
   if (!resultJson || !strings(criteria)) return false
-  let result: ReleaseRoundSubmission
-  try {
-    result = JSON.parse(resultJson) as ReleaseRoundSubmission
-  } catch {
-    return false
-  }
-  if (
-    !result ||
-    result.result !== 'pass' ||
-    !strings(result.evidenceIds) ||
-    !Array.isArray(result.checks) ||
-    result.checks.length < 1 ||
-    result.checks.length > 100
-  )
-    return false
-  if (
-    result.checks.some(
-      (check) =>
-        !check ||
-        !text(check.name) ||
-        check.result !== 'pass' ||
-        !strings(check.evidenceIds) ||
-        check.evidenceIds.some((id) => !result.evidenceIds.includes(id)),
-    )
-  )
-    return false
-  return criteria.every((criterion) => result.checks.some((check) => check.name === criterion))
+  let parsed: ReleaseRoundSubmission
+  try { parsed = JSON.parse(resultJson) } catch { return false }
+  const names = parsed && checkedNames(parsed, true)
+  return !!names && criteria.every(name => names.has(name))
 }
 const versions = (v: unknown): v is ReleaseVersionPart[] =>
   Array.isArray(v) &&
@@ -1067,27 +1072,7 @@ export class ReleaseLifecycleStore {
     return this.db
       .transaction(() => {
         const { l, r } = this.claimed(claim)
-        if (
-          !['pass', 'fail', 'blocked'].includes(result.result) ||
-          !Array.isArray(result.checks) ||
-          result.checks.length < 1 ||
-          result.checks.length > 100 ||
-          !strings(result.evidenceIds) ||
-          !versions(result.actualVersionParts) ||
-          !key(result.versionReceiptId) ||
-          !text(result.windowEvidence)
-        )
-          fail('查驗結果缺少檢查、版本或證據。')
-        for (const check of result.checks)
-          if (
-            !text(check.name) ||
-            !['pass', 'fail', 'blocked'].includes(check.result) ||
-            !strings(check.evidenceIds) ||
-            check.evidenceIds.some((id) => !result.evidenceIds.includes(id))
-          )
-            fail('查驗項目證據不完整。')
-        if (result.result === 'pass' && result.checks.some((c) => c.result !== 'pass'))
-          fail('未通過的項目不得計為通過。')
+        const names = checkedNames(result, false)!
         if (result.result === 'pass') {
           const accepted = this.db
             .prepare(
@@ -1122,9 +1107,7 @@ export class ReleaseLifecycleStore {
             .get(l.id, l.plan_revision) as { decision: string } | undefined
           if (
             !plan ||
-            (JSON.parse(plan.decision) as ObservationDecision).criteria.some(
-              (criterion) => !result.checks.some((check) => check.name === criterion),
-            )
+            (JSON.parse(plan.decision) as ObservationDecision).criteria.some(c => !names.has(c))
           )
             fail('首輪查驗未涵蓋計畫的所有通過條件。')
         }
@@ -1132,7 +1115,7 @@ export class ReleaseLifecycleStore {
           const definition = JSON.parse(r.definition) as {
             passCriteria: string[]
           }
-          if (definition.passCriteria.some((c) => !result.checks.some((x) => x.name === c)))
+          if (definition.passCriteria.some(c => !names.has(c)))
             fail('查驗未涵蓋本輪所有通過條件。')
         }
         this.db

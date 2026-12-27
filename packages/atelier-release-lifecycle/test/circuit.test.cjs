@@ -31,3 +31,21 @@ test('invalid times are refused and backoff caps at thirty seconds', () => {
       assert.equal(policy.retry_delay(previous, attempts), Math.max(previous, Math.min(30000, 50 * 2 ** (attempts - 1))))
   }
 })
+
+test('round admission on the packaged kernel keeps replay strict and separates concurrent verdicts', () => {
+  const pass = policy.round_begin(0, 100, true)
+  const failed = policy.round_begin(1, 1, false)
+  assert.equal(pass, 2)
+  assert.equal(failed, 1)
+  for (const status of [-1, 1, 2, 3]) assert.equal(policy.round_begin(status, 1, true), 0)
+  for (const count of [0, 101]) {
+    assert.equal(policy.round_begin(0, count, false), 0)
+    assert.equal(policy.round_check(pass, 0, count), 0)
+  }
+  const conflict = policy.round_check(pass, 2, 1)
+  assert.equal(conflict, 3)
+  assert.equal(policy.round_check(failed, 2, 1), failed)
+  assert.equal(policy.round_check(pass, 0, 100), pass)
+  assert.equal(policy.round_check(conflict, 0, 1), conflict)
+  assert.equal(policy.round_check(conflict, -1, 1), 0)
+})
