@@ -15,6 +15,8 @@ node "$ATELIER_TASK_HELPER" extension atelier-outbox.agent.propose '{"key":"case
 node "$ATELIER_TASK_HELPER" extension atelier-outbox.agent.status '{"id":"<returned id>"}'
 ```
 
+Agents follow [docs/agent-replies.md](docs/agent-replies.md).
+
 Use @file.json instead of inline JSON for attachments. Supply attachments as objects with name, mimeType and dataBase64 (8 files, 3 MiB combined). Keep the same key for repeat calls. The same content returns the existing proposal, and nothing sends twice. Different content from the same task replaces a proposal that still waits for approval: its revision goes up, a click on the older version is refused, and leaving out `attachments` keeps the current files (`[]` removes them). Approved, scheduled, claimed, sent, failed and dismissed proposals keep their words. Proposals bound to a host-attested Slack, Slides, Notion or GitHub message change only through your edit or feedback in 訊息匣.
 
 The `slack-outbox` feature also carries `proposals` (`propose`, `status`, `pending(taskId?)`). Atelier shows a task's waiting proposals to each of its runs and wakes the task once when related work finishes. Submitted drafts stay in the package data directory until managed by the operator.
