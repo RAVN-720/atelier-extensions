@@ -14,6 +14,7 @@ interface CalendarPolicy {
   calendar_end(start: number, end: number, minute: number): number
 }
 interface Engine extends CalendarPolicy {
+  block_status(done: boolean, current: boolean, closed: boolean, end: number, now: number): number
   settings_error(start: number, end: number, noStart: boolean, noEnd: boolean, lunchStart: number, lunchEnd: number,
     buffer: number, split: number, restAfter: number, rest: number): number
   schema_step(index: number, survey: boolean, installed: number): number
@@ -95,6 +96,8 @@ export function ruleHolding<R extends { effect: ScheduleRuleEffect | null }>(rul
 /** Reason on a held item: 「排程規則：工作專案只排在週一到週五」. */
 export const heldReason = (summary: string) => `排程規則：${summary}`
 
+export const statusIndex = (done: boolean, active: boolean, closed: boolean, end: number, now: number) =>
+  current().block_status(done, active, closed, end, now)
 export const calendarPolicy = (): CalendarPolicy => current()
 
 /** Numeric planner ABI. Read results before calling another method. */

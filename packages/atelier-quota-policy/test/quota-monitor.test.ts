@@ -1,4 +1,4 @@
-import { createPacePolicy, createObservationPolicy } from '../src/pace'
+import { createObservationPolicy } from '../src/pace'
 import { usedGains } from '@atelier-main/quota-pace'
 const { quotaNotices, quotaObservations } = createObservationPolicy(usedGains)
 const UNREADABLE_WARN_MS = 30 * 60_000
@@ -216,16 +216,16 @@ describe('pace alarm', () => {
   const paceSample = (at: number, usedPercent: number, accountKey = 'account2', resetAtMs = INCIDENT_RESET) => ({ ...sample(at, usedPercent, accountKey), resetAtMs })
   it('recovers from repeated host errors and isolates nested Wasm calls', () => {
     const history = [0, 1, 2, 3].map(hour => paceSample(INCIDENT_START + hour * 3_600_000, hour * 5))
-    const check = (policy: ReturnType<typeof createPacePolicy>) =>
-      policy.paceVerdict(history, 'codex-secondary', 'account2', history[3].at, false)
+    const check = (policy: ReturnType<typeof createObservationPolicy>) =>
+      policy.quotaObservations(paceSnapshot(history[3].at, 15), settings, history[3].at, history).find(row => row.rule === 'pace')
     const error = new Error('gain provider failed')
-    const failed = createPacePolicy(() => { throw error })
-    const healthy = createPacePolicy(usedGains)
+    const failed = createObservationPolicy(() => { throw error })
+    const healthy = createObservationPolicy(usedGains)
     const expected = check(healthy)
     expect(expected?.active).toBe(true)
     for (let i = 0; i < 300; i++) expect(() => check(failed)).toThrow(error)
     expect(check(healthy)).toEqual(expected)
-    const nested = createPacePolicy(readings => {
+    const nested = createObservationPolicy(readings => {
       expect(() => check(failed)).toThrow(error)
       expect(check(healthy)).toEqual(expected)
       return usedGains(readings)
@@ -361,17 +361,20 @@ it('orders mixed histories without mutating the caller and excludes disconnected
 
 it('uses the final eligible poll sample with stable ties and respects custom account caps', () => {
   const gains = vi.fn(() => [])
-  const { paceVerdict } = createPacePolicy(gains)
+  const { quotaObservations } = createObservationPolicy(gains)
   const rows = [
     sample(now, 72), sample(now, 95), sample(now, 40, 'other'),
     { ...sample(now, 30), providerId: 'claude' },
     sample(now, null), sample(now + 1, 12)
   ]
-  const check = (cap?: number, order?: Uint32Array) =>
-    paceVerdict(rows, 'codex-secondary', 'account2', now, false, cap, true, order)
-  expect(check()).toEqual({ active: false, overCap: true, reading: null })
-  expect(check(72, new Uint32Array([1, 0, 2, 3, 4, 5]))).toEqual({ active: false, overCap: true, reading: null })
+  const check = (cap?: number, order = [0, 1, 2, 3, 4, 5]) => {
+    const value = snapshot(72)
+    value.providers[0].automationCapPercent = cap
+    return quotaObservations(value, settings, now, order.map(i => rows[i])).find(row => row.rule === 'pace')
+  }
+  expect(check()).toMatchObject({ active: false })
+  expect(check(72, [1, 0, 2, 3, 4, 5])).toMatchObject({ active: false })
   expect(gains).not.toHaveBeenCalled()
-  expect(check(73, new Uint32Array([1, 0, 2, 3, 4, 5]))).toBeUndefined()
+  expect(check(73, [1, 0, 2, 3, 4, 5])).toBeUndefined()
   expect(gains).toHaveBeenCalledWith([rows[1], rows[0]])
 })

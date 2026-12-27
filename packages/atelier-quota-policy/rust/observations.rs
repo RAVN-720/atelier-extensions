@@ -88,13 +88,14 @@ mod bridge {
         fn cap_percent() -> f64;
         fn has_account() -> bool;
         fn sprint() -> bool;
+        fn latched() -> bool;
         fn report_account(
             since: f64,
             unreadable: bool,
             release_all: bool,
             release_other: bool,
             eligible: bool,
-            pace: bool,
+            pace: i32,
             low_usage: bool,
             low_remaining: bool,
             surplus: bool,
@@ -117,42 +118,60 @@ mod bridge {
             return;
         }
         let mut pool = Pool::default();
-        let order = if providers > 0 { crate::history::prepare(samples) } else { None };
+        let (order, mut slots) = if providers > 0 {
+            crate::history::prepare(samples).unzip()
+        } else {
+            (None, None)
+        };
         // The host supplies scalar values and consumes reports synchronously.
-        // No borrowed slices or host objects cross the ABI.
+        // The gain callback may borrow numeric positions only for its own prefix.
         unsafe {
             for p in 0..providers {
                 if !select(p) {
                     continue;
                 }
                 let mut account = Account::default();
+                let mut selection = crate::history::Selection::default();
+                let used = weekly_usage();
+                let reset = weekly_reset();
+                let readable = valid(used);
+                let known = readable && has_account();
+                let eligible = known && reset.is_finite() && reset > now;
+                let running = sprint();
+                let pace = eligible && !running;
                 for pos in 0..order.map_or(samples, |rows| rows.len()) {
                     let i = order.map_or(pos, |rows| rows[pos] as usize);
                     let at = sample_time(i);
                     if at <= now {
-                        account.sample(now, at, sample_usage(i), same_account(i));
+                        let usage = sample_usage(i);
+                        let matches = same_account(i);
+                        account.sample(now, at, usage, matches);
+                        if pace && matches && valid(usage) {
+                            selection.add(i, &mut slots, || crate::history::indices(samples));
+                        }
                     }
                 }
-                let used = weekly_usage();
-                let reset = weekly_reset();
-                let readable = valid(used);
                 let active = !readable
                     && account
                         .unreadable
                         .is_some_and(|since| now - since >= HOUR / 2.0);
-                let known = readable && has_account();
-                let eligible = known && reset.is_finite() && reset > now;
                 let remaining = 100.0 - used;
+                let cap = if readable { cap_percent() } else { 0. };
                 if readable {
-                    pool.add(&account, used, cap_percent(), reset, now);
+                    pool.add(&account, used, cap, reset, now);
                 }
+                let verdict = if pace {
+                    crate::wasm::decide(&selection, slots.as_deref(), cap, latched())
+                } else {
+                    -1
+                };
                 report_account(
                     account.unreadable.unwrap_or(f64::NAN),
                     active,
-                    sprint() || active,
+                    running || active,
                     known,
                     eligible,
-                    eligible && !sprint(),
+                    verdict,
                     used < low_usage,
                     remaining < low_remaining,
                     remaining > surplus && reset - now <= lead * HOUR,

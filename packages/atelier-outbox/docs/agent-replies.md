@@ -24,7 +24,7 @@ Commands run as `node "$ATELIER_TASK_HELPER" extension atelier-outbox.agent.<com
 | Field | Value |
 | --- | --- |
 | `key` | One stable key per reply |
-| `service` | Service name, such as `GitHub`, `Asana`, `Slack` or `Google Slides` |
+| `service` | Service name, such as `GitHub`, `Asana`, `Discord`, `Slack` or `Google Slides` |
 | `recipient`, `title` | Short labels for the reviewer |
 | `target` | Link to the exact destination and original thread |
 | `context` | Sending account, latest message ID and what the reviewer needs to know |
@@ -32,9 +32,10 @@ Commands run as `node "$ATELIER_TASK_HELPER" extension atelier-outbox.agent.<com
 | `attachments` | Optional `[{name,mimeType,dataBase64}]`, safe files only |
 | `mode` | `agent` (default) or `direct` |
 
-- Use `agent` for everything `direct` does not cover, including Slack threads and uploads.
-- Reserve `direct` for text comments on a configured GitHub PR or Asana task and for GitHub intake replies.
-- For a GitHub intake reply, use `direct` with the wake’s exact key and target.
+- Use `agent` by default, including for Slack threads and uploads.
+- Use `direct` for text comments on configured GitHub PRs and Asana tasks.
+- Use `direct` for replies to GitHub intake wakes.
+- For GitHub and Discord intake, copy the wake’s exact `key` and `target`.
 - Use Outbox for external messages. Run internal tool operations with their own tools.
 - When finished and verified work outdates a waiting proposal, propose again with the same key and completed wording.
 - For a proposal bound to an intake message, use edits or feedback in 訊息匣 instead.
@@ -46,6 +47,13 @@ Commands run as `node "$ATELIER_TASK_HELPER" extension atelier-outbox.agent.<com
 - Leave sending to the queue or its delivery wake. Send at most one copy.
 - Start proposed actions only after approval, in the delivery wake.
 - When the project, workspace or account does not match, stop and report it. Keep to the original ones.
+
+## Discord
+
+- Set `service` to `Discord` and `mode` to `direct` for text announcements and replies.
+- For a webhook announcement, set `target` to the public channel URL.
+- For a bot reply, set `target` to the original message URL including its message ID.
+- Keep webhook URLs and tokens out of every proposal field.
 
 ## Slack direct messages
 

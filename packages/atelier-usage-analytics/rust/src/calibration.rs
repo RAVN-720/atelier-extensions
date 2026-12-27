@@ -2,6 +2,57 @@ use serde::Serialize;
 use std::cell::RefCell;
 const DAY: f64 = 86_400_000.;
 const K: usize = 8;
+const COMPLETED: usize = 20;
+const ACTIVE: usize = 10;
+
+// The host keeps labels and opaque task identifiers. Only the bounded
+// list of displayed overruns needs numeric detail, regardless of the
+// number of stage records in the source cursor.
+thread_local! {
+    static DETAIL: RefCell<[[f64;4]; COMPLETED + ACTIVE]> = const { RefCell::new([[0.;4]; COMPLETED + ACTIVE]) };
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn record_detail(
+    slot: usize,
+    rework: f64,
+    retry: f64,
+    unknown: f64,
+    cost: f64,
+) -> bool {
+    DETAIL.with_borrow_mut(|rows| {
+        let Some(row) = rows.get_mut(slot) else {
+            return false;
+        };
+        row[0] += rework;
+        row[1] += retry;
+        row[2] += unknown;
+        if cost > row[3] {
+            row[3] = cost;
+            true
+        } else {
+            false
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn details() -> *const f64 {
+    DETAIL.with_borrow(|rows| rows.as_ptr().cast())
+}
+
+#[test]
+fn separate_slots_and_keep_the_first_step_at_a_tie() {
+    assert!(record_detail(0, 2., 3., 4., 5.));
+    assert!(!record_detail(0, 1., 1., 2., 5.));
+    assert!(!record_detail(0, 0., 1., 2., 0.));
+    assert!(record_detail(COMPLETED + ACTIVE - 1, 7., 8., 9., 10.));
+    assert!(!record_detail(COMPLETED + ACTIVE, 1., 1., 1., 1.));
+    DETAIL.with_borrow(|rows| {
+        assert_eq!(rows[0], [3., 5., 8., 5.]);
+        assert_eq!(rows[COMPLETED + ACTIVE - 1], [7., 8., 9., 10.]);
+    })
+}
 
 struct Sample {
     // Arrival order during ingestion, then remapped to stable host locale order.
@@ -158,14 +209,14 @@ fn calibrate(samples: &[Sample], from: f64, to: f64) -> Report {
         };
         let (list, count, limit) = if s.credited.is_nan() {
             r.active_evaluated += 1;
-            (&mut r.active, &mut r.active_overruns, 10)
+            (&mut r.active, &mut r.active_overruns, ACTIVE)
         } else {
             r.evaluated += 1;
             r.actual += s.actual;
             r.expected += p.expected;
             error += (s.actual - p.expected).abs();
             baseline += (s.actual - p.baseline).abs();
-            (&mut r.rows, &mut r.overruns, 20)
+            (&mut r.rows, &mut r.overruns, COMPLETED)
         };
         let excess = s.actual - p.expected;
         if excess <= 0. {

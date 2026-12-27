@@ -70,6 +70,13 @@ export const releaseHostBound = (): boolean => !!bound
 // fixed scratch space. No retained input strings or per-task Wasm instances.
 const policy = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, 'base64'))).exports as unknown as {
   memory: WebAssembly.Memory
+  history_begin(now: number): void
+  history_sample(at: number): number
+  history_finish(): number
+  history_at(index: number): number
+  recovery_required(count: number): number
+  cooldown(current: number, now: number, retry: number, count: number): number
+  retry_delay(previous: number, attempts: number): number
   request_allowed(model: boolean, write: boolean, models: number, remote: number, recent: number, scoped: number, writes: number): number
   lease_flags(same: boolean, until: number, now: number): number
   lease_fold(occupied: number, flags: number, alive: boolean): number
@@ -96,6 +103,16 @@ const policy = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm,
   recovery_ptr(): number
   recovery_len(): number
   recovery_position(active: number, unrouted: number, emitted: number, activeEnd: boolean): number
+}
+export const retryDelay = policy.retry_delay
+// The input is freshly parsed JSON. Finish the entire update before any DB or host callbacks.
+export function circuitWindow(times: unknown, now: number, current: number, retry?: number) {
+  if (!Array.isArray(times)) return null
+  policy.history_begin(now)
+  for (const at of times) if (typeof at !== 'number' || !policy.history_sample(at)) return null
+  const count = policy.history_finish()
+  const failures = Array.from({ length: count }, (_, i) => policy.history_at(i))
+  return { failures, cooldown: policy.cooldown(current, now, retry ?? NaN, count), recovery: !!policy.recovery_required(count) }
 }
 export const recovery = {
   latestNonEnd: policy.latest_non_end, eligibleEnd: policy.eligible_end, earliestArrival: policy.earliest_arrival,

@@ -8,7 +8,7 @@ import { installOwnerMetrics } from './install'
 import { experimentVerdictHost } from '@atelier-main/context-experiment-feature'
 import type { ContextExperiment } from '@atelier-shared/contracts/context-experiments'
 type ExperimentSubject = Pick<ContextExperiment, 'scope' | 'filter' | 'primaryMetric' | 'expectedDirection' | 'minRelativeChange' | 'guardrails' | 'startedAt'>
-const { compareGroups, evaluateGuardrails, evaluatePrimary, inputMoments, judgeRate, primaryResult } = createVerdict(experimentVerdictHost)
+const { evaluateGuardrails, evaluatePrimary, inputMoments, judgeRate, primaryResult } = createVerdict(experimentVerdictHost)
 
 const HOUR = 3_600_000, MIN = 60_000
 const START_DATE = '2026-11-16'
@@ -55,18 +55,34 @@ describe('input metrics', () => {
   })
 
   it('standardizes groups so a runtime mix shift is not an effect, and finds a real drop', () => {
-    const moments = (n: number, mean: number) => ({ n, sum: n * mean, squares: n * (mean * mean + 1_000 ** 2) })
-    const before = new Map([['claude/stage', moments(80, 30_000)], ['codex/stage', moments(20, 18_000)]])
-    const shifted = compareGroups(before, new Map([['claude/stage', moments(20, 30_000)], ['codex/stage', moments(80, 18_000)]]), 'down', 0.05)
+    runs('claude', START - 2 * HOUR, 80, 30_000)
+    runs('codex', START - 2 * HOUR, 20, 18_000)
+    runs('claude', START + MIN, 20, 30_000)
+    runs('codex', START + MIN, 80, 18_000)
+    const shifted = primaryResult(db, subject(), 'first_request_input', null, START + 2 * HOUR)
     expect(shifted).toMatchObject({ improved: false, worsened: false })
     expect(shifted.relativeChange).toBeCloseTo(0, 6)
-    const dropped = compareGroups(before, new Map([['claude/stage', moments(60, 20_000)], ['codex/stage', moments(60, 17_000)]]), 'down', 0.05)
+    db.prepare('DELETE FROM model_requests WHERE at >= ?').run(START)
+    runs('claude', START + MIN, 60, 20_000)
+    runs('codex', START + MIN, 60, 17_000)
+    const dropped = primaryResult(db, subject(), 'first_request_input', null, START + 2 * HOUR)
     expect(dropped.improved).toBe(true)
     expect(dropped.relativeChange!).toBeLessThan(-0.2)
   })
 })
 
 describe('primary by data volume', () => {
+
+  it('counts extended baselines only when the stratum becomes ready', () => {
+    runs('claude', START - 5 * HOUR, 20, 30_000)
+    runs('codex', START - 5 * HOUR, 10, 10_000)
+    runs('claude', START + MIN, 19, 21_000)
+    runs('codex', START + MIN, 30, 11_000)
+    const read = () => primaryResult(db, subject(), 'first_request_input', START - HOUR, START + 3 * HOUR)
+    expect(read()).toMatchObject({ settled: false, readyShare: 0, baselineContaminated: false, before: null })
+    run('stage', 'claude', START + HOUR, 21_000)
+    expect(read()).toMatchObject({ settled: true, readyShare: 1, baselineContaminated: true, before: 30_000 })
+  })
 
   it('lets a rare group fall out once the others hold the ready share, and ignores groups with no baseline', () => {
     runs('claude', START - 5 * HOUR, 30, 30_000)

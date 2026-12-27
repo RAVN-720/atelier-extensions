@@ -1180,3 +1180,28 @@ it('rejects an old completion after a newer request finished and a third started
   await last
   expect(row(id).faviconFetchedAt).toBe(300)
 })
+
+it('keeps the restarted loop owned by the installed service until disposal', () => {
+  let dispose = () => {}
+  let installed: { createProjectFaviconService: typeof createProjectFaviconService } | undefined
+  activate({
+    features: { register(_id, value) { installed = value as typeof installed } },
+    onDispose(callback) { dispose = callback }
+  })
+  vi.useFakeTimers()
+  try {
+    const live = installed!.createProjectFaviconService(host)
+    const first = live.startProjectFaviconLoop()
+    first()
+    const second = live.startProjectFaviconLoop()
+    first()
+    expect(live.startProjectFaviconLoop()).toBe(second)
+    expect(vi.getTimerCount()).toBe(2)
+    dispose()
+    expect(vi.getTimerCount()).toBe(0)
+    installed!.createProjectFaviconService(host).startProjectFaviconLoop()
+    expect(vi.getTimerCount()).toBe(0)
+  } finally {
+    vi.useRealTimers()
+  }
+})

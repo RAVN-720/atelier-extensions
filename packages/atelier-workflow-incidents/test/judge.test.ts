@@ -100,6 +100,8 @@ it('checks the candidate index and ask before abstaining on ambiguous incident i
   const decide = vi.fn().mockResolvedValue(valid)
   await expect(judgeIncident(asked, signals, decide)).resolves.toEqual({ verdict: 'workflow', existingId: 'test', ask: valid.ask })
   expect(decide.mock.calls[0][0].questions.existing.criteria.i0.summary).toBe('x'.repeat(599) + '\ud83d …[clipped]')
+  decide.mockResolvedValue({ ...valid, existing: 'i' + '0'.repeat(8192) })
+  await expect(judgeIncident(asked, signals, decide)).resolves.toMatchObject({ existingId: 'test' })
   decide.mockResolvedValue({ ...valid, existing: 'uncertain' })
   await expect(judgeIncident(asked, signals, decide)).resolves.toEqual({ verdict: 'unknown', existingId: undefined, ask: valid.ask })
   decide.mockResolvedValue({ ...valid, existing: 'i1', ask: 'bad' })

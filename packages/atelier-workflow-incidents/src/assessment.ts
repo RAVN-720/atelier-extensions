@@ -175,6 +175,7 @@ type JudgeKernel = {
   eligible(excluded: boolean, ended: number, since: number, explicit: boolean): boolean
   native_since(since: number, native: number): number
   candidate_field_chars(): number
+  candidate_index(length: number, count: number): number
   classify(verdict: number, matched: boolean, uncertain: boolean, fresh: boolean, asked: boolean, validAsk: boolean): number
   request_budget(): number
   skip_units(previous: number, incoming: number, history: boolean): number
@@ -206,18 +207,16 @@ export const JUDGE_TOKEN_BUDGET = kernel.request_budget()
 const CANDIDATE_FIELD_CHARS = kernel.candidate_field_chars()
 // V8 sliced strings can retain the entire backing row across the decision.
 const detach = (text: string) => Buffer.from(text, 'utf16le').toString('utf16le')
-function measure(text: string, budget?: number): number {
+function withText(text: string, read: (length: number) => number): number {
   const previous = active
   active = text
-  try {
-    return budget === undefined ? kernel.estimate_tokens(text.length) : kernel.fit_evidence(text.length, budget)
-  } finally { active = previous }
+  try { return read(text.length) } finally { active = previous }
 }
-export const estimateTokens = (text: string) => measure(text)
+export const estimateTokens = (text: string) => withText(text, kernel.estimate_tokens)
 const clip = (text: string | undefined, chars = CANDIDATE_FIELD_CHARS) => text && text.length > chars ? `${detach(text.slice(0, chars))} …[clipped]` : text
 /** Keeps the start and the end of the evidence (task context and the final outcome) within a token budget. */
 function fitEvidence(evidence: string, tokens: number) {
-  const keep = measure(evidence, tokens)
+  const keep = withText(evidence, length => kernel.fit_evidence(length, tokens))
   if (keep === evidence.length) return evidence
   const cut = (n: number) => `${evidence.slice(0, Math.floor(n / 2))}\n…[evidence clipped to fit the judge request]…\n${evidence.slice(evidence.length - Math.ceil(n / 2))}`
   return detach(cut(keep))
@@ -265,11 +264,11 @@ const verdicts: IncidentVerdict[] = ['environment', 'workflow', 'none', 'unknown
 async function classifyIncident({ asked, ids, payload }: ReturnType<typeof prepareIncident>, decide: WorkflowIncidentHost['decide']) {
   const answers = await decide(payload)
   const verdict = verdicts.indexOf(answers.verdict as IncidentVerdict)
-  const index = verdict < 0 ? null : /^i(\d+)$/.exec(answers.existing)
-  const result = kernel.classify(verdict, !!index && Number(index[1]) < ids.length,
+  const index = verdict < 0 ? -1 : withText(String(answers.existing), length => kernel.candidate_index(length, ids.length))
+  const result = kernel.classify(verdict, index >= 0,
     answers.existing === 'uncertain', answers.existing === 'new', asked, asked && Object.hasOwn(ASK_CRITERIA, answers.ask))
   if (result < 0) throw new Error(['Invalid incident verdict', 'Invalid incident match', 'Invalid ask class'][-result - 1])
-  return { verdict: verdicts[result], existingId: index ? ids[Number(index[1])] : undefined,
+  return { verdict: verdicts[result], existingId: index < 0 ? undefined : ids[index],
     ...(asked ? { ask: answers.ask as IncidentAskClass } : {}) }
 }
 

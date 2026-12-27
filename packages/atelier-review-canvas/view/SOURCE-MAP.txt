@@ -14,7 +14,6 @@ src/client/media/MediaSurface.tsx
 src/client/media/focus.ts
 src/client/media/media-gallery.css
 src/client/owners/MentionPicker.tsx
-src/client/owners/OwnerAuthor.tsx
 src/client/owners/mention-pill.tsx
 src/client/owners/useMentionAutocomplete.ts
 src/client/owners/useOwners.ts
@@ -22,7 +21,6 @@ src/client/screens/AgentWorking.tsx
 src/client/screens/MobileConversation.tsx (MobileMarkdown subset)
 src/client/screens/NoteComposer.tsx
 src/client/screens/OutputValue.tsx
-src/client/screens/TestReportNotes.tsx
 src/client/screens/agent-markdown.css
 src/client/screens/agent-working.css
 src/client/screens/canvas/CanvasAgent.tsx
@@ -82,28 +80,18 @@ src/shared/contracts/chat.ts
 src/shared/contracts/interactions.ts
 src/shared/contracts/model-settings.ts
 src/shared/contracts/owners.ts
-src/shared/contracts/projects.ts
 src/shared/contracts/provider-accounts.ts
-src/shared/contracts/stage-brief.ts
-src/shared/contracts/stage-follow-up.ts
-src/shared/contracts/task-plan.ts
 src/shared/contracts/task-recovery.ts
 src/shared/contracts/tasks.ts
 src/shared/contracts/transcripts.ts
 src/shared/contracts/visual.ts
-src/shared/contracts/workflow-execution.ts
-src/shared/contracts/workflows.ts
 src/shared/drawio-xml.ts
-src/shared/environment-incidents.ts
-src/shared/execution-activity.ts
 src/shared/localized-text.ts
 src/shared/owner-mentions.ts
 src/shared/page-blocks.ts
 src/shared/prompt-keys.ts
 src/shared/release-evidence.ts
 src/shared/stage-decision.ts
-src/shared/stage-review-content.ts
+src/shared/stage-review-content.ts (report types only)
 src/shared/task-appearance.ts
 src/shared/validation.ts
-src/shared/workflow-canvas.ts
-src/shared/workflow-names.ts

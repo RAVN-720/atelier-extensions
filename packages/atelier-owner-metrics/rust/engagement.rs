@@ -13,6 +13,9 @@ struct Day {
     gap: f64,
     end: f64,
     sessions: u32,
+    mood_total: f64,
+    mood_count: u32,
+    pending: u32,
     used: [f64; 4],
     total: f64,
 }
@@ -63,6 +66,27 @@ impl Day {
             self.attention += ((at + SLICE).min(self.end) - at).max(0.);
         }
         self.attention
+    }
+
+    fn mood(&mut self, tag: usize, eligible: bool) {
+        if tag == PENDING {
+            self.pending += u32::from(eligible);
+            return;
+        }
+        if tag == EXCLUDED {
+            return;
+        }
+        // Preserve NaN from invalid historical classifications without
+        // treating them as unclassified or displaying a penalty.
+        self.mood_total += MOODS.get(tag).map_or(f64::NAN, |rule| rule.0);
+        self.mood_count += 1;
+    }
+
+    fn mean(&self) -> f64 {
+        if self.mood_count == 0 {
+            return -1.;
+        }
+        ((self.mood_total / f64::from(self.mood_count)) * 100.).round() / 100.
     }
 
     fn deduct(&mut self, bucket: usize, points: f64, limit: f64) -> f64 {
@@ -146,6 +170,40 @@ fn response_thresholds_and_report_clock() {
     }
 }
 
+// Positive, neutral, annoyed and upset. Only the latter two require a preview.
+const MOODS: [(f64, f64); 4] = [(100., 0.), (70., 0.), (30., 5.), (0., 10.)];
+#[no_mangle]
+pub extern "C" fn mood_rule(index: usize, penalty: bool) -> f64 {
+    let (score, amount) = MOODS[index];
+    if penalty {
+        amount
+    } else {
+        score
+    }
+}
+const EXCLUDED: usize = 4;
+const PENDING: usize = 5;
+#[no_mangle]
+pub extern "C" fn mood_entry(tag: usize, attempts: f64) -> i32 {
+    match tag {
+        PENDING if !super::mood::mood_pending(false, attempts) => EXCLUDED as i32,
+        _ if MOODS.get(tag).is_some_and(|rule| rule.1 > 0.) => -1, // keep the label
+        _ => tag as i32,
+    }
+}
+#[no_mangle]
+pub extern "C" fn day_mood(index: usize, eligible: bool) {
+    DAY.with_borrow_mut(|day| day.mood(index, eligible))
+}
+#[no_mangle]
+pub extern "C" fn day_pending() -> u32 {
+    DAY.with_borrow(|day| day.pending)
+}
+#[no_mangle]
+pub extern "C" fn mood_mean() -> f64 {
+    DAY.with_borrow(Day::mean)
+}
+
 #[no_mangle]
 pub extern "C" fn sessions() -> u32 {
     DAY.with_borrow(|day| day.sessions)
@@ -180,6 +238,31 @@ pub extern "C" fn wait_ms(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn moods_are_local_and_only_losses_need_labels() {
+        let mut day = Day::default();
+        day.mood(EXCLUDED, true);
+        day.mood(PENDING, false);
+        day.mood(PENDING, true);
+        assert_eq!(day.pending, 1);
+        assert_eq!(day.mean(), -1.);
+        assert_eq!(mood_entry(PENDING, 3.), EXCLUDED as i32);
+        assert_eq!(mood_entry(PENDING, 2.), PENDING as i32);
+        for tag in 0..4 {
+            assert_eq!(mood_entry(tag, 0.) < 0, tag >= 2);
+        }
+        day.mood(0, true);
+        day.mood(1, true);
+        day.mood(3, false);
+        assert_eq!(day.mean(), 56.67);
+        day.mood(2, true);
+        assert_eq!(day.mean(), 50.);
+        assert_eq!(mood_rule(3, true), 10.);
+        assert_eq!(mood_rule(2, true), 5.);
+        day.mood(6, false);
+        assert!(day.mean().is_nan());
+        assert_eq!(Day::default().mean(), -1.);
+    }
     #[test]
     fn gaps_and_duplicate_times() {
         let mut day = Day::default();

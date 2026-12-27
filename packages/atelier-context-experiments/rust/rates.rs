@@ -51,8 +51,7 @@ pub extern "C" fn rate_value(i: usize) -> f64 {
     RESULT.with_borrow(|r| r[i])
 }
 
-#[no_mangle]
-pub extern "C" fn volume(before: f64, after: f64) -> u32 {
+pub(super) fn volume(before: f64, after: f64) -> u32 {
     if before < RUNS {
         0
     } else if after >= RUNS {
@@ -61,8 +60,7 @@ pub extern "C" fn volume(before: f64, after: f64) -> u32 {
         1
     }
 }
-#[no_mangle]
-pub extern "C" fn settled(ready: f64, eligible: f64) -> bool {
+pub(super) fn settled(ready: f64, eligible: f64) -> bool {
     ready > 0. && ready / eligible >= SHARE
 }
 

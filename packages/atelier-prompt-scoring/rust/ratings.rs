@@ -189,3 +189,85 @@ fn score_boundaries() {
         [50., 100., 100., 100., 100., 69., 1.]
     );
 }
+
+// Corpus values follow PROMPT_DIMENSIONS, unlike the workflow score card.
+// Preserve accumulation order: reordering can change ties at half points.
+const CORPUS_WEIGHTS: [f64; 5] = [WEIGHTS[2], WEIGHTS[0], WEIGHTS[4], WEIGHTS[3], WEIGHTS[1]];
+
+#[no_mangle]
+pub extern "C" fn corpus_dimension(
+    slot: usize,
+    measurement: f64,
+    complete: bool,
+    known: bool,
+    answered: bool,
+    previous: f64,
+) -> f64 {
+    let value = match slot {
+        0 => 100. - 3. * measurement,
+        1 => 100. - 10. * measurement,
+        2 => 100. - measurement,
+        3 => measurement,
+        4 => 100. - 4. * measurement,
+        _ => return f64::NAN,
+    }
+    .round()
+    .clamp(0., 100.);
+    if complete || slot == 2 {
+        return value;
+    }
+    if !answered && !previous.is_nan() {
+        return previous;
+    }
+    // Incomplete searches may discover additional contradictions. Never
+    // improve the previous score until every pair has been checked.
+    if slot == 1 {
+        if !previous.is_nan() {
+            return previous.min(value);
+        }
+        return if value < 100. { value } else { f64::NAN };
+    }
+    if known || slot == 3 {
+        value
+    } else {
+        f64::NAN
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn corpus_total(
+    duplicates: f64,
+    conflicts: f64,
+    length: f64,
+    clarity: f64,
+    layers: f64,
+) -> f64 {
+    let mut weighted = 0.;
+    let mut total = 0.;
+    for (value, weight) in [duplicates, conflicts, length, clarity, layers]
+        .into_iter()
+        .zip(CORPUS_WEIGHTS)
+    {
+        if !value.is_nan() {
+            weighted += value * weight;
+            total += weight;
+        }
+    }
+    if total == 0. {
+        return f64::NAN;
+    }
+    (weighted / total).round().clamp(0., 100.)
+}
+
+#[test]
+fn incomplete_corpus() {
+    let absent = f64::NAN;
+    assert!(corpus_dimension(1, 0., false, true, true, absent).is_nan());
+    assert_eq!(corpus_dimension(1, 1., false, false, true, 72.), 72.);
+    assert_eq!(corpus_dimension(1, 4., false, false, true, 72.), 60.);
+    assert_eq!(corpus_dimension(1, 4., false, false, false, 72.), 72.);
+    assert_eq!(corpus_dimension(3, 62., false, false, false, absent), 62.);
+    assert_eq!(corpus_dimension(2, 135., true, false, false, absent), 0.);
+    assert_eq!(corpus_total(absent, absent, 82., 70., absent), 76.);
+    assert!(corpus_total(absent, absent, absent, absent, absent).is_nan());
+}

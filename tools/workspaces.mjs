@@ -8,9 +8,10 @@ import { join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { REPO_ROOT, workspaceDirs } from './stage-dist.mjs'
 
-export function runScript(script, { root = REPO_ROOT, run = (dir) => execFileSync('npm', ['run', script], { cwd: dir, stdio: 'inherit' }) } = {}) {
+export function runScript(script, { root = REPO_ROOT, selected, run = (dir) => execFileSync('npm', ['run', script], { cwd: dir, stdio: 'inherit' }) } = {}) {
   const ran = []
   for (const dir of workspaceDirs(root)) {
+    if (selected && !selected.has(relative(root, dir))) continue
     if (!existsSync(join(dir, 'package.json'))) continue
     const scripts = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).scripts ?? {}
     if (!scripts[script]) continue

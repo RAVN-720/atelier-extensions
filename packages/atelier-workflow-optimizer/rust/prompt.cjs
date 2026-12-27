@@ -376,7 +376,47 @@ function findingLinks(sentences, issues) {
   return links
 }
 const automaticRewrite = (table, count) => (idle ??= guest()).automatic_rewrite(table, count)
+// Reuse only the guest. No prompt or sentence array may survive a call.
+let windowGuest
+function createWindowGuest() {
+  const state = {}
+  state.api = guest({
+    unit(row, i) {
+      if (row === 0) return state.before[i].start
+      const range = state.after[i]
+      return row === 1 ? range.start : row === 2 ? range.end : state.next.charCodeAt(range.end - 1)
+    },
+    equal(i, j) {
+      const a = state.before[i], b = state.after[j]
+      if (a.end - a.start !== b.end - b.start) return false
+      for (let k = 0; k < a.end - a.start; k++) {
+        if (state.base.charCodeAt(a.start + k) !== state.next.charCodeAt(b.start + k)) return false
+      }
+      return true
+    }
+  })
+  return state
+}
+function inspectWindow(next, base, start, end, most) {
+  const after = promptSentences(next)
+  const before = base === null ? null : promptSentences(base)
+  const state = windowGuest ??= createWindowGuest()
+  const api = state.api
+  state.before = before
+  state.after = after
+  state.base = base
+  state.next = next
+  try {
+    return before === null ? api.sentence_count(after.length)
+      : !!api.fits_window(before.length, after.length, start, end, Math.min(most, after.length))
+  } finally {
+    state.before = state.after = state.base = state.next = null
+  }
+}
+const sentenceCount = text => inspectWindow(text, null)
+const fitsWindow = (base, next, start, end, most) => inspectWindow(next, base, start, end, most)
 module.exports = {
+  fitsWindow, sentenceCount,
   automaticRewrite, findingLinks,
   marked, columns, sameLinks, planGuide,
   ...reader.editor, proposal, limits, sentenceTexts, sentenceSpan, spansOverlap, layoutKernel, readPositions,

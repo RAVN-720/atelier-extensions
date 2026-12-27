@@ -14,18 +14,23 @@ import type {
 
 type VerdictKernel = {
   baseline_days(): number
+  baseline_sample(first: boolean, value: number): void
+  baseline_sum(squares: boolean): number
   record_rate(key: number, day: number, n: number, d: number): void
   pool_rate(key: number, clean: number): number
   rate_value(index: number): number
-  volume(before: number, after: number): number
-  settled(ready: number, eligible: number): boolean
+  include(before: number, after: number, extended: boolean): number
+  share(): number
+  extended(): boolean
+  complete(): boolean
+  change(): number
   standard_errors(): number
   min_events(): number
   min_runs(): number
   ready_share(): number
   sd(n: number, sum: number, squares: number): number
   reset(): void
-  add(total: number, n: number, sum: number, squares: number, m: number, treated: number, treatedSquares: number): void
+  add(n: number, sum: number, squares: number, m: number, treated: number, treatedSquares: number): void
   before(): number
   after(): number
   error(): number
@@ -87,12 +92,11 @@ type ExperimentSubject = Pick<ContextExperiment, 'scope' | 'filter' | 'primaryMe
 
 // ─── Primary ─────────────────────────────────────────────────────────────────
 
-interface Moments { n: number; sum: number; squares: number }
+interface Moments { n: number; sum: number; squares: number; contaminated?: boolean }
 const side = (m: Moments | undefined): ExperimentMeanSide => {
   if (!m || !m.n) return { n: 0, mean: null, sd: null }
   return { n: m.n, mean: m.sum / m.n, sd: policy.sd(m.n, m.sum, m.squares) }
 }
-const momentsOf = (values: number[]): Moments => ({ n: values.length, sum: values.reduce((a, b) => a + b, 0), squares: values.reduce((a, b) => a + b * b, 0) })
 
 /** (stratum, at, value) rows of one input metric in [from, to). first_request_input: the first
  * depth-0 request of each run (stage record, or chat turn), skipping runs begun before `from`;
@@ -125,34 +129,9 @@ function inputMoments(db: Database.Database, scope: ExperimentScope, filter: Con
   return out
 }
 
-function latestValues(db: Database.Database, exp: ExperimentSubject, metric: ExperimentPrimaryMetric, stratum: string, from: number, to: number, limit: number): number[] {
+function latestValues(db: Database.Database, exp: ExperimentSubject, metric: ExperimentPrimaryMetric, stratum: string, from: number, to: number, limit: number): Array<{ value: number }> {
   const q = valuesSql(exp.scope, exp.filter, metric, from, to)
-  return (db.prepare(`SELECT value FROM (${q.sql}) WHERE stratum = ? ORDER BY at DESC LIMIT ?`).all(...q.params, stratum, limit) as Array<{ value: number }>).map(row => row.value)
-}
-
-/** Stratified comparison of the given groups, means standardized to their pooled run mix so a
- * shift between runtimes or kinds does not read as an effect. */
-function compareGroups(before: Map<string, Moments>, after: Map<string, Moments>, direction: 'down' | 'up', minRelativeChange: number) {
-  let total = 0, matched = false
-  for (const [key, b] of before) {
-    const a = after.get(key)
-    if (!a) continue
-    total += b.n + a.n
-    matched = true
-  }
-  if (!matched) return { before: null, after: null, relativeChange: null, standardError: null, improved: false, worsened: false }
-  // This synchronous pass calls no host hooks. A controller owns its accumulator.
-  policy.reset()
-  for (const [key, b] of before) {
-    const a = after.get(key)
-    if (a) policy.add(total, b.n, b.sum, b.squares, a.n, a.sum, a.squares)
-  }
-  const base = policy.before(), treated = policy.after()
-  const decision = policy.decision(Number(direction === 'down'), minRelativeChange)
-  return {
-    before: base, after: treated, relativeChange: base ? (treated - base) / base : null,
-    standardError: policy.error(), improved: decision === 1, worsened: decision === -1
-  }
+  return db.prepare(`SELECT value FROM (${q.sql}) WHERE stratum = ? ORDER BY at DESC LIMIT ?`).all(...q.params, stratum, limit) as Array<{ value: number }>
 }
 
 /** One metric, counted by runs. Baseline = [baselineFrom, start); a group short there takes its
@@ -167,30 +146,36 @@ function primaryResult(db: Database.Database, exp: ExperimentSubject, metric: Ex
   const after = inputMoments(db, exp.scope, exp.filter, metric, start, now)
   const min = EXPERIMENT_RULES.minRuns
   const strata: ExperimentStratum[] = []
-  let eligible = 0, readyRuns = 0, baselineContaminated = false
-  const readyBefore = new Map<string, Moments>(), readyAfter = new Map<string, Moments>()
-  for (const key of [...after.keys()].sort()) {
-    let b = before.get(key), contaminated = false
-    if ((b?.n ?? 0) < min && from > floor) {
-      const values = latestValues(db, exp, metric, key, floor, start, min)
-      if (values.length > (b?.n ?? 0)) { b = momentsOf(values); contaminated = true }
+  const keys = [...after.keys()].sort()
+  // Finish all database reads before resetting the synchronous accumulator.
+  if (from > floor) for (const key of keys) {
+    const n = before.get(key)?.n ?? 0
+    if (n >= min) continue
+    const values = latestValues(db, exp, metric, key, floor, start, min)
+    if (values.length > n) {
+      for (let i = 0; i < values.length; i++) policy.baseline_sample(i === 0, values[i].value)
+      before.set(key, { n: values.length, sum: policy.baseline_sum(false), squares: policy.baseline_sum(true), contaminated: true })
     }
-    const a = after.get(key)!
-    const volume = policy.volume(b?.n ?? 0, a.n)
-    const noBaseline = volume === 0, ready = volume === 2
-    if (!noBaseline) eligible += a.n
-    if (ready) {
-      readyBefore.set(key, b!)
-      readyAfter.set(key, a)
-      readyRuns += a.n
-      baselineContaminated ||= contaminated
-    }
-    strata.push({ key, before: side(b), after: side(a), ready, noBaseline, contaminated })
   }
+  policy.reset()
+  for (const key of keys) {
+    const b = before.get(key), a = after.get(key)!, contaminated = !!b?.contaminated
+    const volume = policy.include(b?.n ?? 0, a.n, contaminated)
+    strata.push({ key, before: side(b), after: side(a), ready: volume === 2, noBaseline: volume === 0, contaminated })
+  }
+  // Preserve the original pooled-weight order without duplicate maps.
+  for (const { key, ready } of strata) if (ready) {
+    const b = before.get(key)!, a = after.get(key)!
+    policy.add(b.n, b.sum, b.squares, a.n, a.sum, a.squares)
+  }
+  const share = policy.share(), change = policy.change()
+  const decision = policy.decision(Number(exp.expectedDirection === 'down'), exp.minRelativeChange)
   return {
-    metric, strata, minRuns: min, readyShare: eligible ? readyRuns / eligible : null,
-    settled: !!policy.settled(readyRuns, eligible), baselineContaminated,
-    ...compareGroups(readyBefore, readyAfter, exp.expectedDirection, exp.minRelativeChange)
+    metric, strata, minRuns: min, readyShare: Number.isNaN(share) ? null : share,
+    settled: !!policy.complete(), baselineContaminated: !!policy.extended(),
+    before: share > 0 ? policy.before() : null, after: share > 0 ? policy.after() : null,
+    relativeChange: Number.isNaN(change) ? null : change, standardError: share > 0 ? policy.error() : null,
+    improved: decision === 1, worsened: decision === -1
   }
 }
 
@@ -288,5 +273,5 @@ function describe(g: ExperimentGuardrailResult): string {
   return `${g.key} ${num(g.before.rate, 3)} (${g.before.numerator}/${g.before.denominator}) -> ${num(g.after.rate, 3)} (${g.after.numerator}/${g.after.denominator})`
 }
 
-return { EXPERIMENT_RULES, SCOPE_KINDS, DEFAULT_GUARDRAILS, inputMoments, compareGroups, primaryResult, evaluatePrimary, judgeRate, evaluateGuardrails, describe }
+return { EXPERIMENT_RULES, SCOPE_KINDS, DEFAULT_GUARDRAILS, inputMoments, primaryResult, evaluatePrimary, judgeRate, evaluateGuardrails, describe }
 }

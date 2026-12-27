@@ -154,7 +154,7 @@ function NotionMark(props) {
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true" {...props}>
     <rect x="3.5" y="3.5" width="17" height="17" rx="2.5"/><path d="M8.5 16.5v-9l7 9v-9"/></svg>
 }
-const marks = { slack: Slack, github: Github, asana: AsanaMark, slides: Presentation, notion: NotionMark, other: MessageSquare }
+const marks = { discord: MessageSquare, slack: Slack, github: Github, asana: AsanaMark, slides: Presentation, notion: NotionMark, other: MessageSquare }
 const requestSources = {
   'atelier-slack-triage': 'slack', 'atelier-github-pr': 'github', 'atelier-asana-sync': 'asana',
   'atelier-notion-sync': 'notion', 'atelier-linear-tools': 'linear', 'atelier-google-calendar': 'calendar', 'atelier-slides-sync': 'slides'
@@ -759,7 +759,7 @@ function Connections({ close }) {
   }
   const free = place => !data.connections.some(a => a.projectId === projectId && a.service === place.service && a.workspace === place.workspace)
   const workspaces = data?.workspaces.filter(w => w.projectId === projectId && free({ ...w, service: 'Slack' })) || []
-  const services = !projectId ? [] : [...['GitHub', 'Asana'].filter(name => free({ service: name })), ...(workspaces.length ? ['Slack'] : [])]
+  const services = !projectId ? [] : [...['GitHub', 'Asana', 'Discord Webhook', 'Discord Bot'].filter(name => free({ service: name })), ...(workspaces.length ? ['Slack'] : [])]
   const slack = service === 'Slack'
   return <Modal label={uiText("直接送出設定")} close={() => { if (!busy) close() }}>
     <div className="connections">
@@ -778,7 +778,9 @@ function Connections({ close }) {
           {slack && <label>{uiText("Slack 工作區")}<select value={domain} disabled={busy} onChange={e => setDomain(e.target.value)}>
             <option value="" disabled>{uiText("選擇工作區")}</option>
             {workspaces.map(w => <option key={w.workspace} value={w.workspace}>{w.workspace}</option>)}</select></label>}
-          {projectId && !data.workspaces.some(w => w.projectId === projectId) && <small>{uiText("專案收到第一則 Slack 私訊草稿後，才能連接原工作區。")}</small>}
+          {projectId && !service.startsWith('Discord ') && !data.workspaces.some(w => w.projectId === projectId) && <small>{uiText("專案收到第一則 Slack 私訊草稿後，才能連接原工作區。")}</small>}
+          {service.startsWith('Discord ') && data.discord?.filter(item => !item.projectId || item.projectId === projectId).map(item => <Button key={item.id} variant="primary" disabled={busy}
+            onClick={() => connect({ projectId, service, credential: item.id })}>{uiText('使用 ') + credentialLabel(item)}</Button>)}
           {service === 'GitHub' && data.github?.map(item => <Button key={item.id} variant="primary" disabled={busy}
             onClick={() => connect({ projectId, service, credential: item.id })}>{uiText('使用 ') + (item.account || credentialLabel(item))}</Button>)}
           <CredentialButton variant={service === 'GitHub' && data.github?.length ? undefined : 'primary'} title={uiText('選擇 ') + service + uiText(' 權杖')} disabled={busy || !service || (slack && !domain)} onError={warn}

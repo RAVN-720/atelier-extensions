@@ -219,7 +219,8 @@ function activateWorkspace(context, providers) {
     }))
     // GitHub accounts the GitHub package shared can be chosen without picking a vault item.
     const github = ws.credentials ? accounts.shared('atelier-github-pr').map(item => ({...item,account:accounts.link(item.id)?.account ?? null})) : []
-    return {projects:offered, workspaces, github, connections:[
+    const discord = ws.credentials ? accounts.shared('atelier-discord') : []
+    return {projects:offered, workspaces, github, discord, connections:[
       ...picked.map(a => ({projectId:a.projectId,service:a.service,workspace:a.workspace,userId:a.userId,credential:accounts.describe(a),account:a.oauth ? accounts.link(a.credential)?.account ?? null : null})),
       ...saved.filter(Boolean)]}
   })
