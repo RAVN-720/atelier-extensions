@@ -227,48 +227,112 @@ it.each([
   ['before the next poll', 'in_progress', 0],
   ['after two polls during quota wait', 'waiting_account', 0],
   ['only with completion', 'done', 0],
-  ['after automatic retention', 'done', 3e9]
+  ['after automatic retention', 'done', 3e9],
+  ['during a zero-byte pass', 'start-in-prune', 0],
+  ['during a pass that frees space', 'start-in-prune', 3e9],
+  ['before restart in the middle of a pass', 'restart-in-prune', 3e9],
+  ['during recovery of an earlier pass', 'start-on-recovery', 0],
+  ['with completion inside a pass', 'done-in-prune', 0],
+  ['with completion and independent retention', 'done-in-prune', 3e9],
+  ['with completion before interruption', 'stop-on-done', 3e9],
+  ['with completion before queue failure and restart', 'retry-report', 0]
 ] as const)('measures the worker without local turns when dispatch arrives %s', async (_, delivery, retention) => {
-  const monitor = () => createDiskCleanupService(hostAgentDiskCleanupHost, 'win32').createMonitor(deps())
-  tick = monitor()
-  await tick()
-  const id = open().taskId!
-  // Free space moved from 70 to 80 GB before dispatch. Only the later 2 GB count.
-  now += DISK_POLL_MS; used = 92; await tick()
-  const chatStartedAt = now + 1
-  if (delivery === 'in_progress') await syncHostDiskCleanup({ tasks: [{ id, status: delivery, chatStartedAt }] })
-  now += DISK_POLL_MS; used = 91.9; await tick()
-  now += PRUNE_INTERVAL_MS; used = 91.8
-  if (retention) prune.mockImplementationOnce(async () => {
-    used -= retention / 1e10
-    return { freedBytes: retention, deleted: 1, skipped: {} }
-  })
-  await tick()
-  if (delivery === 'waiting_account') {
-    const chatWait = { since: now, accounts: [], resumeAt: null }
-    await syncHostDiskCleanup({ tasks: [{ id, status: delivery, chatStartedAt, chatWait }] })
+  let writable = delivery !== 'retry-report'
+  const host: DiskCleanupHost = { ...hostAgentDiskCleanupHost,
+    reportRemoteClosure: row => writable && hostAgentDiskCleanupHost.reportRemoteClosure!(row) }
+  const monitor = () => {
+    const service = createDiskCleanupService(host, 'win32')
+    return { ...service, check: service.createMonitor(deps()) }
   }
-  migrateDiskCleanup(sql())
-  tick = monitor()
-  now += DISK_POLL_MS
-  await Promise.all([tick(), tick()])
-  if (delivery !== 'done') await syncHostDiskCleanup({ tasks: [{ id, status: 'in_progress' }] })
-  expect(sql().prepare('SELECT COUNT(*) FROM chat_turns').pluck().get()).toBe(0)
-  const service = createDiskCleanupService(hostAgentDiskCleanupHost, 'win32')
-  const feature = vi.spyOn(features, 'diskCleanupFeature').mockReturnValue({
-    migrate: migrateDiskCleanup, createService: () => ({ ...service, check: service.createMonitor(deps()) })
-  })
+  let service = monitor()
+  const feature = vi.spyOn(features, 'diskCleanupFeature')
+  function install() {
+    feature.mockReturnValue({ migrate: migrateDiskCleanup, createService: () => service })
+    tick = service.check
+  }
+  function restart() {
+    service.stop()
+    migrateDiskCleanup(sql())
+    service = monitor()
+    install()
+  }
   try {
+    install()
+    await tick()
+    const id = open().taskId!
+    if (delivery === 'start-on-recovery') {
+      now += PRUNE_INTERVAL_MS
+      prune.mockImplementationOnce(async () => {
+        used = 92.7
+        service.stop()
+        return { ...completed, freedBytes: 3e9 }
+      })
+      await tick()
+      restart()
+    }
+    const startInPrune = delivery === 'start-in-prune' || delivery === 'restart-in-prune' || delivery === 'start-on-recovery'
+    const doneInPrune = delivery === 'done-in-prune' || delivery === 'stop-on-done' || delivery === 'retry-report'
+    // Free space moved from 70 to 80 GB before dispatch. Only the later 2 GB count.
+    now += startInPrune ? PRUNE_INTERVAL_MS : DISK_POLL_MS
+    used = 92
+    const chatStartedAt = now + 1
     const done = { id, status: 'done', ...(delivery === 'done' ? { chatStartedAt } : {}) }
-    await syncHostDiskCleanup({ tasks: [done] })
+    const start = { id, status: 'in_progress', chatStartedAt }
+    if (startInPrune) prune.mockImplementationOnce(async () => {
+      now++
+      await syncHostDiskCleanup({ tasks: [start] })
+      used -= retention / 1e10
+      if (delivery === 'restart-in-prune') service.stop()
+      return { ...completed, freedBytes: retention }
+    })
+    await tick()
+    if (delivery === 'restart-in-prune') restart()
+    if (delivery === 'in_progress' || doneInPrune) await syncHostDiskCleanup({ tasks: [start] })
+    const separateGain = startInPrune ? retention / 1e10 : 0
+    now += DISK_POLL_MS; used = 91.9 - separateGain; await tick()
+    now += PRUNE_INTERVAL_MS; used = 91.8 - separateGain
+    if (doneInPrune) {
+      used = 91.9
+      prune.mockImplementationOnce(async () => {
+        now++
+        used = 91.8 - retention / 1e10
+        await syncHostDiskCleanup({ tasks: [done] })
+        if (delivery === 'stop-on-done') service.stop()
+        return { ...completed, freedBytes: retention }
+      })
+    } else if (retention && !startInPrune) prune.mockImplementationOnce(async () => {
+      used -= retention / 1e10
+      return { ...completed, freedBytes: retention }
+    })
+    await tick()
+    if (delivery === 'waiting_account') {
+      const chatWait = { since: now, accounts: [], resumeAt: null }
+      await syncHostDiskCleanup({ tasks: [{ id, status: delivery, chatStartedAt, chatWait }] })
+    }
+    const reports = join(directory, 'reports')
+    const closes = () => fs.readdirSync(reports).map(file => JSON.parse(fs.readFileSync(join(reports, file), 'utf8')).payload)
+      .filter(row => row.taskId === id && row.op === 'close')
+    if (doneInPrune) expect(closes()).toHaveLength(delivery === 'done-in-prune' ? 1 : 0)
+    if (!writable) {
+      expect(taskRuns()[0]).toMatchObject({ status: 'closed', freedBytes: 2e9 })
+      used = 94 // Retry must use the original closing measurement.
+      writable = true
+    }
+    restart()
+    now += DISK_POLL_MS
+    await Promise.all([tick(), tick()])
+    if (doneInPrune) expect(closes()).toHaveLength(1)
+    else if (delivery !== 'done') await syncHostDiskCleanup({ tasks: [{ id, status: 'in_progress' }] })
+    expect(sql().prepare('SELECT COUNT(*) FROM chat_turns').pluck().get()).toBe(0)
+    await Promise.all([syncHostDiskCleanup({ tasks: [done] }), syncHostDiskCleanup({ tasks: [done] })])
+    restart()
+    await tick()
     await syncHostDiskCleanup({ tasks: [done] })
     expect(taskRuns()).toMatchObject([{ taskId: id, status: 'closed', freedBytes: 2e9, outcome: 'nothing_freed' }])
     expect(status().records.filter(row => row.kind === 'notice' && row.outcome === 'nothing_freed')).toHaveLength(1)
-    const reports = join(directory, 'reports')
-    const closes = fs.readdirSync(reports).map(file => JSON.parse(fs.readFileSync(join(reports, file), 'utf8')).payload)
-      .filter(row => row.taskId === id && row.op === 'close')
-    expect(closes).toHaveLength(1)
-    expect(closes[0].summary).toContain('淨增加 1.86 GiB')
+    expect(notify.mock.calls.filter(([row]) => row.outcome === 'nothing_freed')).toHaveLength(1)
+    expect(closes()).toHaveLength(1)
+    expect(closes()[0].summary).toContain('淨增加 1.86 GiB')
   } finally { feature.mockRestore() }
 })
 it('notifies once on nothing freed across monitor restarts, hides it while disabled, and rearms on dip plus cooldown', async () => {

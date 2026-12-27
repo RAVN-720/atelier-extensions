@@ -22,6 +22,10 @@ CREATE TABLE IF NOT EXISTS disk_cleanup_baseline_changes (
   sampled_at INTEGER NOT NULL,
   delta_bytes INTEGER NOT NULL
 );
+-- Only unsent worker results. The referenced closed run holds the immutable measurement.
+CREATE TABLE IF NOT EXISTS disk_cleanup_pending_closures (
+  run_id TEXT PRIMARY KEY REFERENCES disk_cleanup_runs(id) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS disk_cleanup_state (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   enabled INTEGER NOT NULL DEFAULT 0,
