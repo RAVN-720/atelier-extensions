@@ -1,5 +1,5 @@
 import type { PromptDraft, PromptSpan } from '../../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
-import { promptSentences, type PromptSentence, type TextEdit, type TextRange } from './prompt-text'
+import { promptSentences, type PromptSentence } from './prompt-text'
 
 /**
  * Spans a person selects, and the sentences a free edit changed. Pure: the
@@ -8,7 +8,7 @@ import { promptSentences, type PromptSentence, type TextEdit, type TextRange } f
 
 const squash = (text: string) => text.replace(/\s+/g, '')
 /** The sentences of a text as they read. */
-export const sentenceTexts = (text: string): string[] => promptSentences(text).map(({ start, end }) => text.slice(start, end))
+const sentenceTexts = (text: string): string[] => promptSentences(text).map(({ start, end }) => text.slice(start, end))
 
 /** What a span selects of the given sentences, as its quote is written; null when it does not fit them. */
 export function spanQuote(sentences: ReadonlyArray<string | null>, span: Pick<PromptSpan, 'from' | 'to'>): string | null {
@@ -41,12 +41,6 @@ export function sentenceSpan(text: string, first: number, last = first): PromptS
 export const wholeSentences = (sentences: ReadonlyArray<string | null>, span: PromptSpan): boolean =>
   span.from.offset === 0 && span.to.offset === (sentences[span.to.sentence]?.length ?? -1)
 
-/** Where an original-language span lies in the text. */
-export function spanRange(text: string, span: Pick<PromptSpan, 'from' | 'to'>): TextRange | null {
-  const sentences = promptSentences(text), first = sentences[span.from.sentence], last = sentences[span.to.sentence]
-  return first && last ? { start: first.start + span.from.offset, end: last.start + span.to.offset } : null
-}
-
 const before = (a: PromptSpan['from'], b: PromptSpan['from']) => a.sentence < b.sentence || (a.sentence === b.sentence && a.offset < b.offset)
 /** Two decisions meet when their words do; across languages, when they share a sentence. */
 export function spansOverlap(a: PromptSpan | null, b: PromptSpan | null): boolean {
@@ -59,30 +53,71 @@ export function spansOverlap(a: PromptSpan | null, b: PromptSpan | null): boolea
 const MAX_CELLS = 1_100_000
 /** Pairs of equal sentences, in order on both sides; a sentence of `a` may also read as its alias. */
 type Alias = ReadonlyArray<string | null> | ((index: number, other: string) => boolean)
-function matches(a: readonly string[], b: readonly string[], alias: Alias = []): Array<[number, number]> {
-  // Numbers, so a long table compares no text.
-  const ids = new Map<string, number>(), id = (text: string | null | undefined) => { if (text == null) return -1; if (!ids.has(text)) ids.set(text, ids.size); return ids.get(text)! }
-  const left = Int32Array.from(a, id), other = Int32Array.from(a, (_, index) => typeof alias === 'function' ? -1 : id(alias[index])), right = Int32Array.from(b, id)
-  const equal = typeof alias === 'function' ? (i: number, j: number) => alias(i, b[j]) : (i: number, j: number) => left[i] === right[j] || other[i] === right[j]
+function matches(a: readonly string[], b: readonly string[], alias: Alias, emit: (a: number, b: number) => void) {
+  const custom = typeof alias === 'function'
+  let equal = custom ? (i: number, j: number) => alias(i, b[j]) : (i: number, j: number) => a[i] === b[j] || alias[i] === b[j]
   let head = 0, tail = 0
-  while (head < a.length && head < b.length && equal(head, head)) head++
+  while (head < a.length && head < b.length && equal(head, head)) { emit(head, head); head++ }
   while (tail < a.length - head && tail < b.length - head && equal(a.length - 1 - tail, b.length - 1 - tail)) tail++
-  const out: Array<[number, number]> = Array.from({ length: head }, (_, i) => [i, i])
-  const rows = a.length - head - tail, columns = b.length - head - tail, there = new Set(right.subarray(head, head + columns))
-  if (rows && columns && rows * columns <= MAX_CELLS && (typeof alias === 'function' || a.some((_, i) => i >= head && i < head + rows && (there.has(left[i]) || there.has(other[i]))))) {
-    const table = Array.from({ length: rows + 1 }, () => new Uint16Array(columns + 1))
-    for (let i = rows - 1; i >= 0; i--) {
-      const row = table[i], below = table[i + 1]
-      for (let j = columns - 1; j >= 0; j--) row[j] = equal(head + i, head + j) ? below[j + 1] + 1 : Math.max(below[j], row[j + 1])
+  const rows = a.length - head - tail, columns = b.length - head - tail
+  if (rows && columns && rows * columns <= MAX_CELLS) {
+    // Intern the shorter middle only. Avoid rescanning long common prefixes
+    // inside the comparison loop and skip disjoint edits altogether.
+    let overlap = custom
+    if (!custom) {
+      const ids = new Map<string, number>()
+      const intern = (value: string | null | undefined, insert: boolean) => {
+        if (value == null) return 0
+        const id = ids.get(value)
+        if (id !== undefined) { if (!insert) overlap = true; return id }
+        if (!insert) return -1
+        ids.set(value, ids.size + 1)
+        return ids.size
+      }
+      // At most two IDs per row of the shorter side, bounded by 2 * sqrt(MAX_CELLS).
+      const left = new Int16Array(rows), other = new Int16Array(rows), right = new Int16Array(columns)
+      const leftFirst = rows <= columns
+      const indexRight = () => { for (let j = 0; j < columns; j++) right[j] = intern(b[head + j], !leftFirst) }
+      if (!leftFirst) indexRight()
+      for (let i = 0; i < rows; i++) {
+        left[i] = intern(a[head + i], leftFirst)
+        other[i] = intern(alias[head + i], leftFirst)
+      }
+      if (leftFirst) indexRight()
+      equal = (i, j) => left[i - head] === right[j - head] || other[i - head] === right[j - head]
     }
-    for (let i = 0, j = 0; i < rows && j < columns;) {
-      if (equal(head + i, head + j)) { out.push([head + i, head + j]); i++; j++ }
-      else if (table[i + 1][j] >= table[i][j + 1]) i++
-      else j++
+    if (overlap) trace(rows, columns, head, custom, equal, emit)
+  }
+  for (let k = tail; k > 0; k--) emit(a.length - k, b.length - k)
+}
+
+function trace(rows: number, columns: number, head: number, custom: boolean, equal: (i: number, j: number) => boolean, emit: (a: number, b: number) => void) {
+  // Match rust/prompt.rs using one score row and a direction bit per cell.
+  // Preserve callback order, including reconstruction on tied scores.
+  const down = new Uint8Array(Math.ceil(rows * columns / 8))
+  const transpose = !custom && columns > rows
+  const height = transpose ? columns : rows, width = transpose ? rows : columns
+  const scores = new Uint16Array(width + 1)
+  for (let y = height - 1; y >= 0; y--) {
+    let diagonal = 0
+    for (let x = width - 1; x >= 0; x--) {
+      const i = transpose ? x : y, j = transpose ? y : x, prior = scores[x]
+      if (equal(head + i, head + j)) scores[x] = diagonal + 1
+      else {
+        const left = transpose ? scores[x + 1] : prior, right = transpose ? prior : scores[x + 1]
+        const bit = i * columns + j
+        if (left >= right) down[bit >>> 3] |= 1 << (bit & 7)
+        scores[x] = Math.max(left, right)
+      }
+      diagonal = prior
     }
   }
-  for (let k = tail; k > 0; k--) out.push([a.length - k, b.length - k])
-  return out
+  for (let i = 0, j = 0; i < rows && j < columns;) {
+    const bit = i * columns + j
+    if (equal(head + i, head + j)) { emit(head + i, head + j); i++; j++ }
+    else if (down[bit >>> 3] & (1 << (bit & 7))) i++
+    else j++
+  }
 }
 
 export interface SentencePairing {
@@ -95,15 +130,16 @@ export interface SentencePairing {
 export function pairSentences(base: readonly string[], next: readonly string[], alias: Alias = []): SentencePairing {
   const toNew: SentencePairing['toNew'] = base.map(() => null), added: number[] = []
   let i = 0, j = 0
-  for (const [a, b] of [...matches(base, next, alias), [base.length, next.length] as [number, number]]) {
+  const visit = (a: number, b: number) => {
     // A removed sentence next to an unrelated new one still reads as changed: the person put one where the other was.
     for (; i < a && j < b; i++, j++) toNew[i] = { index: j, same: false }
     for (; j < b; j++) added.push(j)
-    i = a
     if (a < base.length) toNew[a] = { index: b, same: true }
     i = a + 1
     j = b + 1
   }
+  matches(base, next, alias, visit)
+  visit(base.length, next.length)
   return { toNew, added }
 }
 
@@ -138,34 +174,4 @@ export function renderTranslation(text: string, sentences: ReadonlyArray<string 
     at = range.end
   })
   return out + text.slice(at)
-}
-
-/**
- * The smallest ordered edits that turn one text into the other, cut at sentences:
- * everything between two kept sentences that differs is one edit.
- */
-export function diffText(base: string, next: string): TextEdit[] {
-  const a = promptSentences(base), b = promptSentences(next)
-  const pairs = matches(a.map(s => base.slice(s.start, s.end)), b.map(s => next.slice(s.start, s.end)))
-  const edits: TextEdit[] = []
-  let from = 0, to = 0
-  const hunk = (end: number, newEnd: number) => {
-    let start = from, newStart = to, stop = end, newStop = newEnd
-    while (start < stop && newStart < newStop && base[start] === next[newStart]) { start++; newStart++ }
-    while (stop > start && newStop > newStart && base[stop - 1] === next[newStop - 1]) { stop--; newStop-- }
-    if (stop > start || newStop > newStart) {
-      // Cut at sentences, so the edit of a sentence is that sentence.
-      const first = a.find(s => s.start < start && start <= s.end && s.start >= from), last = a.find(s => s.start <= stop && stop < s.end && s.end <= end)
-      if (first) { newStart -= start - first.start; start = first.start }
-      if (last && last.start < stop) { newStop += last.end - stop; stop = last.end }
-      edits.push({ start, end: stop, text: next.slice(newStart, newStop) })
-    }
-  }
-  for (const [i, j] of pairs) {
-    hunk(a[i].start, b[j].start)
-    from = a[i].end
-    to = b[j].end
-  }
-  hunk(base.length, next.length)
-  return edits
 }

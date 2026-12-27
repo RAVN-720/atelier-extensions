@@ -1,4 +1,5 @@
 import * as serverReader from '../rust/prompt.cjs'
+import { pairSentences as pairInView } from '../view/shared/prompt-spans'
 import * as viewReader from '../view/shared/prompt-text'
 import { expect, it } from 'vitest'
 import type { PromptDecision, PromptIssue, PromptMoveTarget } from '../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
@@ -358,4 +359,19 @@ it('orders active edits by UTF-16 offset and keeps replacement whitespace for ad
   expect(serverReader.composeParts(source, parts, new Set(['off']))).toBe('😀甲　乙')
   expect(serverReader.composeParts(' !! ', parts, new Set(parts.map(p => p.op)))).toBe(' !! ')
   expect(serverReader.composeParts('😀ab', [parts[2]], new Set())).toBeNull()
+})
+
+it('keeps browser pairing aligned with Rust across aliases, ties and the comparison cutoff', () => {
+  for (const [rows, columns] of [[8, 3], [3, 8], [17, 17], [1000, 1100], [1000, 1101]]) {
+    const base = Array.from({ length: rows }, (_, i) => i % 3 ? 'same' : '甲')
+    const next = Array.from({ length: columns }, (_, i) => i % 2 ? 'same' : '乙')
+    next[0] = 'start'
+    next[next.length - 1] = 'end'
+    const aliases = base.map((value, i) => value === '甲' && i % 2 ? '乙' : null)
+    expect(pairInView(base, next, aliases)).toEqual(pairSentences(base, next, aliases))
+    if (rows < 100) {
+      const custom = (i: number, text: string) => base[i] === text || aliases[i] === text
+      expect(pairInView(base, next, custom)).toEqual(pairSentences(base, next, custom))
+    }
+  }
 })

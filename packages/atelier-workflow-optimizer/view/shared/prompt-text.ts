@@ -121,10 +121,6 @@ function readPrompt(text: string, onLine?: (line: PromptLine) => void, onHidden?
   return out
 }
 
-/** The sentence a range belongs to: the one it equals, or the only one that holds it. */
-export const sentenceAt = (sentences: readonly PromptSentence[], range: TextRange): PromptSentence | null =>
-  sentences.find(sentence => sentence.start <= range.start && range.end <= sentence.end) ?? null
-
 /**
  * What goes away with a sentence: a bullet, row or quote takes its whole line,
  * a sentence of a paragraph takes the space that separated it.
@@ -174,23 +170,6 @@ export function orderEdits<T extends TextEdit>(text: string, edits: readonly T[]
   return out
 }
 
-export function applyEdits(text: string, edits: readonly TextEdit[]): string {
-  let out = '', at = 0
-  for (const edit of edits) {
-    if (edit.start < at || edit.end < edit.start || edit.end > text.length) throw new Error('Edits must be ordered, inside the text and not overlap')
-    out += text.slice(at, edit.start) + edit.text
-    at = edit.end
-  }
-  return out + text.slice(at)
-}
-
-/** A rule at the end of a prompt: the form its last line uses, or a bullet. */
-export const appendSentence = (text: string, sentence: string): string => appendSentences(text, [sentence])
-export function appendSentences(text: string, sentences: readonly string[]): string {
-  const base = text.trimEnd(), added = sentences.map(sentence => `- ${sentence.trimEnd()}`).join('\n')
-  return !sentences.length ? text : base ? `${base}\n${added}` : added
-}
-
 /**
  * The same sentence in another version of the text: by its exact words and which
  * occurrence of them it was. Null when it is gone.
@@ -209,14 +188,6 @@ export function withoutFinalPunctuation(text: string, sentence: TextRange): Text
   let end = sentence.end
   while (end > sentence.start + 1 && /[。．.!?！？；;：:…]/.test(text[end - 1])) end--
   return { start: sentence.start, end }
-}
-
-/** One line that says what a skill is for: its front matter description, else its first sentence. */
-export function skillSummary(text: string): string {
-  const described = frontMatter(text)?.body.match(/^description:\s*(.+)$/m)?.[1]?.trim().replace(/^(['"])([\s\S]*)\1$/, '$2')
-  const [first] = promptSentences(text)
-  const line = (described || (first ? text.slice(first.start, first.end) : '')).replace(/\s+/g, ' ')
-  return line.length > 200 ? `${line.slice(0, 199)}…` : line
 }
 
 /** The language a prompt is written in, as far as its letters tell. */
