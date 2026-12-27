@@ -6,7 +6,7 @@ import { SHARP } from '../../../../../renderer/components/scene/icons'
 import type { WorkflowPageMessages } from '../messages'
 import type { Choice } from './document'
 import type { Clash, PromptState, PromptStore, Unsent, Why } from './store'
-import { promptSentences } from '../../../../../shared/prompt-text'
+import { promptSentences } from '../../../../../shared/prompt-spans'
 
 /** On screen for this long, in a window that is looked at, is seen. */
 const SEEN = 2000

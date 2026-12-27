@@ -1,7 +1,11 @@
 import type { PromptIssue, PromptSpan, PromptMoveTarget } from '../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
 import type { PlanResult } from '../src/workflow-prompt-plan'
-import type { HiddenRegion, PromptLine, PromptSentence, TextEdit, TextRange } from '../view/shared/prompt-text'
-export type { PromptLine, PromptSentence } from '../view/shared/prompt-text'
+import type { PromptSentence, TextRange } from '../view/shared/prompt-spans'
+export type { PromptSentence } from '../view/shared/prompt-spans'
+export interface TextEdit extends TextRange { text: string }
+export interface PromptLine extends TextRange { kind: 'heading' | 'header'; lineStart: number; lineEnd: number }
+export interface HiddenRegion extends TextRange { kind: 'frontmatter' | 'code' | 'comment' }
+
 
 export interface ProposalControls {
   breathe(): Promise<void>

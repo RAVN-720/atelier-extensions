@@ -1,0 +1,210 @@
+{
+  "structures": [
+    {
+      "promptLocale": "zh-Hant",
+      "hiddenRegions": [
+        {
+          "kind": "frontmatter",
+          "start": 0,
+          "end": 19
+        },
+        {
+          "kind": "comment",
+          "start": 92,
+          "end": 107
+        },
+        {
+          "kind": "code",
+          "start": 108,
+          "end": 128
+        },
+        {
+          "kind": "comment",
+          "start": 133,
+          "end": 141
+        }
+      ],
+      "hiddenLines": [
+        "name: Test",
+        "note",
+        "line 1"
+      ],
+      "frontMatter": {
+        "end": 19,
+        "body": "name: Test"
+      },
+      "promptLines": [
+        {
+          "kind": "heading",
+          "start": 21,
+          "end": 26,
+          "lineStart": 19,
+          "lineEnd": 26
+        },
+        {
+          "kind": "header",
+          "start": 27,
+          "end": 36,
+          "lineStart": 27,
+          "lineEnd": 36
+        }
+      ]
+    },
+    {
+      "promptLocale": "zh-Hant",
+      "hiddenRegions": [
+        {
+          "kind": "comment",
+          "start": 33093,
+          "end": 33108
+        },
+        {
+          "kind": "code",
+          "start": 33109,
+          "end": 33129
+        },
+        {
+          "kind": "comment",
+          "start": 33134,
+          "end": 33142
+        }
+      ],
+      "hiddenLines": [
+        "note",
+        "line 1"
+      ],
+      "frontMatter": null,
+      "promptLines": [
+        {
+          "kind": "heading",
+          "start": 33022,
+          "end": 33027,
+          "lineStart": 33020,
+          "lineEnd": 33027
+        },
+        {
+          "kind": "header",
+          "start": 33028,
+          "end": 33037,
+          "lineStart": 33028,
+          "lineEnd": 33037
+        }
+      ]
+    },
+    {
+      "promptLocale": null,
+      "hiddenRegions": [],
+      "hiddenLines": [],
+      "frontMatter": null,
+      "promptLines": []
+    },
+    {
+      "promptLocale": null,
+      "hiddenRegions": [],
+      "hiddenLines": [],
+      "frontMatter": null,
+      "promptLines": []
+    },
+    {
+      "promptLocale": "en",
+      "hiddenRegions": [
+        {
+          "kind": "code",
+          "start": 3,
+          "end": 11
+        }
+      ],
+      "hiddenLines": [
+        "code"
+      ],
+      "frontMatter": null,
+      "promptLines": []
+    }
+  ],
+  "ranges": [
+    {
+      "rebase": {
+        "start": 9,
+        "end": 12
+      },
+      "removal": {
+        "start": 0,
+        "end": 3
+      },
+      "trimmed": {
+        "start": 0,
+        "end": 2
+      }
+    },
+    {
+      "rebase": {
+        "start": 12,
+        "end": 16
+      },
+      "removal": {
+        "start": 3,
+        "end": 7
+      },
+      "trimmed": {
+        "start": 3,
+        "end": 6
+      }
+    },
+    {
+      "rebase": {
+        "start": 16,
+        "end": 20
+      },
+      "removal": {
+        "start": 7,
+        "end": 11
+      },
+      "trimmed": {
+        "start": 7,
+        "end": 10
+      }
+    },
+    {
+      "rebase": {
+        "start": 24,
+        "end": 28
+      },
+      "removal": {
+        "start": 13,
+        "end": 21
+      },
+      "trimmed": {
+        "start": 15,
+        "end": 18
+      }
+    },
+    {
+      "rebase": {
+        "start": 32,
+        "end": 37
+      },
+      "removal": {
+        "start": 20,
+        "end": 28
+      },
+      "trimmed": {
+        "start": 23,
+        "end": 27
+      }
+    }
+  ],
+  "ordered": [
+    {
+      "start": 3,
+      "end": 7,
+      "text": "",
+      "tag": "first"
+    },
+    {
+      "start": 7,
+      "end": 9,
+      "text": "",
+      "tag": "later"
+    }
+  ]
+}
