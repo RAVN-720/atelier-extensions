@@ -208,6 +208,14 @@ describe('sub-project grouping', () => {
     expect('subProjectId' in byId.get('雜項')!).toBe(false)
   })
 
+  it('places missing-parent and self-linked nodes before unreachable cycles, visiting each group once', () => {
+    const input = [node('a', { parentId: 'b' }), node('b', { parentId: 'a' }),
+      node('c', { parentId: 'absent' }), node('d', { parentId: 'd' })]
+    const groups = groupBySubProject(input.map(({ id }) => ({ subProjectId: id })), input, 'p')
+    expect(groups.map(group => [group.node?.id, group.total])).toEqual([['c', 1], ['d', 1], ['a', 2]])
+    expect(groups[2].children[0].node?.id).toBe('b')
+  })
+
   it('orders groups as the tree, 未分組 last with tasks on unknown nodes, and leaves out empty nodes', () => {
     const groups = groupBySubProject(built, nodes, 'p')
     expect(groups.map(group => [group.node?.id ?? null, ids(group.tasks), group.children.map(child => child.node!.id), group.total]))
@@ -280,4 +288,10 @@ it('summarizes a wide group once while retaining original task order and all sta
   expect(lanes[0]).toMatchObject({ count: 8192, done: 4096, blocked: 0,
     mix: [{ status: 'done', count: 4096 }, { status: 'active', count: 4096 }] })
   expect(lanes[2]).toMatchObject({ kind: 'done', count: 4096 })
+})
+
+it('measures a wide history without spreading every endpoint into a call', () => {
+  const [entry] = buildTimeline({ projects: [project('p')], tasks: [task('one')], items: [], now: NOW })
+  const expected = chartRange([entry], NOW)
+  expect(chartRange([{ ...entry, tasks: Array(150_000).fill(entry.tasks[0]) }], NOW)).toEqual(expected)
 })

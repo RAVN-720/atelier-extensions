@@ -209,35 +209,36 @@ export function buildTimeline({ projects, tasks, items, now }: { projects: Proje
   for (const task of tasks) if (task.status !== 'canceled') byId.set(task.id, task)
   const itemOf = new Map<string, OverlayTaskItem>()
   for (const item of items) itemOf.set(item.id, item)
-  const shaped = new Map<string, TimelineTask & { parentId: string | null }>()
+  const shaped = new Map<string, TimelineTask>()
   for (const task of byId.values()) {
     if (!task.projectId) continue
     const item = itemOf.get(task.id)
     const progress = taskProgress(task, item)
     const status = taskStatus(task, item)
     // A live run keeps showing as moving; anything else that waits for a start time is 排定.
-    const heldUntil = status === 'active' || status === 'idle' ? (item?.running ? null : startHeldUntil(task, id => byId.get(id), now)) : null
+    const heldUntil = rules[status].schedulable ? (item?.running ? null : startHeldUntil(task, id => byId.get(id), now)) : null
     shaped.set(task.id, {
       ...(heldUntil != null ? { heldUntil } : {}),
       ...(typeof task.subProjectId === 'string' && task.subProjectId ? { subProjectId: task.subProjectId } : {}),
       id: task.id, projectId: task.projectId, title: task.title, status: heldUntil != null ? 'scheduled' : status, progress,
       ...taskSpan(task, progress, now), unread: Boolean(item?.needsAttention && !item.attentionSuppressed),
-      sortOrder: task.sortOrder, updatedAt: task.updatedAt, children: [], parentId: task.parentTaskId ?? null
+      sortOrder: task.sortOrder, updatedAt: task.updatedAt, children: []
     })
   }
-  const roots: Array<TimelineTask & { parentId: string | null }> = []
+  const roots: TimelineTask[] = []
   for (const task of shaped.values()) {
-    const parent = task.parentId ? shaped.get(task.parentId) : undefined
+    const parentId = byId.get(task.id)!.parentTaskId
+    const parent = parentId && shaped.get(parentId)
     if (parent && parent.projectId === task.projectId) parent.children.push(task)
     else roots.push(task)
   }
   // Inherit the parent group on descent. Aggregate each child's final span
   // on the way back, without allocating arrays or spreading wide sibling sets.
   const latest = horizon(now)
-  const settle = (task: TimelineTask & { parentId?: string | null }, from?: string) => {
+  const settle = (task: TimelineTask, from?: string) => {
     if (!task.subProjectId && from) task.subProjectId = from
     const total = task.children.length
-    task.minor = !task.parentId && !total && rules[task.status].minor
+    task.minor = !byId.get(task.id)!.parentTaskId && !total && rules[task.status].minor
     if (!total) return
     let done = 0, progress = 0
     for (const child of task.children) {
@@ -258,15 +259,15 @@ export function buildTimeline({ projects, tasks, items, now }: { projects: Proje
     else byProject.set(root.projectId, [root])
   }
   return projects.filter(project => !isMatter(project)).map(project => {
-    const own = (byProject.get(project.id) ?? []).map(strip)
+    const own = byProject.get(project.id) ?? []
     const major = own.filter(task => !task.minor)
     return { project, tasks: own, progress: mean((major.length ? major : own).map(task => task.progress)) }
   })
 }
 
-const strip = ({ parentId: _parentId, children, ...task }: TimelineTask & { parentId?: string | null }): TimelineTask => ({ ...task, children: children.map(strip) })
 const mean = (values: number[]) => values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0
 
+export const showsPercent = (task: TimelineTask) => rules[task.status].moving
 export const FILTER_OF = filters as Record<TimelineStatus, StatusFilter | null>
 
 /** Work waiting on the user: their turn, or a form to answer. */
@@ -287,9 +288,9 @@ export interface TimelineView {
 
 /** The tasks a view keeps. A parent stays when it or any child matches, and keeps only the children that match; its progress stays the mean of all of them. */
 export function viewTasks(tasks: TimelineTask[], view: TimelineView): TimelineTask[] {
+  const visible = 1 << (Number(!!view.hideDone) | Number(!!view.attention) << 1)
   const keep = (task: TimelineTask) => {
-    if (view.hideDone && task.status === 'done') return false
-    if (view.attention && !needsUser(task)) return false
+    if (!(rules[task.status].visible & visible)) return false
     return !view.statuses.size || (FILTER_OF[task.status] !== null && view.statuses.has(FILTER_OF[task.status]!))
   }
   const visit = (list: TimelineTask[]): TimelineTask[] => list.flatMap(task => {
@@ -418,7 +419,7 @@ export function labelLayout(task: TimelineTask, width: number, { height, font }:
   }
   const lead = 2 + (height - 4) + 6
   const title = textWidth(task.title, font)
-  const pct = task.status === 'active' || task.status === 'paused' ? 8 + textWidth(`${Math.round(task.progress * 100)}%`, font - 1) + 10 : 0
+  const pct = showsPercent(task) ? 8 + textWidth(`${Math.round(task.progress * 100)}%`, font - 1) + 10 : 0
   const need = lead + title + pct + 10
   if (need <= width) return { label: 'inside', reach: width, need }
   if (width < height * 2.5) return { label: 'minimal', reach: width + 6 + title + 4, need: width + 6 + title + 4 }
@@ -441,7 +442,7 @@ export function packRows(tasks: TimelineTask[], expanded: ReadonlySet<string>, x
   /** The label's layout for a bar this wide; without it every label counts as inside. */
   label?: (task: TimelineTask, width: number) => { label: LabelMode; reach: number; need: number }
 }): { pills: PlacedPill[]; dots: PlacedDots[]; rows: number } {
-  const used: Array<Array<[number, number]>> = []
+  const used: Array<Array<[from: number, to: number, left: number]>> = []
   type Placed = Omit<PlacedPill, 'shift'>
   // A block's rows by offset from its top; a parent is known by its offset until the block has a row.
   type Item = ({ kind: 'pill' } & Omit<Placed, 'row' | 'parent'> | { kind: 'dots' } & Omit<PlacedDots, 'row' | 'parent'>) & { parent?: { id: string; left: number; offset: number } }
@@ -471,21 +472,23 @@ export function packRows(tasks: TimelineTask[], expanded: ReadonlySet<string>, x
   for (const task of tasks) {
     const items: Item[] = []
     block(task, x(task.start), items)
-    const from = Math.min(...items.map(item => item.left)), to = Math.max(...items.map(item => item.left + item.reach))
+    let from = Infinity, to = -Infinity
+    for (const item of items) { from = Math.min(from, item.left); to = Math.max(to, item.left + item.reach) }
     let row = 0
     while (!items.every((_, offset) => free(row + offset, from, to))) row++
     items.forEach(({ kind, parent, ...item }, offset) => {
-      ;(used[row + offset] ??= []).push([from, to])
+      ;(used[row + offset] ??= []).push([from, to, item.left])
       const tree = parent && { id: parent.id, left: parent.left, row: row + parent.offset }
       if (kind === 'pill') placed.push({ ...item as Omit<Placed, 'row' | 'parent'>, row: row + offset, ...(tree ? { parent: tree } : {}) })
       else dotRows.push({ ...item as Omit<PlacedDots, 'row' | 'parent'>, row: row + offset, parent: tree! })
     })
   }
-  const lefts = [...placed, ...dotRows]
   const pills = placed.map(pill => {
-    const next = Math.min(Infinity, ...lefts.filter(other => other.row === pill.row && other.left > pill.left).map(other => other.left))
+    if (pill.label === 'inside') return { ...pill, shift: Math.max(0, pill.width - pill.need) }
+    let next = Infinity
+    for (const other of used[pill.row]) if (other[2] > pill.left) next = Math.min(next, other[2])
     const room = next - gap - (pill.left + pill.reach)
-    const shift = pill.label === 'inside' ? pill.width - pill.need : Math.min(pill.width - minWidth, pill.reach - pill.need + room)
+    const shift = Math.min(pill.width - minWidth, pill.reach - pill.need + room)
     return { ...pill, shift: Math.max(0, shift) }
   })
   return { pills, dots: dotRows, rows: used.length }
@@ -539,11 +542,18 @@ export function weekStart(time: number): number {
  * two-fifths in.
  */
 export function chartRange(projects: TimelineProject[], now: number, { withMinor = true, minDays = 0 }: { withMinor?: boolean; minDays?: number } = {}): { from: number; to: number } {
-  const all = projects.flatMap(project => flatTasks(project.tasks.filter(task => withMinor || !task.minor)))
   minDays = Math.min(minDays, 5 * 366)
-  const earliest = Math.max(now - 365 * DAY_MS, Math.min(now - 14 * DAY_MS, now - minDays * 0.4 * DAY_MS, ...all.map(task => task.start)))
-  const latest = Math.max(now + 42 * DAY_MS, now + minDays * 0.6 * DAY_MS, ...all.flatMap(task => [task.start, task.end]).filter(time => time <= horizon(now)))
-  return { from: weekStart(earliest), to: weekStart(latest) + 7 * DAY_MS }
+  let earliest = Math.min(now - 14 * DAY_MS, now - minDays * 0.4 * DAY_MS)
+  let latest = Math.max(now + 42 * DAY_MS, now + minDays * 0.6 * DAY_MS)
+  const limit = horizon(now)
+  const visit = (task: TimelineTask) => {
+    earliest = Math.min(earliest, task.start)
+    if (task.start <= limit) latest = Math.max(latest, task.start)
+    if (task.end <= limit) latest = Math.max(latest, task.end)
+    task.children.forEach(visit)
+  }
+  for (const { tasks } of projects) for (const task of tasks) if (withMinor || !task.minor) visit(task)
+  return { from: weekStart(Math.max(now - 365 * DAY_MS, earliest)), to: weekStart(latest) + 7 * DAY_MS }
 }
 
 /*
@@ -562,37 +572,6 @@ const bySubProjectSort = (a: SubProject, b: SubProject) => a.sortOrder - b.sortO
 /** What a node shows: its prefix, else its name (core's segmentLabel). */
 export const subProjectName = (node: Pick<SubProject, 'name' | 'prefix'>) => node.prefix?.trim() || node.name
 
-interface SubProjectTreeNode { node: SubProject; depth: number; children: SubProjectTreeNode[] }
-
-/** One project's nodes as a sorted forest; nodes whose parent is missing sit at the top (core's subProjectForest). */
-function subProjectForest(list: readonly SubProject[], projectId: string): SubProjectTreeNode[] {
-  const own = list.filter(node => node.projectId === projectId)
-  const ids = new Set(own.map(node => node.id))
-  const children = new Map<string | null, SubProject[]>()
-  for (const node of own) {
-    const parent = node.parentId && ids.has(node.parentId) && node.parentId !== node.id ? node.parentId : null
-    const siblings = children.get(parent)
-    if (siblings) siblings.push(node)
-    else children.set(parent, [node])
-  }
-  const seen = new Set<string>()
-  const build = (parent: string | null, depth: number): SubProjectTreeNode[] =>
-    (children.get(parent) ?? []).sort(bySubProjectSort).flatMap(node => {
-      if (seen.has(node.id)) return []
-      seen.add(node.id)
-      return [{ node, depth, children: build(node.id, depth + 1) }]
-    })
-  const forest = build(null, 0)
-  // A cycle in stored data leaves nodes unreached: show them at the top rather than lose them.
-  for (const node of own.filter(node => !seen.has(node.id)).sort(bySubProjectSort)) {
-    if (seen.has(node.id)) continue
-    seen.add(node.id)
-    forest.push({ node, depth: 0, children: build(node.id, 1) })
-  }
-  return forest
-}
-
-
 export interface SubProjectGroup<T> {
   /** null: the project's own tasks (未分組). */
   node: SubProject | null
@@ -610,24 +589,34 @@ export interface SubProjectGroup<T> {
  * empty, as are nodes with no tasks.
  */
 export function groupBySubProject<T extends { subProjectId?: string | null }>(tasks: readonly T[], list: readonly SubProject[], projectId: string): SubProjectGroup<T>[] {
-  const forest = subProjectForest(list, projectId)
-  const known = new Set<string>()
-  for (const node of list) if (node.projectId === projectId) known.add(node.id)
-  const direct = new Map<string | null, T[]>()
-  for (const task of tasks) {
-    const key = task.subProjectId && known.has(task.subProjectId) ? task.subProjectId : null
-    const bucket = direct.get(key)
-    if (bucket) bucket.push(task)
-    else direct.set(key, [task])
+  const nodes = list.filter(node => node.projectId === projectId).sort(bySubProjectSort)
+  const direct = new Map(nodes.map(node => [node.id, [] as T[]]))
+  const children = new Map<string, SubProject[]>(), roots: SubProject[] = [], loose: T[] = []
+  for (const node of nodes) {
+    const parent = node.parentId
+    if (!parent || parent === node.id || !direct.has(parent)) roots.push(node)
+    else if (children.has(parent)) children.get(parent)!.push(node)
+    else children.set(parent, [node])
   }
-  const build = (entries: readonly SubProjectTreeNode[]): SubProjectGroup<T>[] => entries.flatMap(entry => {
-    const children = build(entry.children)
-    const own = direct.get(entry.node.id) ?? []
-    const total = own.length + children.reduce((sum, child) => sum + child.total, 0)
-    return total ? [{ node: entry.node, depth: entry.depth, tasks: own, children, total }] : []
-  })
-  const groups = build(forest)
-  const loose = direct.get(null) ?? []
+  for (const task of tasks) {
+    const bucket = task.subProjectId && direct.get(task.subProjectId)
+    ;(bucket || loose).push(task)
+  }
+  // Build the final groups directly. Visiting roots first keeps descendants
+  // ordered. Any unseen node afterwards belongs to an unreachable cycle.
+  const visit = (node: SubProject, depth: number, into: SubProjectGroup<T>[]): number => {
+    const tasks = direct.get(node.id)
+    if (!tasks) return 0
+    direct.delete(node.id)
+    const nested: SubProjectGroup<T>[] = []
+    let total = tasks.length
+    for (const child of children.get(node.id) ?? []) total += visit(child, depth + 1, nested)
+    if (total) into.push({ node, depth, tasks, children: nested, total })
+    return total
+  }
+  const groups: SubProjectGroup<T>[] = []
+  for (const root of roots) visit(root, 0, groups)
+  if (direct.size) for (const node of nodes) visit(node, 0, groups)
   if (loose.length) groups.push({ node: null, depth: 0, tasks: loose, children: [], total: loose.length })
   return groups
 }
