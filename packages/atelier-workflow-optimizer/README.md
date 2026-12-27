@@ -31,6 +31,8 @@ The server reads prompt structure and language with the shared Rust scanner in
 repository root (Rust 1.91.1, `wasm32-unknown-unknown`), then rebuild both
 prompt scoring and workflow optimizer. The browser view uses its own reader.
 
+The Rust optimizer groups moves by destination, gives explicit decisions priority and checks how many moves fit. It probes combined edits against the original missing-sentence count and keeps a blank in place of a dropped heading only when that rescues sentences. The host retains the actual text and refusal reasons.
+
 The Rust optimizer merges overlapping instruction groups in their original planner order. It works on sentence and decision indices, without receiving prompt text. Run `sh rust/build.sh` after changes to the kernel.
 
 The Rust scanner counts non-overlapping edits across UTF-16 chunks and

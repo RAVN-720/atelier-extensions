@@ -8,13 +8,14 @@ const { promptSentences } = reader.editor
 const moduleBytes = new WebAssembly.Module(Buffer.from(binary.wasm, 'base64'))
 const absent = () => -1
 const none = () => false
-function guest({ equal = none, unit = absent, read = absent, copy = absent, hiddenIndex = absent, hiddenUnit = absent } = {}) {
+const noPlan = { destination: absent, accepts: none, reject: none, hide: none, blank: none, missing: absent, validate: none }
+function guest({ balance = noPlan, equal = none, unit = absent, read = absent, copy = absent, hiddenIndex = absent, hiddenUnit = absent } = {}) {
   let view
   const chars = () => {
     if (view?.buffer !== exports.memory.buffer) view = new Uint16Array(exports.memory.buffer)
     return view
   }
-  const { exports } = new WebAssembly.Instance(moduleBytes, { env: {
+  const { exports } = new WebAssembly.Instance(moduleBytes, { balance, env: {
     equal, unit, hidden_index: hiddenIndex, hidden_unit: hiddenUnit,
     read_units: (row, offset, ptr, size) => read(row, offset, chars(), ptr >>> 1, size),
     copy_pair: (i, j, n, ptr) => copy(i, j, n, chars(), ptr >>> 1)
@@ -445,8 +446,45 @@ function composeParts(source, parts, off) {
   next = (next + source.slice(at)).trim()
   return /[\p{L}\p{N}]/u.test(next) ? next : null
 }
+// Never put this instance in the idle slot. Its callbacks close over
+// the current prompt and may run another plan synchronously.
+function fitMoves(moves, off, refuses, back) {
+  if (!moves.length) return
+  const ids = new Map()
+  let reason
+  const engine = guest({ balance: {
+    ...noPlan,
+    destination(i) {
+      const { op, target } = moves[i]
+      if (off.has(op)) return 0
+      const key = JSON.stringify(target)
+      if (!ids.has(key)) ids.set(key, ids.size + 1)
+      return ids.get(key) * 2 + Number(op.startsWith('auto:'))
+    },
+    accepts(ptr, size) {
+      const rows = new Uint32Array(engine.memory.buffer, ptr, size)
+      const problem = refuses(moves[rows[0]].target, Array.from(rows, i => moves[i].quote))
+      if (problem) reason = problem
+      return !problem
+    },
+    reject(i) { back(moves[i].op, reason) }
+  } })
+  engine.place_moves(moves.length)
+}
+function fitEdits(ops, off, blank, missing, back, validate) {
+  guest({ balance: {
+    ...noPlan, blank: on => blank(!!on), missing, validate,
+    hide(first, hidden) {
+      for (let i = first; i < ops.length; i++) {
+        if (hidden) off.add(ops[i])
+        else off.delete(ops[i])
+      }
+    },
+    reject(i) { back(ops.splice(i, 1)[0]) }
+  } }).fit_edits(ops.length)
+}
 module.exports = {
-  composeParts,
+  fitMoves, fitEdits, composeParts,
   fitsWindow, sentenceCount,
   automaticRewrite, findingLinks,
   marked, columns, sameLinks, planGuide,
