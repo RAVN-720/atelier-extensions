@@ -57,6 +57,7 @@ const policy = require('../dist/rules.js') as {
   catalog(index: number): string[]
   refresh(pixel: boolean, pinned: boolean, hit: boolean, hasSource: boolean, fetched: boolean, vendor: boolean, changed: boolean, age: number): number
   transferLimit(which: number): number
+  bodyEnd(page: boolean, total: number, chunk: number): number
   grow(total: number, previous: number, cap: number): number
   imageLimit: number
   redirectLimit: number
@@ -64,7 +65,7 @@ const policy = require('../dist/rules.js') as {
   hostFlags(host: string): number
   precedes(rank: number, order: number, previous: number, previousOrder: number): number
 }
-export const transfers = Object.freeze({ refresh: policy.refresh, grow: policy.grow, transferLimit: policy.transferLimit })
+export const transfers = Object.freeze({ refresh: policy.refresh, bodyEnd: policy.bodyEnd, grow: policy.grow, transferLimit: policy.transferLimit })
 const KIND_PRIORITY = policy.catalog(2)
 export const VENDOR_ICON_HOSTS = policy.catalog(0)
 export const FAVICON_MIME_TYPES = policy.catalog(1)

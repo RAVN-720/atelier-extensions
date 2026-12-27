@@ -25,6 +25,7 @@ module.exports.imageLimit = address.image_limit()
 module.exports.redirectLimit = address.redirect_limit()
 module.exports.precedes = address.precedes
 module.exports.refresh = address.refresh
+module.exports.bodyEnd = address.body_end
 module.exports.grow = address.grow
 module.exports.transferLimit = address.transfer_limit
 module.exports.hostFlags = host => {
