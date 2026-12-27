@@ -361,7 +361,6 @@ function sameRun(a, b) {
     const pa = (0, exports.reach)(a.scope), pb = (0, exports.reach)(b.scope);
     return !pa || !pb || pa.some(project => pb.includes(project));
 }
-const reachesProject = (scope, project) => { const projects = (0, exports.reach)(scope); return !projects || projects.includes(project ?? exports.NO_PROJECT); };
 /**
  * The blocks each kind of run receives together: one stage bundle per node and project it
  * runs for, one chat bundle per project (and no project), one per owner charter and per
@@ -369,35 +368,63 @@ const reachesProject = (scope, project) => { const projects = (0, exports.reach)
  * node goals) are not loaded into a run as blocks of their own.
  */
 function runBundles(blocks, nodes, projects) {
-    const present = new Set(blocks.map(block => block.id));
-    const guest = getReader(), kinds = ['global_file', 'header', 'core', 'project_rules', 'repo_file'];
-    const eligible = blocks.filter(block => kinds.includes(block.kind));
-    const chat = blocks.filter(block => block.kind === 'chat_rules' && block.reaches.includes('chat') && block.placement !== 'doc').map(block => block.id);
-    const global = blocks.filter(block => block.kind === 'global_file' && block.reaches.includes('subagent') && block.placement !== 'doc').map(block => block.id);
-    const stages = new Map();
-    const base = (kind, project) => {
-        const cached = kind === 'stage' && stages.get(project);
-        if (cached)
-            return cached;
-        const ids = eligible.filter(block => guest.base_block(kinds.indexOf(block.kind), block.placement === 'doc', block.reaches.includes(kind), block.kind === 'project_rules' && project !== null && block.scope.project === project, block.kind === 'repo_file' && reachesProject(block.scope, project))).map(block => block.id);
-        if (kind === 'stage')
-            stages.set(project, ids);
-        return ids;
+    // A corpus owns its index. Never cache an instance that has seen a run.
+    const guest = getReader();
+    reader = undefined;
+    const runs = ['stage', 'chat', 'owner', 'subagent'];
+    const present = new Set(), kinds = ['global_file', 'header', 'core', 'project_rules', 'repo_file', 'chat_rules'];
+    const ids = new Map();
+    const projectId = (name) => {
+        if (name === null)
+            return 1;
+        if (!ids.has(name))
+            ids.set(name, ids.size + 2);
+        return ids.get(name);
     };
-    const bundle = (kind, parts, project, ids) => ({ id: [kind, ...parts, project ?? 'none'].filter(Boolean).join(':'), kind, project, blocks: ids.filter(id => present.has(id)) });
+    for (let i = 0; i < blocks.length; i++) {
+        const block = blocks[i], kind = kinds.indexOf(block.kind);
+        present.add(block.id);
+        if (kind < 0)
+            continue;
+        const mask = +block.reaches.includes('stage') | +block.reaches.includes('chat') << 1
+            | +block.reaches.includes('owner') << 2 | +block.reaches.includes('subagent') << 3;
+        const doc = block.placement === 'doc';
+        const scope = block.kind === 'repo_file' ? (0, exports.reach)(block.scope) : undefined;
+        if (scope) {
+            for (const name of scope) {
+                guest.run_add(i, kind, doc, mask, projectId(name));
+                if (name === exports.NO_PROJECT)
+                    guest.run_add(i, kind, doc, mask, 1);
+            }
+        }
+        else
+            guest.run_add(i, kind, doc, mask, block.kind === 'project_rules' ? projectId(block.scope.project ?? null) : 0);
+    }
     const out = [];
+    const bundle = (kind, parts, project, extra) => {
+        const n = guest.run_load(runs.indexOf(kind), projectId(project));
+        const slots = new Uint32Array(guest.memory.buffer, guest.run_slots(), n);
+        const names = new Array(n);
+        for (let i = 0; i < n; i++)
+            names[i] = blocks[slots[i]].id;
+        for (const id of extra)
+            if (present.has(id))
+                names.push(id);
+        out.push({ id: [kind, ...parts, project ?? 'none'].filter(Boolean).join(':'), kind, project, blocks: names });
+    };
     for (const node of nodes) {
+        const extra = ['system:stage', ...node.notes, `node:${node.node}:goal`, `node:${node.node}:role`];
         for (const p of node.projects ?? [...projects, exports.NO_PROJECT]) {
-            const project = p === exports.NO_PROJECT ? null : p;
-            out.push(bundle('stage', [node.workflow, node.node], project, [...base('stage', project), 'system:stage', ...node.notes, `node:${node.node}:goal`, `node:${node.node}:role`]));
+            bundle('stage', [node.workflow, node.node], p === exports.NO_PROJECT ? null : p, extra);
         }
     }
     for (const project of [...projects, null])
-        out.push(bundle('chat', [], project, [...base('chat', project), ...chat]));
-    for (const charter of blocks.filter(block => block.kind === 'charter'))
-        out.push(bundle('owner', [charter.id], null, [...base('owner', null), ...chat, charter.id]));
-    for (const preamble of blocks.filter(block => block.kind === 'preamble')) {
-        out.push(bundle('subagent', [preamble.id], null, [...global, preamble.id]));
-    }
+        bundle('chat', [], project, []);
+    for (const { kind, id } of blocks)
+        if (kind === 'charter')
+            bundle('owner', [id], null, [id]);
+    for (const { kind, id } of blocks)
+        if (kind === 'preamble')
+            bundle('subagent', [id], null, [id]);
     return out;
 }

@@ -228,8 +228,7 @@ fn largest_deduplicates_overlaps_and_retains_first_tie() {
 // The same policy is shared by calibration and live score runs. Chat rules
 // follow base blocks in both chats and owner runs. A scope never gates a
 // global block. Repo files can have several projects or no restriction.
-#[no_mangle]
-pub extern "C" fn base_block(
+pub(super) fn base_block(
     kind: i32,
     document: bool,
     reaches: bool,
