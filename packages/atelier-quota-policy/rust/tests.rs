@@ -85,11 +85,9 @@ fn unknowns_do_not_clear_an_alarm_but_cap_does() {
 
 #[test]
 fn shared_endpoints_and_empty_hours() {
-    let mut peaks = Vec::new();
-    hourly_peaks(
+    let peaks = hourly_peaks(
         0.,
         [(0., 7), (HOUR, -7), (2. * HOUR, 4), (WINDOW, 9)].into_iter(),
-        |_, peak| peaks.push(peak),
     );
     assert_eq!(peaks, [7, 0, 4]);
 }
@@ -114,13 +112,11 @@ fn sweep_matches_sampling_each_start() {
                 *events.entry(end).or_default() -= 1;
             }
         }
-        let mut samples = Vec::new();
-        hourly_peaks(
+        let samples = hourly_peaks(
             0.,
             events
                 .into_iter()
                 .map(|(t, delta)| (t as f64 * HOUR / 4., delta)),
-            |_, peak| samples.push(peak),
         );
         for hour in 0..3 {
             let expected = (hour * 4..hour * 4 + 4)

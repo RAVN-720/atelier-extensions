@@ -15,8 +15,7 @@ pub extern "C" fn auto_starts_at(reset: f64) -> f64 {
     reset - f64::from(sprint::LEAD_HOURS) * HOUR
 }
 
-#[no_mangle]
-pub extern "C" fn changes_since(alarm: f64) -> f64 {
+fn changes_since(alarm: f64) -> f64 {
     alarm - 24.0 * HOUR
 }
 
@@ -27,8 +26,6 @@ const CLEAR: f64 = 1.5;
 
 #[derive(Debug, PartialEq)]
 struct Reading {
-    at: f64,
-    used: f64,
     recent: f64,
     sustainable: f64,
     ratio: f64,
@@ -68,8 +65,6 @@ fn reading(h: &mut impl History, count: usize, cap: f64) -> Option<Reading> {
     let recent = burn / coverage * HOUR;
     let sustainable = headroom / ((reset - at) / HOUR);
     Some(Reading {
-        at,
-        used,
         recent,
         sustainable,
         ratio: recent / sustainable,
@@ -109,11 +104,10 @@ fn evaluate(h: &mut impl History, count: usize, cap: f64, latched: bool) -> Opti
 fn hourly_peaks(
     from: f64,
     events: impl Iterator<Item = (f64, i32)>,
-    mut publish: impl FnMut(f64, i32),
-) {
+) -> [i32; (WINDOW / HOUR) as usize] {
     let mut events = events.peekable();
     let mut active = 0;
-    for i in 0..(WINDOW / HOUR) as u32 {
+    core::array::from_fn(|i| {
         let hour = from + i as f64 * HOUR;
         while let Some((_, delta)) = events.next_if(|&(at, _)| at <= hour) {
             active += delta;
@@ -123,8 +117,44 @@ fn hourly_peaks(
             active += delta;
             peak = peak.max(active);
         }
-        publish(hour, peak);
+        peak
+    })
+}
+
+// Round a displayed rate to tenths below ten, otherwise whole points.
+// The no_std guest keeps the host's tie rule (toward positive infinity).
+fn display_rate(value: f64) -> f64 {
+    let scale = if value >= 10. { 1. } else { 10. };
+    let amount = value * scale;
+    if !amount.is_finite() || amount.abs() >= 4503599627370496. {
+        return amount / scale;
     }
+    let whole = amount as i64 as f64;
+    let rem = amount - whole;
+    let rounded = if rem >= 0.5 {
+        whole + 1.
+    } else if rem < -0.5 {
+        whole - 1.
+    } else {
+        whole
+    };
+    rounded / scale
+}
+
+#[test]
+fn labels_keep_threshold_and_half_ties() {
+    for (n, expected) in [
+        (9.95, 10.),
+        (10.49, 10.),
+        (10.5, 11.),
+        (0.05, 0.1),
+        (-1.25, -1.2),
+        (-1.26, -1.3),
+    ] {
+        assert_eq!(display_rate(n), expected);
+    }
+    assert_eq!(display_rate(f64::INFINITY), f64::INFINITY);
+    assert!(display_rate(f64::NAN).is_nan());
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -137,9 +167,6 @@ mod wasm {
 
     #[link(wasm_import_module = "env")]
     extern "C" {
-        fn next_event_time() -> f64;
-        fn delta() -> i32;
-        fn publish(hour: f64, peak: i32);
         fn at(i: usize) -> f64;
         fn used(i: usize) -> f64;
         fn has_reset(i: usize) -> bool;
@@ -147,23 +174,6 @@ mod wasm {
         fn prepare(count: usize, first: usize, ptr: *const u32);
         fn gain(i: usize) -> f64;
         fn elapsed(i: usize) -> f64;
-        fn emit(at: f64, used: f64, recent: f64, sustainable: f64, ratio: f64, coverage: f64);
-    }
-    #[no_mangle]
-    pub extern "C" fn peaks(from: f64) {
-        hourly_peaks(
-            from,
-            core::iter::from_fn(|| unsafe {
-                let at = next_event_time();
-                if at.is_nan() {
-                    None
-                } else {
-                    Some((at, delta()))
-                }
-            })
-            .fuse(),
-            |hour, peak| unsafe { publish(hour, peak) },
-        );
     }
     struct Host<'a> {
         first: usize,
@@ -203,36 +213,17 @@ mod wasm {
     pub extern "C" fn window() -> f64 {
         WINDOW
     }
-    #[no_mangle]
-    pub extern "C" fn minimum() -> f64 {
-        MIN_COVERAGE
-    }
-    #[no_mangle]
-    pub extern "C" fn fire() -> f64 {
-        FIRE
-    }
-    #[no_mangle]
-    pub extern "C" fn clear() -> f64 {
-        CLEAR
-    }
     pub fn decide(
         account: &history::Selection,
         slots: Option<&[u32]>,
         cap: f64,
         latched: bool,
-    ) -> i32 {
+    ) -> Option<Verdict> {
         let mut host = Host {
             first: account.first,
             rows: account.rows(slots),
         };
-        match evaluate(&mut host, account.count, cap, latched) {
-            None => -1,
-            Some(Verdict::OverCap) => 2,
-            Some(Verdict::Measured(active, r)) => {
-                unsafe { emit(r.at, r.used, r.recent, r.sustainable, r.ratio, r.coverage) }
-                active as i32
-            }
-        }
+        evaluate(&mut host, account.count, cap, latched)
     }
 }
 

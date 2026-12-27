@@ -123,3 +123,29 @@ test('dense and sparse providers get isolated prefixes across repeated gain call
     } })
   assert.deepEqual(calls, [[0,1,2,3], [0,1,2], [4,6,8,10], [4,6,8], [5,7,9,11], [5,7,9]])
 })
+
+test('streams ordered deltas through the real alarm report and closes at the last boundary', () => {
+  const hour = 3_600_000
+  const peaks = source => quotaPolicy.cause(source).split('\n').find(line => line.startsWith('Concurrent stage runs'))
+    .split('; ').map(label => Number(label.split(' ').at(-1)))
+  const source = host(), prepare = source.db.prepare
+  let closed = 0, fail = false
+  source.db.prepare = sql => sql.includes('SUM(delta) AS delta') ? {
+    *iterate() {
+      try {
+        yield { at: 0, delta: 2 }
+        if (fail) throw new Error('cursor failed')
+        yield { at: hour, delta: -1 }
+        yield { at: 2 * hour + 1, delta: 3 }
+        yield { at: 3 * hour, delta: 10 }
+        throw new Error('read past window')
+      } finally { closed++ }
+    }
+  } : prepare(sql)
+  assert.deepEqual(peaks(source), [2, 1, 4])
+  assert.equal(closed, 1)
+  fail = true
+  assert.throws(() => peaks(source), /cursor failed/)
+  assert.equal(closed, 2)
+  assert.deepEqual(peaks(host()), [0, 0, 0])
+})
