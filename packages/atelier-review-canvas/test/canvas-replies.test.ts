@@ -254,6 +254,8 @@ it('resolves only distinct addresses outside code across disposable and short me
   f.enqueue('canvas', 'short', '@other @OTHER ``` @agent')
   expect(owner).toHaveBeenCalledTimes(3)
   expect(owner).toHaveBeenLastCalledWith('other')
+  f.enqueue('canvas', 'cross', '` @no ```\n @masked ``` @still-no`@yes @YES ` @ok')
+  expect(owner.mock.calls.map(call => call[0])).toEqual(['blue', 'gray', 'other', 'yes', 'ok'])
   expect(f.jobs()).toHaveLength(1)
 })
 

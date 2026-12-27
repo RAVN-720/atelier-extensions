@@ -109,8 +109,7 @@ interface QueueKernel {
   attachment_size(): number
   attachment_input(): number
   attachment_decode(size: number, carry: number): number
-  mention_input(size: number): number
-  mentions(): number
+  mentions(length: number): void
   rest_ms(elapsed: number): number
   sides(before: boolean, beforeShot: boolean, after: boolean, afterShot: boolean): number
   select_images(requests: number, pages: number): void
@@ -129,7 +128,9 @@ interface QueueKernel {
 }
 const compiled = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
 const noImages = { blocks: () => 0, target: () => 0, keep: () => {} }
-export const canvasKernel = (images: WebAssembly.ModuleImports = noImages) => new WebAssembly.Instance(compiled, { images }).exports as unknown as QueueKernel
+const noMessage = { find: () => -1, unit: () => 0, emit: () => {} }
+export const canvasKernel = (images: WebAssembly.ModuleImports = noImages, message: WebAssembly.ModuleImports = noMessage) =>
+  new WebAssembly.Instance(compiled, { images, message }).exports as unknown as QueueKernel
 export const smallKernel = canvasKernel()
 
 export const [jobStateSql, generationSql, siblingsSql, threadsSql] =

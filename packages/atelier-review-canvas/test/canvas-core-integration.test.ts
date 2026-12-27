@@ -440,7 +440,7 @@ it.each([
       const input = JSON.parse(options.prompt)
       const refs = input.imageAttachments.references
       expect(refs.every((ref: { canvasId: string }) => ref.canvasId === f.canvasId)).toBe(true)
-      expect(refs).toContainEqual({ attachment: 1, canvasId: f.canvasId, pageId: page.id, blockId: 'after', revision: resumed ? 2 : 1, kind: 'page-image' })
+      expect(refs).toContainEqual({ attachment: 1, path: options.images![0], canvasId: f.canvasId, pageId: page.id, blockId: 'after', revision: resumed ? 2 : 1, kind: 'page-image' })
       const original = refs.find((ref: { kind: string }) => ref.kind === 'comment-image')
       expect(original).toMatchObject({ canvasId: f.canvasId, pageId: page.id, blockId: 'after', revision: 1, threadId: id, shape,
         messageIds: expect.arrayContaining([`${id}-message`, ...(resumed ? [`${id}-next`] : [])]) })
@@ -452,6 +452,8 @@ it.each([
     })
     await drainCanvasReplies(runner)
     expect(runner).toHaveBeenCalledOnce()
+    // The host catches runner failures. Surface assertions from inside the callback.
+    await runner.mock.results[0].value
   }
   expect(files.every(file => !existsSync(file))).toBe(true)
 })

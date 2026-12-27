@@ -77,7 +77,7 @@ export interface ModelSettingsAccount { id: AccountId; vendor: ProviderVendor; n
 export interface ModelSettingsRow { override: ModelOverride; effective: ModelDecision }
 
 /** Work set apart from the tiers: a stage with its own model, or an owner, small task, conversation or schedule with its own setting. */
-/** Display texts of a stage's workflow and of the stage itself, for the names next to them (`workflow-names.ts`). */
+/** Display texts of a stage's workflow and of the stage itself, for the names next to them. */
 interface StageTexts { nameTexts?: LocaleTexts; stageTexts?: LocaleTexts }
 
 export interface ModelPin extends StageTexts {
