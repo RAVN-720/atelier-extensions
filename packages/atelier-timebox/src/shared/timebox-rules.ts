@@ -6,6 +6,7 @@
 import type { ScheduleRuleEffect, NewItem, ClassSource, FragmentDue, WorkClass, RepeatRule, Weekday } from './contracts/timebox'
 import { dayMask, addDays, isTimeboxDate, weekdayName, weekdayOf } from './timebox-time'
 
+import defaults from './schedule.json'
 import { wasm } from './timebox-wasm.json'
 
 interface CalendarPolicy {
@@ -159,16 +160,7 @@ const settingsErrors = ['',
   '休息要是 5–60 分。'
 ]
 
-export const DEFAULT_TIMEBOX_SETTINGS: TimeboxSettings = Object.freeze({
-  workStart: 9 * 60 + 30,
-  workEnd: 18 * 60 + 30,
-  lunchStart: 12 * 60 + 10,
-  lunchEnd: 13 * 60,
-  bufferMinutes: 10,
-  splitMinutes: 90,
-  restAfterMinutes: 120,
-  restMinutes: 15
-})
+export const DEFAULT_TIMEBOX_SETTINGS: TimeboxSettings = Object.freeze(defaults.settings)
 
 /** Fragments due 「上午前」 must end by this minute of day. */
 export const MORNING_END = 12 * 60
@@ -196,8 +188,7 @@ export function splitFocusMinutes(minutes: number, splitMinutes: number): number
 
 /** Default focus estimate from the task's complexity level (1–5). */
 export function defaultFocusEstimate(complexityLevel: number | null | undefined): number {
-  const byLevel: Record<number, number> = { 1: 30, 2: 45, 3: 60, 4: 90, 5: 120 }
-  return byLevel[Math.round(complexityLevel ?? 0)] ?? 60
+  return defaults.estimates[Math.round(complexityLevel ?? 0) - 1] ?? defaults.item.estimateMinutes
 }
 
 // ─── Fragments ───────────────────────────────────────────────────────────────
@@ -205,7 +196,7 @@ export function defaultFocusEstimate(complexityLevel: number | null | undefined)
 /** What the user does in a fragment; each kind has its own learnable estimate. */
 export type FragmentKind = 'question' | 'review' | 'uat' | 'approval'
 
-export const FRAGMENT_ESTIMATES: Readonly<Record<FragmentKind, number>> = Object.freeze({ question: 5, review: 15, uat: 20, approval: 5 })
+export const FRAGMENT_ESTIMATES: Readonly<Record<FragmentKind, number>> = Object.freeze(defaults.fragments)
 
 /** A human stage's kind from its node name: UAT/驗收/驗證 → uat; review/審查/審核/檢查 → review; else approval. */
 export function humanStageKind(nodeName: string): FragmentKind {
@@ -305,17 +296,16 @@ export function remainingRule(rule: RepeatRule, start: string, date: string): Re
   return { ...rule, ends: { kind: 'after', count: Math.max(1, rule.ends.count - recurrence(3, rule, start, date)) } }
 }
 
-const WEEKDAYS: Weekday[] = [1, 2, 3, 4, 5, 6, 0]
-
 /** 「每天」「每個工作日」「每週一三五」「每 2 週一」「每月 9 日」. */
 export function repeatLabel(rule: RepeatRule): string {
   const every = (unit: string) => rule.interval === 1 ? `每${unit}` : `每 ${rule.interval} ${unit}`
   switch (rule.freq) {
     case 'daily': return rule.interval === 1 ? '每天' : `每 ${rule.interval} 天`
     case 'weekly': {
-      const days = WEEKDAYS.filter(day => rule.weekdays?.includes(day))
-      if (rule.interval === 1 && days.length === 5 && days.every(day => day >= 1 && day <= 5)) return '每個工作日'
-      if (rule.interval === 1 && days.length === 7) return '每天'
+      const mask = dayMask(rule.weekdays ?? [], false)
+      if (rule.interval === 1 && mask === defaults.workWeek) return '每個工作日'
+      if (rule.interval === 1 && mask === defaults.fullWeek) return '每天'
+      const days = defaults.days[mask]
       return `${every('週')}${days.map(weekdayName).join('')}`
     }
     case 'monthly': return `${rule.interval === 1 ? '每月' : `每 ${rule.interval} 個月`} ${rule.monthDay} 日`
@@ -393,9 +383,7 @@ export interface ItemGuess {
 }
 
 /** 60 分、中、今天內、中、自動排、不重複. */
-export const NEW_ITEM_DEFAULTS: Readonly<Omit<NewItem, 'title'>> = Object.freeze({
-  estimateMinutes: 60, priority: 'normal', deadline: { kind: 'today' as const }, complexity: 'medium', fixedStart: null, repeat: null
-})
+export const NEW_ITEM_DEFAULTS = Object.freeze(defaults.item as Omit<NewItem, 'title'>)
 
 export const GUESS_TEXT_MAX = 200
 export const ITEM_TITLE_MAX = 120

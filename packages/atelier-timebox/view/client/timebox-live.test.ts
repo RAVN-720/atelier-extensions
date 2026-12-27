@@ -23,6 +23,14 @@ it('runs the focus countdown forward between reads: focus → 剩 5 分 → 時�
   expect(liveNow(now, now.at + 41 * MINUTE)).toMatchObject({ state: 'overrun', overrunMinutes: 8 })
 })
 
+it('changes countdown phase on the exact millisecond', async () => {
+  const { now } = await read('focus')
+  for (const [elapsed, before, after] of [[28, 'focus', 'headsUp'], [33, 'headsUp', 'timeUp'], [35, 'timeUp', 'overrun']] as const) {
+    const at = now.at + elapsed * MINUTE
+    expect([-1, 0, 1].map(offset => liveNow(now, at + offset).state)).toEqual([before, after, after])
+  }
+})
+
 it('never steps back from what the host said', async () => {
   const { now } = await read('overrun')
   expect(liveNow(now, now.at)).toMatchObject({ state: 'overrun', overrunMinutes: 8 })

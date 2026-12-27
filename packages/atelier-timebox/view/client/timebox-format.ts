@@ -1,7 +1,8 @@
 import viewCatalog from '../../messages.compiled.json'
 import { compiledMessages, getLocale } from '../../../../view-ui/catalog'
 const { msg, t: uiText } = compiledMessages(viewCatalog)
-import type { DayBlock, FocusCandidate, FragmentItem } from '../../src/shared/contracts/timebox'
+import { names, settings } from '../../src/shared/schedule.json'
+import type { DayBlock, FocusCandidate } from '../../src/shared/contracts/timebox'
 
 /** Wording and time arithmetic for timeboxing. Times of day are minutes from local
  * midnight, instants epoch ms, dates local YYYY-MM-DD (see the contract). */
@@ -9,7 +10,7 @@ import type { DayBlock, FocusCandidate, FragmentItem } from '../../src/shared/co
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
-const WEEKDAYS = ['週日', '週一', '週二', '週三', '週四', '週五', '週六']
+export const WEEKDAY_NAMES = names
 
 const pad = (value: number) => String(value).padStart(2, '0')
 
@@ -71,7 +72,7 @@ function parseDate(date: string): Date {
 export function dateLabel(date: string): string {
   const value = parseDate(date)
   if (getLocale() === 'en') return value.toLocaleDateString('en', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' })
-  return `${value.getUTCMonth() + 1}/${value.getUTCDate()} ${WEEKDAYS[value.getUTCDay()]}`
+  return `${value.getUTCMonth() + 1}/${value.getUTCDate()} ${WEEKDAY_NAMES[value.getUTCDay()]}`
 }
 
 /** 11 月 9 日 */
@@ -84,10 +85,10 @@ export function longDate(date: string): string {
 /** 11 月 9 日（一）: the composer names a day other than today this way. */
 export function dayName(date: string): string {
   if (getLocale() === 'en') return dateLabel(date)
-  return `${longDate(date)}（${WEEKDAYS[parseDate(date).getUTCDay()].slice(1)}）`
+  return `${longDate(date)}（${WEEKDAY_NAMES[parseDate(date).getUTCDay()].slice(1)}）`
 }
 
-export function weekday(date: string): string { return uiText(WEEKDAYS[parseDate(date).getUTCDay()]) }
+export function weekday(date: string): string { return uiText(WEEKDAY_NAMES[parseDate(date).getUTCDay()]) }
 export function dayOfMonth(date: string): number { return parseDate(date).getUTCDate() }
 
 export function shiftDate(date: string, days: number): string {
@@ -121,13 +122,7 @@ export function staleness(waitingSince: number, now: number): Staleness {
   return days >= 3 ? { tone: 'strong', label: msg`擱置 ${days} 天` } : { tone: 'light', label: msg`等你 ${days} 天` }
 }
 
-/** Most stale first. */
-export function byStaleness(fragments: FragmentItem[]): FragmentItem[] {
-  return [...fragments].sort((a, b) => a.waitingSince - b.waitingSince)
-}
-
-/** Focus work over 90 minutes is planned in parts. */
-export const FOCUS_PART_MINUTES = 90
+export const FOCUS_PART_MINUTES = settings.splitMinutes
 export function partCount(estimateMinutes: number): number {
   return Math.max(1, Math.ceil(estimateMinutes / FOCUS_PART_MINUTES))
 }

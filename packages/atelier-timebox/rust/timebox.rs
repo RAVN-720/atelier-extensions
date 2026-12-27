@@ -1,5 +1,6 @@
 //! Minute-based calendar math. Host retains the calendar, clock, ids and labels.
 mod calendar;
+mod countdown;
 mod schema;
 mod procedures;
 mod edit;
@@ -300,15 +301,7 @@ fn now(input: &[f64]) -> Option<Vec<f64>> {
         let left = r[1] - at;
         result[5] = left.max(0.);
         if r[2] == 1. {
-            result[4] = if left > 5. {
-                1.
-            } else if left > 0. {
-                2.
-            } else if left > -2. {
-                3.
-            } else {
-                4.
-            };
+            result[4] = (countdown::phase(left) + 1) as f64;
             if left <= 0. {
                 result[6] = -left + 0.;
             }

@@ -1,15 +1,18 @@
 import type {
-  CalendarOption, CalendarSources, DayBlock, DayBlockKind, DayBlockStatus, DayPlan, DayView, FocusCandidate, FragmentDue, FragmentItem, MovedItem, NewItem,
+  CalendarSources, DayBlock, DayBlockKind, DayBlockStatus, DayPlan, DayView, FocusCandidate, FragmentDue, FragmentItem, MovedItem, NewItem,
   PlanningDraft, RepeatRule, RepeatScope, ReplanChange, ReplanProposal, TimeboxEditResult, TimeboxNow, TimeboxNowState, TimeboxProcedures,
   ScheduleRule, ScheduleRules, UnplacedItem
 } from '../../src/shared/contracts/timebox'
-import { checkScheduleRule, ruleSummary } from '../../src/shared/timebox-time'
-import { SCOPE_REQUIRED, STALE_PROPOSAL, dateWeekday, shortTime } from './timebox-edit'
-import { calendarRange, calendarTime, dateLabel, dayOfMonth, shiftDate } from './timebox-format'
+import { focusCountdown } from './timebox-live'
+import sample from '../test/sample-day.json'
+import defaults from '../../src/shared/schedule.json'
+import { checkScheduleRule, ruleSummary, daysBetween, DAY_MS as DAY, MINUTE_MS as MINUTE } from '../../src/shared/timebox-time'
+import { DEFAULT_FIELDS, SCOPE_REQUIRED, STALE_PROPOSAL, dateWeekday, shortTime } from './timebox-edit'
+import { calendarRange, calendarTime, clock, clockRange as range, dateLabel, dayOfMonth, shiftDate } from './timebox-format'
 
 /** Moments of the canvas sample day (Monday 2026-11-09) the browser preview can show. */
-export type TimeboxScenario = 'planning' | 'free' | 'focus' | 'fragment' | 'headsUp' | 'timeUp' | 'overrun' | 'earlyDone'
-export const TIMEBOX_SCENARIOS: readonly TimeboxScenario[] = ['planning', 'free', 'focus', 'fragment', 'headsUp', 'timeUp', 'overrun', 'earlyDone']
+export type TimeboxScenario = keyof typeof sample.clocks
+export const TIMEBOX_SCENARIOS = Object.keys(sample.clocks) as readonly TimeboxScenario[]
 
 export interface TimeboxMock {
   /** True for any `timebox.*` path. */
@@ -32,49 +35,28 @@ export interface TimeboxMock {
 
 export type GoogleState = CalendarSources['google']
 export const GOOGLE_STATES: readonly GoogleState[] = ['connected', 'needs_reauth', 'disconnected', 'not_configured']
-/** The calendars the user's Google account sees: their own (primary), the work one they subscribe to, and a holiday calendar. */
-const SAMPLE_CALENDARS: readonly CalendarOption[] = [
-  { id: 'sam@example.com', name: 'sam@example.com', color: '#4285f4', primary: true, busyOnly: false, selected: true },
-  { id: 'sam@work.example.com', name: 'sam@work.example.com', color: '#33b679', primary: false, busyOnly: false, selected: false },
-  { id: 'zh-tw.taiwan#holiday@group.v.calendar.google.com', name: '台灣的節慶假日', color: null, primary: false, busyOnly: false, selected: false }
-]
+const { calendars: SAMPLE_CALENDARS, projects: SAMPLE_PROJECTS, clocks: SCENARIO_AT } = sample
 const REAUTH_ERROR = 'Google 授權已過期（測試模式的授權 7 天後失效），請重新連線。'
 const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth?client_id=preview&redirect_uri=http%3A%2F%2F127.0.0.1%3A8765%2F&response_type=code&scope=calendar'
 
-const DATE = '2026-11-09'
-const WORK_START = 570, WORK_END = 1110
-/** Between blocks; a break may follow a block directly. */
-const BUFFER = 10
+const DATE = sample.draft.date
+const [year, month, day] = DATE.split('-').map(Number)
+const { workStart: WORK_START, workEnd: WORK_END, bufferMinutes: BUFFER, splitMinutes: MAX_PART } = defaults.settings
 /** Leftover gaps shorter than this are not shown as 空檔. */
 const MIN_FREE = 20
-/** Focus work longer than this is split into parts. */
-const MAX_PART = 90
-const HEADS_UP_MINUTES = 5
-/** 時間到 lasts this long past the end, then it reads 超時 (as the host does). */
-const TIME_UP_MINUTES = 2
-const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR
 
 const hm = (h: number, m: number) => h * 60 + m
 /** Local instant of a whole minute of the sample day. */
-const msAt = (minute: number) => new Date(2026, 10, 9, 0, minute).getTime()
+const msAt = (minute: number) => new Date(year, month - 1, day, 0, minute).getTime()
 const MIDNIGHT = msAt(0)
 /** Fractional minute of the sample day. */
 const minuteAt = (ms: number) => (ms - MIDNIGHT) / MINUTE
-const clock = (minute: number) => `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`
-const range = (start: number, end: number) => `${clock(start)}–${clock(end)}`
 const byStart = (a: { start: number; end: number }, b: { start: number; end: number }) => a.start - b.start || a.end - b.end
 const uid = () => typeof globalThis.crypto?.randomUUID === 'function'
   ? globalThis.crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
 
-const SCENARIO_AT: Record<TimeboxScenario, number> = {
-  planning: hm(8, 50), free: hm(13, 2), focus: hm(11, 37), fragment: hm(13, 18),
-  headsUp: hm(12, 5), timeUp: hm(12, 10), overrun: hm(12, 18), earlyDone: hm(15, 50)
-}
-/** Scenarios inside the 設計時間盒 UI block, where two fragments arrived and are held. */
-const IN_DESIGN_BLOCK: readonly TimeboxScenario[] = ['focus', 'headsUp', 'timeUp', 'overrun']
-
 const B_MORNING = 'tb-fragments-morning', B_STANDUP = 'tb-standup', B_LUNCH = 'tb-lunch', B_TODAY = 'tb-fragments-today', B_CLIENT = 'tb-client-meeting'
-const C_DESIGN = 'task-timebox-ui', C_FILM = 'task-short-film', C_MIX = 'task-track-mix'
+const [{ id: C_DESIGN }, { id: C_FILM }] = sample.draft.focus
 
 interface Block extends DayBlock {
   /** Closed for today without finishing (「做不完」): no longer current, shown as past. */
@@ -113,8 +95,6 @@ function monthsBetween(from: string, to: string): number {
   const [fy, fm] = from.split('-').map(Number), [ty, tm] = to.split('-').map(Number)
   return (ty - fy) * 12 + (tm - fm)
 }
-const utc = (date: string) => { const [y, m, d] = date.split('-').map(Number); return Date.UTC(y, m - 1, d) }
-const daysBetween = (from: string, to: string) => Math.round((utc(to) - utc(from)) / DAY)
 
 /** Whether a rule starting on `start` falls on `date` (weeks counted from the Sunday of the start's week, as Google does). */
 function ruleHits(rule: RepeatRule, start: string, date: string): boolean {
@@ -238,58 +218,16 @@ function layoutDay(focus: Array<{ id: string; title: string; estimateMinutes: nu
   return { blocks: blocks.sort(byStart), moved }
 }
 
-const SAMPLE_PROJECTS = [{ id: 'shop', name: 'Shop' }, { id: 'atelier', name: 'Atelier' }, { id: 'trip', name: 'Trip' }, { id: 'bookshop', name: '書坊專案' }]
-const SAMPLE_PROJECT_IDS: Record<string, string> = Object.fromEntries(SAMPLE_PROJECTS.map(project => [project.name, project.id]))
-
-function sampleFragments(nowMs: number, held: boolean): FragmentItem[] {
-  const item = (sourceKind: FragmentItem['sourceKind'], sourceId: string, title: string, projectName: string, taskId: string | null, conversationId: string | null,
-    estimateMinutes: number, due: FragmentDue, waitingSince: number): FragmentItem =>
-    ({ id: `${sourceKind}:${sourceId}`, sourceKind, sourceId, title, projectId: SAMPLE_PROJECT_IDS[projectName] ?? null, projectName, taskId, conversationId, estimateMinutes, due, waitingSince, blocking: false })
-  return [
-    item('human-stage', 'stage-shop-report-review', 'Review Shop 報表修正 PR', 'Shop', 'shop-report-fix', null, 10, 'morning', nowMs - 2 * DAY),
-    item('human-stage', 'stage-testflight-uat', 'TestFlight 驗收', 'Atelier', 'atelier-testflight', null, 15, 'morning', nowMs - 5 * HOUR),
-    item('human-stage', 'stage-subtitle-delivery', '確認字幕重構的交付畫面', 'Atelier', 'atelier-subtitle-refactor', null, 10, 'today', nowMs - 4 * DAY),
-    item('interaction', 'ask-owner-weekly-score', 'Owner 週報打分', 'Atelier', null, 'conv-atelier', 10, 'today', nowMs - DAY),
-    item('human-stage', 'stage-bookshop-sa-review', 'Review 書坊 SA 文件', '書坊專案', 'bookshop-sa-doc', null, 10, 'today', nowMs - 12 * HOUR),
-    // Arrived during the 10:40 focus block; held until it ends.
-    ...held ? [
-      item('human-stage', 'stage-timebox-contract-review', 'Review 時間盒合約 PR', 'Atelier', 'atelier-timebox-contract', null, 10, 'today', msAt(hm(11, 5))),
-      item('interaction', 'ask-shop-alert-threshold', '確認 Shop 告警門檻', 'Shop', null, 'conv-shop-alerts', 5, 'today', msAt(hm(11, 22)))
-    ] : []
-  ]
-}
-
-function sampleDraft(fragments: FragmentItem[]): PlanningDraft {
-  const candidate = (id: string, title: string, projectName: string | null, reason: string, classSource: FocusCandidate['classSource'], estimateMinutes: number): FocusCandidate =>
-    ({ id, taskId: id, title, projectName, reason, classSource, estimateMinutes, selected: true, estimateNote: null })
-  return {
-    date: DATE, workStart: WORK_START, workEnd: WORK_END, freeMinutes: 340, calendarSource: 'google', calendarWarning: null,
-    focus: [
-      candidate(C_DESIGN, '設計時間盒 UI', 'Atelier', '要你跟 AI 邊做邊調', 'jev', 90),
-      candidate(C_FILM, '短片試拍', null, 'Atelier 還沒自動做過', 'rule', 120),
-      candidate(C_MIX, '新曲混音', null, '還沒有自動化流程', 'rule', 90)
-    ],
-    fragments: fragments.slice(0, 5),
-    wontFit: [{ id: C_MIX, title: '新曲混音', estimateMinutes: 90, reason: '沒有連續 90 分的空檔' }]
-  }
-}
-
-/** Tuesday 11/10 is not planned yet: one item without a time (listed under the header) and one at a set time. */
-function sampleSaved(): Saved[] {
-  const tomorrow = shiftDate(DATE, 1)
-  const item = (title: string, estimateMinutes: number, fixedStart: number | null): NewItem =>
-    ({ title, estimateMinutes, priority: 'normal', deadline: { kind: 'today' }, complexity: 'medium', fixedStart, repeat: null })
-  return [
-    { id: 'saved:free:weekly-report', date: tomorrow, item: item('寫週報', 30, null) },
-    { id: 'saved:free:dentist', date: tomorrow, item: item('看牙醫', 60, hm(15, 0)) }
-  ]
-}
-
 function buildScenario(scenario: TimeboxScenario, nowMs: number): State {
-  const fragments = sampleFragments(nowMs, IN_DESIGN_BLOCK.includes(scenario))
-  const draft = sampleDraft(fragments)
-  const state: State = { scenario, draft, fragments: new Map(fragments.map(f => [f.id, f])), cleared: new Set(), plan: null, early: null, proposals: new Map(), arrivals: new Set(),
-    saved: sampleSaved(), series: new Map() }
+  // Relative waits move with the preview clock. New arrivals have fixed local times.
+  const waiting = sample.waiting.map(({ ageMinutes, ...item }) => ({ ...item, waitingSince: nowMs - ageMinutes * MINUTE })) as FragmentItem[]
+  const arrivals = sample.heldDuring.includes(scenario)
+    ? sample.arrivals.map(({ minute, ...item }) => ({ ...item, waitingSince: msAt(minute) })) as FragmentItem[] : []
+  const draft = { ...structuredClone(sample.draft), workStart: WORK_START, workEnd: WORK_END, fragments: waiting } as PlanningDraft
+  const tomorrow = shiftDate(DATE, 1)
+  const saved = sample.saved.map(({ id, ...fields }) => ({ id, date: tomorrow, item: { ...structuredClone(DEFAULT_FIELDS), ...fields } }))
+  const state: State = { scenario, draft, fragments: new Map([...waiting, ...arrivals].map(f => [f.id, f])), cleared: new Set(),
+    plan: null, early: null, proposals: new Map(), arrivals: new Set(), saved, series: new Map() }
   if (scenario === 'planning') return state
   const { blocks, moved } = layoutDay(draft.focus, draft.fragments, WORK_START)
   const plan: Plan = { revision: 1, blocks, movedToTomorrow: moved, updatedAt: msAt(hm(8, 55)) }
@@ -434,10 +372,7 @@ export function createTimeboxMock(options: { scenario?: TimeboxScenario; realNow
       const leftMs = msAt(current.end) - at
       const inPlan = placed(state.plan.blocks)
       view.heldFragmentCount = pendingFragments().filter(f => !inPlan.has(f.id) && f.waitingSince >= msAt(current.start) && f.waitingSince <= at).length
-      if (leftMs > HEADS_UP_MINUTES * MINUTE) set('focus', current, Math.ceil(leftMs / MINUTE))
-      else if (leftMs > 0) set('headsUp', current, Math.ceil(leftMs / MINUTE))
-      else if (-leftMs < TIME_UP_MINUTES * MINUTE) set('timeUp', current, 0)
-      else { set('overrun', current, 0); view.overrunMinutes = Math.floor(-leftMs / MINUTE) }
+      Object.assign(view, { block: current }, focusCountdown(leftMs / MINUTE))
     } else if (current?.kind === 'fragment') {
       set('fragment', current, Math.max(0, Math.ceil((msAt(current.end) - at) / MINUTE)))
       view.fragments = current.fragmentIds.map(id => state.fragments.get(id)!).sort((a, b) => a.waitingSince - b.waitingSince)
@@ -720,7 +655,7 @@ export function createTimeboxMock(options: { scenario?: TimeboxScenario; realNow
     const phrase = half?.[0] ?? digits?.[0] ?? words?.[0] ?? null
     const minutes = half ? 30 : digits ? Math.round(Number(digits[1]) * (/小時|鐘頭/.test(digits[2]) ? 60 : 1)) : words ? numerals[words[1]] * 60 : null
     const title = (phrase ? sentence.replace(phrase, '') : sentence).replace(/^[\s，,、。]+|[\s，,、。]+$/g, '') || sentence
-    return { title, estimateMinutes: minutes && minutes >= 5 ? Math.min(minutes, 600) : 60, priority: 'normal', deadline: { kind: 'today' }, complexity: 'medium', fixedStart: null, repeat: null }
+    return { ...structuredClone(DEFAULT_FIELDS), title, estimateMinutes: minutes && minutes >= 5 ? Math.min(minutes, 600) : DEFAULT_FIELDS.estimateMinutes }
   }
 
   const ownBlock = (item: NewItem, slot: { start: number; end: number }, seriesId: string | null): Block => ({

@@ -10,7 +10,7 @@ import {
   defaultRepeatEnd, finishCustomRepeat, minutesLabel, repeatLabel, repeatPresetKey, repeatPresets, shortTime, snapNearest, snapUp, weekdayChar,
   type ItemField
 } from '../client/timebox-edit'
-import { calendarTime, clock, dayName } from '../client/timebox-format'
+import { calendarTime, clock, dayName, WEEKDAY_NAMES } from '../client/timebox-format'
 import type { ItemDraft } from '../client/useTimeboxEdit'
 import { DatePickerField } from '../../../../view-ui/DatePickerField'
 import { SelectField } from '../../../../view-ui/SelectField'
@@ -174,7 +174,6 @@ export function TimeboxComposer({ draft, date, today = true, past = false, minut
 
 type Unit = RepeatRule['freq']
 const UNITS: Array<{ value: Unit; label: string }> = [{ value: 'daily', get label() { return uiText('天') } }, { value: 'weekly', get label() { return uiText('週') } }, { value: 'monthly', get label() { return uiText('月') } }]
-const WEEKDAY_NAMES = ['週日', '週一', '週二', '週三', '週四', '週五', '週六']
 
 /** 自訂: every N days/weeks/months, weekdays, ends never / on a date / after N; 返回 and 完成 (board 11). */
 function CustomRepeat({ value, date, portalContainer, onChange, onCancel, onDone }: {
