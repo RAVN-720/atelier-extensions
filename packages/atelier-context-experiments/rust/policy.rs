@@ -7,6 +7,43 @@ const EVENTS: f64 = 20.;
 const RELATIVE: f64 = 0.3;
 const RUNS: f64 = 20.;
 const SHARE: f64 = 0.9;
+const WATCH_DAYS: f64 = 30.;
+const DAY: f64 = 86_400_000.;
+
+#[no_mangle]
+pub extern "C" fn watch_days() -> f64 {
+    WATCH_DAYS
+}
+
+/// A restarted guardrail sample does not restart the original watch deadline.
+#[no_mangle]
+pub extern "C" fn watch_expired(kept: f64, now: f64) -> bool {
+    now - kept >= WATCH_DAYS * DAY
+}
+
+/// Scope overlap belongs to the host. Only starts and reverts strictly
+/// before this experiment are eligible as boundaries. NaN represents null.
+#[no_mangle]
+pub extern "C" fn last_change(at: f64, mut last: f64, started: f64, reverted: f64) -> f64 {
+    for change in [started, reverted] {
+        if change < at && (last.is_nan() || change > last) {
+            last = change;
+        }
+    }
+    last
+}
+
+#[test]
+fn watch_deadline_and_overlapping_changes() {
+    let end = 30. * DAY;
+    assert!(!watch_expired(1., end));
+    assert!(watch_expired(0., end));
+    assert!(last_change(100., f64::NAN, 100., 110.).is_nan());
+    assert_eq!(last_change(100., f64::NAN, 0., f64::NAN), 0.);
+    assert_eq!(last_change(100., 50., 30., 70.), 70.);
+    assert_eq!(last_change(100., 70., 50., 100.), 70.);
+}
+
 #[no_mangle]
 pub extern "C" fn standard_errors() -> f64 {
     ERRORS
@@ -167,8 +204,7 @@ pub extern "C" fn decision(down: i32, minimum: f64) -> i32 {
     VALUE.with(|x| x.get().decision(down != 0, minimum))
 }
 /// 0 insufficient, 1 sufficient, 2 sufficient and regressed.
-#[no_mangle]
-pub extern "C" fn judge(n: f64, d: f64, m: f64, e: f64) -> i32 {
+fn judge(n: f64, d: f64, m: f64, e: f64) -> i32 {
     if !(d > 0. && e > 0. && n + d >= EVENTS && m + e >= EVENTS) {
         return 0;
     }
@@ -189,6 +225,9 @@ mod tests {
     use super::*;
     #[test]
     fn rate_limits() {
+        assert_eq!(judge(10., 100., 25., 100.), 2);
+        assert_eq!(judge(20., 100., 10., 100.), 1);
+        assert_eq!(judge(0., 50., 8., 50.), 2);
         assert_eq!(judge(0., 19., 20., 20.), 0);
         assert_eq!(judge(0., 20., 3., 20.), 1);
         assert_eq!(judge(0., 20., 5., 20.), 2);

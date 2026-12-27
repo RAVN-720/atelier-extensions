@@ -2,8 +2,8 @@ import wasm from './verdict-wasm.json'
 import type Database from 'better-sqlite3'
 import type { ExperimentVerdictHost } from '@atelier-main/context-experiment-feature'
 import type {
-  ContextExperiment, ExperimentGuardrail, ExperimentGuardrailClass, ExperimentGuardrailEvaluation, ExperimentGuardrailResult, ExperimentMeanSide,
-  ExperimentPrimaryEvaluation, ExperimentPrimaryMetric, ExperimentPrimaryResult, ExperimentRateGuardrail, ExperimentRateSide,
+  ContextExperiment, ExperimentGuardrail, ExperimentGuardrailEvaluation, ExperimentGuardrailResult, ExperimentMeanSide,
+  ExperimentPrimaryEvaluation, ExperimentPrimaryMetric, ExperimentPrimaryResult, ExperimentRateSide,
   ExperimentScope, ExperimentStratum
 } from '@atelier-shared/contracts/context-experiments'
 
@@ -13,6 +13,9 @@ import type {
  * the owner counters, work_units). Docs: docs/experiments.md. */
 
 type VerdictKernel = {
+  watch_days(): number
+  watch_expired(kept: number, now: number): boolean
+  last_change(at: number, last: number, started: number, reverted: number): number
   baseline_days(): number
   baseline_sample(first: boolean, value: number): void
   baseline_sum(squares: boolean): number
@@ -35,12 +38,16 @@ type VerdictKernel = {
   after(): number
   error(): number
   decision(down: number, minimum: number): number
-  judge(n: number, d: number, m: number, e: number): number
+  reset_rates(): void
+  record_counters(day: number, records: number, failures: number, retries: number, asks: number, reworks: number, tasks: number): void
+  rate_status(): number
+  soft(key: number): boolean
 }
 const compiled = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
 export function createVerdict(host: ExperimentVerdictHost) {
 const { dayEnd, dayStart, ownerCounterDays, ownerDateOf, shiftDate } = host
-const policy = new WebAssembly.Instance(compiled).exports as unknown as VerdictKernel
+const kernel = () => new WebAssembly.Instance(compiled).exports as unknown as VerdictKernel
+const policy = kernel()
 const DAY = 86_400_000
 
 const EXPERIMENT_RULES = {
@@ -48,20 +55,13 @@ const EXPERIMENT_RULES = {
   minRuns: policy.min_runs(),
   /** The primary settles once ready groups hold this share of the after-window runs, so a rare group cannot hold the decision. */
   readyShare: policy.ready_share(),
-  /** Default smallest relative primary change that counts as an improvement. */
-  minRelativeChange: 0.05,
   standardErrors: policy.standard_errors(),
   /** Guardrail events (numerator + denominator) per side. */
   minEvents: policy.min_events(),
   /** Farthest a baseline reaches back before the start when it is short since the last switch change. */
   baselineMaxDays: policy.baseline_days(),
   /** Longest a kept experiment's guardrails are watched before it is kept with what it has. */
-  watchMaxDays: 30,
-  /** Hard guardrails revert on regression while watching; soft ones (noisy week to week) only notify. */
-  guardrailClass: {
-    stage_failures: 'hard', stage_retries: 'hard', asks: 'hard', chat_asks: 'hard',
-    review_rounds: 'soft', task_reworks: 'soft'
-  } satisfies Record<ExperimentGuardrail, ExperimentGuardrailClass>
+  watchMaxDays: policy.watch_days()
 } as const
 
 const SCOPE_KINDS: Record<ExperimentScope, string[]> = {
@@ -71,21 +71,14 @@ const SCOPE_KINDS: Record<ExperimentScope, string[]> = {
   all: ['stage', 'user_chat', 'task_chat', 'schedule', 'owner']
 }
 
-const DEFAULT_GUARDRAILS: Record<ExperimentScope, ExperimentGuardrail[]> = {
-  stage: ['stage_failures', 'stage_retries', 'task_reworks', 'review_rounds', 'asks'],
-  chat: ['chat_asks'],
-  /** No counter covers owner runs alone; a kept owner experiment ends its watch at once. */
-  owner: [],
-  all: ['stage_failures', 'stage_retries', 'task_reworks', 'review_rounds', 'asks', 'chat_asks']
-}
-
-const RATE_LABELS: Record<ExperimentGuardrail, string> = {
-  stage_failures: 'failed stage records per stage record',
-  stage_retries: 'retry attempts per stage record',
-  task_reworks: 'extra stage visits per finished task',
-  review_rounds: 'guarded send-backs (Dev↔Review rounds) per credited task',
-  asks: 'asks per stage record',
-  chat_asks: 'chat-turn asks per chat turn'
+// Stable IDs shared with rust/rates.rs.
+const RATES: Record<ExperimentGuardrail, [number, string]> = {
+  stage_failures: [0, 'failed stage records per stage record'],
+  stage_retries: [1, 'retry attempts per stage record'],
+  task_reworks: [2, 'extra stage visits per finished task'],
+  review_rounds: [3, 'guarded send-backs (Dev↔Review rounds) per credited task'],
+  asks: [4, 'asks per stage record'],
+  chat_asks: [5, 'chat-turn asks per chat turn']
 }
 
 type ExperimentSubject = Pick<ContextExperiment, 'scope' | 'filter' | 'primaryMetric' | 'expectedDirection' | 'minRelativeChange' | 'guardrails' | 'startedAt'>
@@ -198,27 +191,22 @@ function evaluatePrimary(db: Database.Database, exp: ExperimentSubject, baseline
 
 // ─── Guardrails ──────────────────────────────────────────────────────────────
 
-const rate = (numerator: number, denominator: number): ExperimentRateSide => ({ numerator, denominator, rate: denominator ? numerator / denominator : null })
-const rateKeys = Object.keys(RATE_LABELS) as ExperimentGuardrail[]
-
 /** Per owner date (host zone) counts of each rate guardrail over inclusive dates. Stage counters reuse the
  * owner scoreboard (both origins: a context switch reaches the user's and owners' work alike). */
 function dailyCounts(db: Database.Database, keys: ExperimentGuardrail[], from: string, to: string,
   rates: VerdictKernel, days?: Map<string, number>) {
   if (to < from || !keys.length) return
+  const slot = (date: string) => date < from || date > to ? undefined : days ? days.get(date) : EXPERIMENT_RULES.baselineMaxDays
   const add = (key: ExperimentGuardrail, date: string, numerator: number, denominator: number) => {
-    if (!keys.includes(key) || date < from || date > to) return
-    const index = days ? days.get(date) : EXPERIMENT_RULES.baselineMaxDays
-    if (index !== undefined) rates.record_rate(rateKeys.indexOf(key), index, numerator, denominator)
+    const index = slot(date)
+    if (index !== undefined) rates.record_rate(RATES[key][0], index, numerator, denominator)
   }
   const start = dayStart(from), end = dayEnd(to)
   if (keys.some(key => key === 'stage_failures' || key === 'stage_retries' || key === 'asks' || key === 'task_reworks')) {
     const counters = ownerCounterDays(db, from, to)
     for (const days of [counters.user, counters.owner]) for (const day of days) {
-      add('stage_failures', day.date, day.stageFailures, day.stageRecords)
-      add('stage_retries', day.date, day.stageRetries, day.stageRecords)
-      add('asks', day.date, day.asks, day.stageRecords)
-      add('task_reworks', day.date, day.taskReworks, day.tasksDone)
+      const index = slot(day.date)
+      if (index !== undefined) rates.record_counters(index, day.stageRecords, day.stageFailures, day.stageRetries, day.asks, day.taskReworks, day.tasksDone)
     }
   }
   if (keys.includes('review_rounds')) {
@@ -232,11 +220,14 @@ function dailyCounts(db: Database.Database, keys: ExperimentGuardrail[], from: s
   }
 }
 
-/** The owner bets' bar (Rust policy): >= 20 events (numerator + denominator) and a non-zero
- * denominator per side; regressed = >= 30% relatively worse and >= 2 Poisson standard errors. */
-function judgeRate(before: ExperimentRateSide, after: ExperimentRateSide): { sufficient: boolean; regressed: boolean } {
-  const result = policy.judge(before.numerator, before.denominator, after.numerator, after.denominator)
-  return { sufficient: result !== 0, regressed: result === 2 }
+// Reuse this controller's buckets for sequential reads. A synchronous host
+// callback may request another report before the outer read is complete.
+let reading = false
+function evaluateGuardrails(db: Database.Database, exp: ExperimentSubject, baselineFrom: number | null, watchFrom: number, now: number): ExperimentGuardrailEvaluation {
+  if (reading) return readGuardrails(kernel(), db, exp, baselineFrom, watchFrom, now)
+  reading = true
+  try { return readGuardrails(policy, db, exp, baselineFrom, watchFrom, now) }
+  finally { policy.reset_rates(); reading = false }
 }
 
 /**
@@ -245,26 +236,38 @@ function judgeRate(before: ExperimentRateSide, after: ExperimentRateSide): { suf
  * day before the start; when short of events it reaches back day by day (contaminated), at most
  * baselineMaxDays. After: from the day after watchFrom to yesterday.
  */
-function evaluateGuardrails(db: Database.Database, exp: ExperimentSubject, baselineFrom: number | null, watchFrom: number, now: number): ExperimentGuardrailEvaluation {
+function readGuardrails(rates: VerdictKernel, db: Database.Database, exp: ExperimentSubject, baselineFrom: number | null, watchFrom: number, now: number): ExperimentGuardrailEvaluation {
   const startDate = ownerDateOf(exp.startedAt!), beforeTo = shiftDate(startDate, -1)
   const floor = shiftDate(startDate, -EXPERIMENT_RULES.baselineMaxDays)
-  const clean = baselineFrom === null ? floor : [shiftDate(ownerDateOf(baselineFrom), 1), floor].sort().reverse()[0]
+  const boundary = baselineFrom === null ? floor : shiftDate(ownerDateOf(baselineFrom), 1)
+  const clean = boundary < floor ? floor : boundary
   const after = { from: shiftDate(ownerDateOf(watchFrom), 1), to: shiftDate(ownerDateOf(now), -1) }
-  // A private instance protects an outer report if a host read reenters it.
-  const rates = new WebAssembly.Instance(compiled).exports as unknown as VerdictKernel
   const dates = Array.from({ length: EXPERIMENT_RULES.baselineMaxDays }, (_, i) => shiftDate(floor, i))
-  const slots = new Map(dates.map((date, i) => [date, i]))
+  const slots = new Map<string, number>()
+  dates.forEach((date, i) => slots.set(date, i))
   dailyCounts(db, exp.guardrails, floor, beforeTo, rates, slots)
   dailyCounts(db, exp.guardrails, after.from, after.to, rates)
-  const guardrails: ExperimentGuardrailResult[] = exp.guardrails.map(key => {
-    const cls = EXPERIMENT_RULES.guardrailClass[key]
-    const from = dates[rates.pool_rate(rateKeys.indexOf(key), slots.get(clean) ?? dates.length)]
-    const b = rate(rates.rate_value(0), rates.rate_value(1))
-    const a = rate(rates.rate_value(2), rates.rate_value(3))
-    return { key, class: cls, label: RATE_LABELS[key], before: b, after: a, minEvents: EXPERIMENT_RULES.minEvents, beforeFrom: from, contaminated: from < clean, ...judgeRate(b, a) } satisfies ExperimentRateGuardrail
-  })
-  const named = (cls: ExperimentGuardrailClass) => guardrails.filter(g => g.regressed && g.class === cls).map(describe)
-  return { computedAt: now, after, guardrails, allSufficient: guardrails.every(g => g.sufficient), hardRegressed: named('hard'), softRegressed: named('soft') }
+  const side = (offset: 0 | 2): ExperimentRateSide => {
+    const rate = rates.rate_value(offset === 0 ? 4 : 5)
+    return { numerator: rates.rate_value(offset), denominator: rates.rate_value(offset + 1), rate: Number.isNaN(rate) ? null : rate }
+  }
+  const hardRegressed: string[] = [], softRegressed: string[] = []
+  const guardrails: ExperimentGuardrailResult[] = []
+  let allSufficient = true
+  for (const key of exp.guardrails) {
+    const [id, label] = RATES[key]
+    const beforeFrom = dates[rates.pool_rate(id, slots.get(clean) ?? dates.length)]
+    const status = rates.rate_status(), soft = rates.soft(id)
+    const result: ExperimentGuardrailResult = {
+      key, class: soft ? 'soft' : 'hard', label, before: side(0), after: side(2),
+      minEvents: EXPERIMENT_RULES.minEvents, beforeFrom, contaminated: beforeFrom < clean,
+      sufficient: status !== 0, regressed: status === 2
+    }
+    guardrails.push(result)
+    if (!result.sufficient) allSufficient = false
+    if (result.regressed) (soft ? softRegressed : hardRegressed).push(describe(result))
+  }
+  return { computedAt: now, after, guardrails, allSufficient, hardRegressed, softRegressed }
 }
 
 const num = (value: number | null, digits: number) => value === null ? 'n/a' : value.toFixed(digits)
@@ -273,5 +276,5 @@ function describe(g: ExperimentGuardrailResult): string {
   return `${g.key} ${num(g.before.rate, 3)} (${g.before.numerator}/${g.before.denominator}) -> ${num(g.after.rate, 3)} (${g.after.numerator}/${g.after.denominator})`
 }
 
-return { EXPERIMENT_RULES, SCOPE_KINDS, DEFAULT_GUARDRAILS, inputMoments, primaryResult, evaluatePrimary, judgeRate, evaluateGuardrails, describe }
+return { EXPERIMENT_RULES, lastChange: policy.last_change, watchExpired: policy.watch_expired, inputMoments, primaryResult, evaluatePrimary, evaluateGuardrails, describe }
 }
