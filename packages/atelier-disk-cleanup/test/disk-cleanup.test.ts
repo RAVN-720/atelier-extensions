@@ -85,6 +85,32 @@ it('creates exactly one model-free high-priority chat task at 90 and dispatches 
   const { decideWithJev } = await import('@atelier-main/jev-router')
   expect(decideWithJev).not.toHaveBeenCalled()
 })
+it.each(['win32', 'darwin'] as const)('keeps %s cleanup instructions when a restarted monitor refreshes the measurement', async platform => {
+  const monitor = () => createDiskCleanupService({ ...diskCleanupHost, taskFreeBytes: () => 150e9 }, platform).createMonitor(deps())
+  const first = await monitor()()
+  expect(first.available).toBe(platform === 'win32' ? true : undefined)
+  expect(first.lastSample?.at).toBe(now)
+  const { id, notes } = task()
+  expect(notes).toContain('可用空間低於警戒線 150.0 GB')
+  expect(notes).toContain('這些由 Atelier 自己管理，請不要手動刪除')
+  expect(notes).toMatch(/最新量測：.*93%/)
+  if (platform === 'win32') {
+    expect(notes).not.toMatch(/task-cache-recycler|\bdf\b|~\/.codex\/skills/)
+    for (const term of ['唯讀盤點', 'pagefile.sys', '記憶體警告', '可重建', '沒有程式在使用', '原始碼', '未提交', '對話', '帳號', '憑證', '瀏覽器設定檔', '備份', '私人檔名']) {
+      expect(notes).toContain(term)
+    }
+  } else {
+    expect(notes).toContain(SKILL_PATH)
+    expect(notes).toContain('task-cache-recycler')
+    expect(notes).toContain('df')
+  }
+  now += DISK_POLL_MS; used = 94
+  const next = await monitor()()
+  expect(next.lastSample?.at).toBe(now)
+  expect(taskRuns()).toHaveLength(1)
+  expect(task(id).notes).toMatch(/最新量測：.*94%/)
+  expect(task(id).notes!.split('最新量測：')).toEqual([notes!.split('最新量測：')[0], expect.any(String)])
+})
 it('waits the grace period, measures freed space, closes through normal closure', async () => {
   await tick(); const id = open().taskId!
   chat(now - 5 * 60_000)

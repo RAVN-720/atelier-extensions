@@ -265,7 +265,8 @@ function validPressure(p: WorktreePressureSummary, domain: ChildDomain, freedByt
   return !!policy.volume(numeric(availableBefore), numeric(availableAfter), numeric(deltaBytes))
 }
 
-export function createWorktreeCacheService(host: WorktreeCacheHost, script: string, profile: () => WorktreeCacheProfile = () => ({})) {
+export function createWorktreeCacheService(host: WorktreeCacheHost, script: string, profile: () => WorktreeCacheProfile = () => ({}),
+  platform = process.platform) {
   let live: ReturnType<typeof runChild> | undefined
   let closing: Promise<void> | undefined
   function stopChildren() {
@@ -309,6 +310,13 @@ export function createWorktreeCacheService(host: WorktreeCacheHost, script: stri
   }
 
   async function prune(options: WorktreePruneOptions, early: boolean): Promise<WorktreeCacheSummary | null> {
+    const skipped = (reason: string): WorktreeCacheSummary => ({
+      freedBytes: 0, deleted: 0, skipped: { 'worktree-caches': reason },
+      availableBefore: 0, availableAfter: 0, dryRun: !!options.dryRun, reportPath: null,
+      planned: 0, removedWorktrees: 0, plannedWorktrees: 0
+    })
+    // The child relies on POSIX process and open-file checks to prove a tree is idle.
+    if (platform === 'win32') return skipped('unsupported-platform')
     let requestFile: string | undefined
     try {
       if (!existsSync(script)) throw new Error('Worktree cache script unavailable')
@@ -317,9 +325,7 @@ export function createWorktreeCacheService(host: WorktreeCacheHost, script: stri
       if (typeof host.worktreeOwners === 'function') {
         manifest = await snapshot()
         if (closing) return null
-        if (!manifest) return { freedBytes: 0, deleted: 0, skipped: { 'worktree-caches': 'refs-unavailable' },
-          availableBefore: 0, availableAfter: 0, dryRun: !!options.dryRun, reportPath: null,
-          planned: 0, removedWorktrees: 0, plannedWorktrees: 0 }
+        if (!manifest) return skipped('refs-unavailable')
         requestFile = join(host.retentionDirectory(), `worktree-owners-${randomUUID()}.json`)
         host.writePrivateJson(requestFile, manifest)
         ownersArgument = '--owners-file'

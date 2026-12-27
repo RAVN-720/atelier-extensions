@@ -34,6 +34,7 @@ export interface DiskCleanupRecord {
 }
 
 export interface DiskCleanupStatus {
+  available?: boolean
   enabled: boolean
   thresholdPercent: number
   lastSample: DiskSample | null
