@@ -1,0 +1,12 @@
+[package]
+name = "prompt-audit-fixtures"
+version = "1.0.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "prompt-audit-fixtures"
+path = "audit.rs"
+
+[dependencies]
+serde_json = { version = "=1.0.157", features = ["preserve_order"] }
