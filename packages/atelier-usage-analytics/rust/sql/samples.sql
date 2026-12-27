@@ -7,9 +7,9 @@
     ((w.status='credited' AND w.credited_at BETWEEN @history AND @to)
       OR (w.status='open' AND t.status='in_progress' AND w.credited_at IS NULL AND t.created_at>=@oldest))
 ), costs AS (
-  SELECT l.task_id, SUM(__HEADLINE__) AS actual, MAX(l.at) AS lastAt
+  SELECT l.task_id, SUM({headline}) AS actual, MAX(l.at) AS lastAt
   FROM ledger l
-  WHERE l.task_id IN (SELECT id FROM candidates) AND __TASK__ AND l.at<=COALESCE((SELECT w.credited_at FROM work_units w WHERE w.task_id=l.task_id),@to)
+  WHERE l.task_id IN (SELECT id FROM candidates) AND {task} AND l.at<=COALESCE((SELECT w.credited_at FROM work_units w WHERE w.task_id=l.task_id),@to)
   GROUP BY l.task_id
 ) SELECT id,points,assessed,credited,created,project,workflow,actual,lastAt,
   json_extract(score,'$.dimensions.effort') AS effort, json_extract(score,'$.dimensions.scope') AS scope,

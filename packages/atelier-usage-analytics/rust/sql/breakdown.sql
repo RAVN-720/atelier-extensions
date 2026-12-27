@@ -1,8 +1,8 @@
 , detail AS MATERIALIZED (
-  SELECT l.task_id AS id, COALESCE(l.node_id,r.node_id) AS node, __HEADLINE__ AS cost,
-    __REWORK__ AS redo,l.attempt
+  SELECT l.task_id AS id, COALESCE(l.node_id,r.node_id) AS node, {headline} AS cost,
+    {rework} AS redo,l.attempt
   FROM ledger l LEFT JOIN task_stage_records r ON r.id=l.stage_record_id
-  WHERE l.task_id IN (SELECT value FROM json_each(@ids)) AND __TASK__
+  WHERE l.task_id IN (SELECT value FROM json_each(@ids)) AND {task}
     AND l.at<=COALESCE((SELECT w.credited_at FROM work_units w WHERE w.task_id=l.task_id),@to)
 ), by_node AS (
   SELECT d.id,d.node,n.name AS step,SUM(d.cost) AS cost,

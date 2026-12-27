@@ -41,7 +41,7 @@ The host reads the ledger, identifies accounts, maps display labels, preserves l
 
 ### Delivery groups
 
-Rust credits each delivered task to its project and tier, then allocates points to lanes and models by headline tokens. Cache-only tasks keep their cached input in the unknown groups. The host retains the SQL queries, dimensions and display labels. Task parts remain adjacent in the numeric input, so a group only needs the most recent task ordinal to count distinct tasks. Module memory is reused only when idle and below the retention limit.
+Rust credits each delivered task to its project and tier, then allocates points to lanes and models by headline tokens. Cache-only tasks keep their cached input in the unknown groups. The host executes read-only SQLite queries and supplies dimensions and display labels. Task parts remain adjacent in the numeric input, so a group only needs the most recent task ordinal to count distinct tasks. Module memory is reused only when idle and below the retention limit.
 
 The Rust kernel groups stage attempts and routed cells using dense local
 IDs. Text stays on the host. A delivery report reads each task assessment
@@ -67,3 +67,11 @@ directly to the Rust hourly accumulator. Legacy hosts still supply
 `pacingWork`; a failed read is propagated without a second query.
 
 Rust selects task, chat and automation identities, orders account projections and keeps the first account inline per group. Only final ranking entries receive fully formed display labels. The host bridge keeps the first original label and opaque identifiers, closes each synchronous cursor before returning and supports both legacy array and compact usage hosts.
+
+
+The Rust build compiles the 15 report queries and positional fallback columns
+into one plan. Calibration and rolling delivery reads use the same time
+windows as the numeric kernel. Only the host's visit and emission predicates
+are inserted at runtime. Report data remains bound through SQLite parameters.
+The package build verifies the SQL templates, compiler, generated plan and
+embedded Wasm together.

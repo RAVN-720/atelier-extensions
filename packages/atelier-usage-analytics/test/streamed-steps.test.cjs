@@ -433,3 +433,27 @@ test('isolates nested weights from a live calibration read and discards invalid 
   assert.equal(clean.active[0].taskId, 'active')
   assert.deepEqual(readReport(true), clean)
 })
+
+test('keeps host predicates literal, query-local and independent across reports', () => {
+  for (const stream of [true, false]) {
+    const host = reportHost(0, stream)
+    const read = host.efficiency.reportReads()
+    const queries = []
+    const one = read.one
+    read.one = (sql, args) => { queries.push(sql); return one(sql, args) }
+    read.all = sql => { queries.push(sql); return [] }
+    if (stream) read.iterate = read.all
+    for (const id of ['a', 'b']) {
+      queries.length = 0
+      const visit = "v.name = '$&visit" + id + "'"
+      const emission = "k.name = '$&emit" + id + "'"
+      Object.assign(host.efficiency, { reworkVisitSql: visit, guardedEmissionSql: emission })
+      report(host)
+      // No overrun details without samples. Three uses in shares, one in records.
+      assert.equal(queries.length, 14)
+      assert.equal(queries.join('\n').split(visit).length - 1, 4)
+      assert.equal(queries.join('\n').split(emission).length - 1, 1)
+      assert.ok(queries.every(sql => !/__VISIT__|__EMISSION__/.test(sql)))
+    }
+  }
+})
