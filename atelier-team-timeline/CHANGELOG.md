@@ -1,5 +1,9 @@
 # Changes
 
+## 1.3.8
+
+Rebuilt with Project Timeline 1.2.5. The shared day length and text measurement are unchanged.
+
 ## 1.3.7
 
 Rebuilt against Project Timeline 1.2.4. The shared day length and text measurement behavior are unchanged.
