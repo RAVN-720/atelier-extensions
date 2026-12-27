@@ -18,16 +18,40 @@ const SUBAGENT_OVERHEAD: usize = 2;
 struct Window {
     total: f64,
     buckets: [Counts; 8],
+    overhead: Vec<(usize, f64)>,
 }
 impl Window {
     fn add(&mut self, kind: u32, task: bool, row: Counts) {
         self.total += row[6];
+        if !task {
+            self.overhead.push((self.overhead.len(), row[6]));
+        }
         if let Some(i) = GROUPS.iter().position(|&group| group == (kind, task)) {
             for (total, n) in self.buckets[i].iter_mut().zip(row) {
                 *total += n;
             }
         }
     }
+    // Retain just the output position and headline for non-task groups.
+    // Sum in display order, including kinds outside the named buckets.
+    fn order_overhead(&mut self) -> f64 {
+        self.overhead.sort_unstable_by(|(i, a), (j, b)| {
+            b.partial_cmp(a)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(i.cmp(j))
+        });
+        let mut sum = 0.;
+        for (_, amount) in &mut self.overhead {
+            sum += *amount;
+            *amount = if self.total > 0. {
+                *amount / self.total
+            } else {
+                0.
+            };
+        }
+        sum
+    }
+
     fn rows(&self) -> Vec<(u32, bool, Counts, f64)> {
         GROUPS
             .iter()
@@ -71,11 +95,28 @@ pub extern "C" fn window_usage(
     });
 }
 pub fn run() -> Option<Vec<u8>> {
-    WINDOW.with_borrow(|w| serde_json::to_vec(&(w.total, w.rows())).ok())
+    let mut w = WINDOW.with_borrow_mut(std::mem::take);
+    let overhead = w.order_overhead();
+    serde_json::to_vec(&(w.total, w.rows(), overhead, w.overhead)).ok()
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn overhead_preserves_ties_and_empty_totals() {
+        let mut w = Window::default();
+        w.add(4, false, [0.; 7]);
+        assert_eq!(w.order_overhead(), 0.);
+        assert_eq!(w.overhead, vec![(0, 0.)]);
+        let mut w = Window::default();
+        w.add(0, true, [1.; 7]);
+        for amount in [1., 3., 3.] {
+            w.add(4, false, [amount; 7]);
+        }
+        assert_eq!(w.order_overhead(), 7.);
+        assert_eq!(w.overhead, vec![(1, 0.375), (2, 0.375), (0, 0.125)]);
+    }
+
     #[test]
     fn subagents_preserve_order_and_partition() {
         let mut w = Window::default();

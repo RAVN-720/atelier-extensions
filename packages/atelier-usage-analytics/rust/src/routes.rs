@@ -11,6 +11,7 @@ pub struct Routes {
     defaults: Vec<Id>,
     frozen: Vec<Id>,
     labels: BTreeMap<(u64, u64, u32), Id>,
+    dimensions: Vec<[Option<f64>; 2]>,
     visit: BTreeMap<(Id, Id, Id), Id>,
     record: BTreeMap<(Id, Id, Id), Id>,
     // Last assignment and last profile. A profile never overrides an assignment.
@@ -88,8 +89,18 @@ impl Routes {
             .labels
             .entry((complexity.to_bits(), workload.to_bits(), present))
             .or_insert(next);
+        if slot == next {
+            self.dimensions.push([
+                (present & 1 != 0).then_some(complexity),
+                (present & 2 != 0).then_some(workload),
+            ]);
+        }
         cache[key] = slot;
         slot
+    }
+
+    pub fn dimensions(&self, slot: Id) -> Option<[Option<f64>; 2]> {
+        self.dimensions.get(slot.checked_sub(1)? as usize).copied()
     }
 
     // Dense first-seen order is the output order, independent of key sorting.
@@ -130,6 +141,18 @@ mod tests {
         assert_eq!(r.remember(3, 0, 0., 0., 3), 2);
         assert_eq!(r.lookup(3, 2, 2, 2), -2.);
         assert_eq!(r.lookup(1, 1, 1, 1), -1.);
+    }
+
+    #[test]
+    fn dimensions_preserve_absence_and_fractional_legacy_values() {
+        let mut routes = Routes::default();
+        let slot = routes.remember(1, 0, 1.5, 0., 1);
+        assert_eq!(routes.dimensions(slot), Some([Some(1.5), None]));
+        assert_eq!(routes.dimensions(0), None);
+        assert_eq!(routes.dimensions(slot + 1), None);
+        assert_eq!(routes.remember(2, 0, 1.5, 0., 1), slot);
+        let other = routes.remember(1, 2, 1.5, 0., 3);
+        assert_eq!(routes.dimensions(other), Some([Some(1.5), Some(0.)]));
     }
 
     #[test]

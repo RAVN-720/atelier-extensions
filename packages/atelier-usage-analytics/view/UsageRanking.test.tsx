@@ -1,8 +1,9 @@
 import '@testing-library/jest-dom/vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { ViewBridge, ViewState } from '../../../view-ui/bridge'
 import type { UsageRankingInput } from './contracts'
+import { useViewResource } from './useViewResource'
 import { UsageAnalyticsPanel } from './UsageAnalyticsPanel'
 import { accounts, ranking } from './test-fixtures'
 afterEach(cleanup)
@@ -86,4 +87,40 @@ it('keeps confirmed rankings when returning before the host responds', async () 
   pending = true
   render(<UsageAnalyticsPanel view={view}/>)
   expect(screen.getByRole('list', { name: '用量排行清單' })).toBeInTheDocument()
+})
+
+it('revalidates a new resource identity even with the same reader and never shows the previous account', async () => {
+  const scope = {}, other = {}
+  let value = 'first'
+  const read = vi.fn(async () => value)
+  const hook = renderHook(identity => useViewResource(read, true, 1, identity), { initialProps: { scope, key: 'a' } })
+  await waitFor(() => expect(hook.result.current.value).toBe('first'))
+  value = 'second'
+  hook.rerender({ scope, key: 'b' })
+  expect(hook.result.current.value).toBeNull()
+  await waitFor(() => expect(hook.result.current.value).toBe('second'))
+  value = 'other'
+  hook.rerender({ scope: other, key: 'a' })
+  expect(hook.result.current.value).toBeNull()
+  await waitFor(() => expect(hook.result.current.value).toBe('other'))
+  hook.rerender({ scope, key: 'a' })
+  expect(hook.result.current.value).toBe('first')
+  await act(async () => {})
+  expect(read).toHaveBeenCalledTimes(4)
+})
+
+it('keeps recent reports across remounts without retaining every historical account', async () => {
+  const scope = {}
+  const open = (key: string, active = true) => {
+    const read = async () => key
+    return renderHook(() => useViewResource(read, active, 1, { scope, key }))
+  }
+  for (let i = 0; i < 33; i++) {
+    const hook = open(String(i))
+    await act(async () => {})
+    expect(hook.result.current.value).toBe(String(i))
+    hook.unmount()
+  }
+  expect(open('32', false).result.current.value).toBe('32')
+  expect(open('0', false).result.current.value).toBeNull()
 })
