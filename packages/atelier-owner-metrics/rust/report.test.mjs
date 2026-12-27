@@ -22,3 +22,12 @@ test('the embedded report counts eligible retries separately from scored message
   assert.equal(other.mood_mean(), -1)
   assert.equal(other.day_pending(), 0)
 })
+
+test('counter windows retain only their own totals and preserve display scale', () => {
+  const week = report(), next = report()
+  for (let i = 1; i <= 7; i++) week.counter_day(i, 0, 2, 1, 0, 1, 2)
+  assert.deepEqual(Array.from({ length: 7 }, (_, i) => week.counter_sum(i)), [28, 0, 14, 7, 0, 7, 14])
+  assert.equal(week.counter_rate(week.counter_sum(3), week.counter_sum(0), 10), 2.5)
+  assert.equal(next.counter_sum(0), 0)
+  assert.ok(Number.isNaN(next.counter_rate(2, 0, 1)))
+})
