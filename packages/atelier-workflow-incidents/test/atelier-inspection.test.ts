@@ -2,8 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import Database from 'better-sqlite3'
 import { migratedMemoryDb } from '@atelier-test/migrated-db'
-import { queueTaskIncidentInspections, inspectionCurrent } from '@atelier-main/workflow-incident-inspection'
-import { configureWorkflowIncidents, tripWorkflowCircuit, workflowSafety } from '@atelier-main/workflow-incident-policy'
+import { configureWorkflowIncidents } from '@atelier-main/workflow-incident-policy'
 import { readAssessment } from '@atelier-main/workflow-incident-store'
 import { discoverAtelierIncidentEnds } from './detector'
 const pending = vi.hoisted(() => vi.fn<(_conversationId: string) => Array<{ id: string }>>(() => []))
@@ -25,20 +24,9 @@ beforeEach(() => {
     title: 'Confirm project', description: 'Screenshot is Atelier, workflow is Shop. password=never-send', html: '<input value="raw-form-secret">', response: 'raw-response-secret', status: 'pending', created_at: 220, updated_at: 220 })
 })
 afterEach(() => db.close())
-const queue = (now = 1000) => queueTaskIncidentInspections(db, 'host', { taskIds: ['t'] }, now)
-const acceptedEnd = () => readAssessment(db, queue().accepted[0].sourceId)!.end
-
 function conversation(id = 'c') {
   insert('conversations', { id, task_id: 't', title: 'Task chat', session_owner: 'host:local', rail_state: 'failed', rail_turn_id: 'ct', rail_error: 'Tool failed', created_at: 400, updated_at: 500 })
 }
-function taskChat() {
-  db.prepare('UPDATE tasks SET workflow_id=NULL,current_node_id=NULL,arrived_at=NULL WHERE id=?').run('t')
-  conversation()
-  insert('chat_turns', { id: 'ct', conversation_id: 'c', host: 'host', runtime: 'codex', draft_message_id: 'draft', user_message_id: 'user', session_id: 'chat-session', started_at: 400, completed_at: 500 })
-  insert('messages', { id: 'user', conversation_id: 'c', role: 'user', content: 'Fix this task.', created_at: 399 })
-  insert('messages', { id: 'answer', conversation_id: 'c', role: 'assistant', content: 'Tool failed.', created_at: 450 })
-}
-
 it('excludes stages and chats of owner-started tasks with a receipt, and does not reselect them', () => {
   insert('owner_task_links', { task_id: 't', bet_id: 'bet', request_id: 'req', created_at: 1 })
   conversation()

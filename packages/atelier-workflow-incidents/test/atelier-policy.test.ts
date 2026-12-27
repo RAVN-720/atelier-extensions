@@ -2,30 +2,19 @@
 import { beforeEach, afterEach, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
 import { migratedMemoryDb } from '@atelier-test/migrated-db'
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { configureWorkflowIncidents, workflowSafety, reserveWorkflowRequest, reserveWorkflowDispatch, mayCreateWorkflowIncident, workflowSettings, tripWorkflowCircuit, type ConfigureIncidentsInput } from '@atelier-main/workflow-incident-policy'
-import { enqueueIncidentEnd, listIncidents, readAssessment, saveIncident, incidentState, circuitTrips } from '@atelier-main/workflow-incident-store'
-import { watchWorkflowRepairs } from '@atelier-main/workflow-incident-watch'
+import { configureWorkflowIncidents } from '@atelier-main/workflow-incident-policy'
+import { readAssessment } from '@atelier-main/workflow-incident-store'
 import { discoverAtelierIncidentEnds } from './detector'
 import { redactIncidentText } from '@atelier-main/workflow-incident-evidence'
-import type { IncidentEnd } from '@atelier-main/workflow-incident-types'
 
-let db: Database.Database, root: string
-const end: IncidentEnd = { id: 'end', host: 'host', source: 'codex', sessionId: 'session', turnId: 'turn', endedAt: 1000,
-  outcome: 'task_complete', locator: '/source', evidence: 'Current toolchain failure.', incomplete: false }
+let db: Database.Database
 beforeEach(() => {
   db = migratedMemoryDb()
-  root = mkdtempSync(join(tmpdir(), 'incident-safety-'))
-  // The fixture is a native Codex end, judged only with native sources on.
-  configureWorkflowIncidents(db, 'host', { enabled: true, nativeSources: true }, 0)
+  configureWorkflowIncidents(db, 'host', { enabled: true }, 0)
 })
-afterEach(() => { db.close(); rmSync(root, { recursive: true, force: true }) })
+afterEach(() => db.close())
 
 function chatFixture(internal = false) {
-  db.close(); db = migratedMemoryDb()
-  configureWorkflowIncidents(db, 'host', { enabled: true }, 0)
   db.prepare("INSERT INTO conversations (id,title,session_owner,created_at,updated_at) VALUES ('conv','Chat','host:local',1,1)").run()
   db.prepare(`INSERT INTO chat_turns (id,conversation_id,runtime,session_id,user_message_id,draft_message_id,started_at,completed_at,internal)
     VALUES ('turn','conv','codex','session','current-user','result',2000,3000,?)`).run(internal ? 1 : 0)
