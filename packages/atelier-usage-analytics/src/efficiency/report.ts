@@ -28,7 +28,7 @@ interface Engine {
   saved_vector(task: number, node: number, record: number, visit: number): number
   remember_vector(task: number, saved: number, complexity: number, workload: number, present: number): number
   step_attempt(record: number, workflow: number, node: number, visit: number, task: number,
-    complexity: number, workload: number, redo: number, retained: number): number
+    slot: number, redo: number, retained: number, rejections: number): number
   window_usage(kind: number, task: boolean, requests: number, input: number, write: number,
     cached: number, output: number, reasoning: number, headline: number): void
   begin_pacing(start: number, end: number, cap: number): boolean
@@ -56,7 +56,7 @@ export function stream<T>(method: number, feed: (guest: Engine) => void): T {
   return result<T>(guest, method)
 }
 
-type WindowSummary = [number, Array<[number, boolean, number[], number]>]
+type WindowSummary = [number, Array<[number, boolean, number[], number]>, number, Array<[number, number]>]
 function result<T>(guest: Engine, method: number): T {
   const size = guest.evaluate(method)
   if (!size) throw new Error('Invalid usage records')
@@ -288,9 +288,12 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
     FROM workflow_tokens k JOIN workflow_edges g ON g.id=k.edge_id JOIN task_node_visits s ON s.id=k.source_visit_id
     WHERE k.task_id IN (SELECT task_id FROM delivered) AND ${host.guardedEmissionSql}
       AND k.source_visit_id IN (SELECT visit_id FROM task_stage_records WHERE task_id IN (SELECT task_id FROM delivered)) GROUP BY s.node_id`)) emissions.set(row.nodeId, row.rejections)
-  type Vector = ReturnType<typeof host.selectedCell>
-  const modelsSeen = new Map<string, number>()
-  const stepMeta: RecordRow[] = [], cellMeta: Array<{ row: RecordRow; vector: Vector }> = [], modelMeta: Part[] = []
+  // A cursor may recycle its row and the classifier can reuse its result.
+  // Only copy the labels the numeric report will reference.
+  const identity = ({ workflowId, workflowName, nodeId, nodeName }: RecordRow) => ({ workflowId, workflowName, nodeId, nodeName })
+  const stepMeta: Array<ReturnType<typeof identity> & { runtime: string }> = []
+  const cellMeta: Array<ReturnType<typeof identity>> = []
+  const modelMeta: Array<Pick<Part, 'runtime' | 'model' | 'effort'>> = []
   const intern = (map: Map<string, number>, key: string) => {
     const found = map.get(key)
     if (found !== undefined) return found
@@ -299,9 +302,9 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
   }
   type Totals = { thin: boolean; visits: number; perVisit: number[]; reworkTokenShare: number; retryTokenShare: number }
   type Summary = {
-    steps: Array<Totals & { slot: number; attempts: number; retained: boolean; subagentShare: number; reworkShare: number | null
+    steps: Array<Totals & { slot: number; attempts: number; rejectionRate: number | null; subagentShare: number; reworkShare: number | null
       unclassifiedTokenShare: number; models: Array<[number, number[]]> }>
-    cells: Array<Totals & { tasks: number }>
+    cells: Array<Totals & Pick<EfficiencyStepCell, 'complexity' | 'workload' | 'tasks'>>
     coverage: EfficiencyReport['stepCellCoverage']
   }
   const summary = stream<Summary>(7, engine => {
@@ -326,14 +329,14 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
     // The ordinal table has frozen the assignment lookup. Retain text
     // only until the first classification of each saved vector.
     savedIds.clear()
-    const recordIds = new Map<string, number>()
+    const recordIds = new Map<string, number>(), modelsSeen = new Map<string, number>()
     for (const p of recordUsage) {
       const model = intern(modelsSeen, modelKey(p.runtime, p.model, p.effort))
-      if (model === modelMeta.length) modelMeta.push(p)
+      if (model === modelMeta.length) modelMeta.push({ runtime: p.runtime, model: p.model, effort: p.effort })
       if (!engine.step_usage(intern(recordIds, p.stageRecordId), model, p.subagent, p.retry, p.requests, p.uncachedInput,
         p.cacheWrite, p.cachedInput, p.output, p.reasoning, p.headline)) throw Error('Invalid step usage')
     }
-    const vectors: Vector[] = []
+    modelsSeen.clear()
     for (const row of records) {
       const task = atom(row.taskId), node = atom(row.nodeId), visit = atom(row.visitKey)
       const request = engine.saved_vector(task, node, (atoms.get(row.id) ?? -1) + 1, visit)
@@ -343,49 +346,43 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
         const present = Number(cell?.complexity != null) + 2 * Number(cell?.workload != null)
         slot = engine.remember_vector(task, request, cell?.complexity ?? 0, cell?.workload ?? 0, present)
         if (request) values[request - 1] = ''
-        if (slot > vectors.length) vectors.push(cell)
       }
-      const vector = vectors[slot - 1]
       const labels = engine.step_attempt((recordIds.get(row.id) ?? -1) + 1, atom(row.workflowId), node, visit, task,
-        vector?.complexity ?? 0, vector?.workload ?? 0, row.rework ?? -1, row.retained)
+        slot, row.rework ?? -1, row.retained, emissions.get(row.nodeId) ?? NaN)
       if (!labels) throw Error('Invalid step attempt')
-      if (labels & 2) stepMeta.push(row)
-      if (labels & 4) cellMeta.push({ row, vector })
+      if (labels & 2) stepMeta.push({ ...identity(row), runtime: row.runtime })
+      if (labels & 4) cellMeta.push(identity(row))
     }
     assessments.clear()
+    emissions.clear()
   })
-  const identity = ({ workflowId, workflowName, nodeId, nodeName }: RecordRow) => ({ workflowId, workflowName, nodeId, nodeName })
-  const steps: EfficiencyStep[] = summary.steps.map(({ slot, thin, retained, perVisit, models, ...stats }) => {
-    const row = stepMeta[slot]
-    return { ...identity(row), runtime: row.runtime, ...stats, tokensPerVisit: counts(perVisit),
-      rejectionRate: !retained && emissions.has(row.nodeId) ? emissions.get(row.nodeId)! / stats.visits : null,
-      models: models.map(([id, totals]) => {
-        const { runtime, model, effort } = modelMeta[id]
-        return { runtime, model, effort, tokens: counts(totals) }
-      }), thin }
-  })
-  const stepCells: EfficiencyStepCell[] = summary.cells.map(({ thin, perVisit, ...stats }, i) => {
-    const { row, vector } = cellMeta[i]
-    return { ...identity(row), complexity: vector?.complexity ?? null, workload: vector?.workload ?? null,
-      ...stats, tokensPerVisit: counts(perVisit), thin }
-  })
+  const steps: EfficiencyStep[] = summary.steps.map(({ slot, thin, perVisit, models, ...stats }) => ({
+    ...stepMeta[slot], ...stats, tokensPerVisit: counts(perVisit),
+    models: models.map(([id, totals]) => ({ ...modelMeta[id], tokens: counts(totals) })), thin
+  }))
+  const stepCells: EfficiencyStepCell[] = summary.cells.map(({ thin, perVisit, ...stats }, i) => ({
+    ...cellMeta[i], ...stats, tokensPerVisit: counts(perVisit), thin
+  }))
   const stepCellCoverage = summary.coverage
-  const overhead: EfficiencyReport['overhead'] = []
-  const [windowHeadline, buckets] = stream<WindowSummary>(8, engine => {
+  const overheadRows: EfficiencyReport['overhead'] = []
+  const [windowHeadline, buckets, overheadHeadline, order] = stream<WindowSummary>(8, engine => {
     for (const r of entries<TokenCounts & { kind: UsageKind; task: number; label: string }>(`SELECT kind,CASE WHEN ${TASK_KIND} THEN 1 ELSE 0 END AS task,
     CASE WHEN kind='helper' THEN COALESCE(NULLIF(helper_purpose,''),'輔助呼叫') ELSE kind END AS label,${TOKEN_SUM}
     FROM ledger WHERE at>=@from AND at<=@to AND kind NOT IN ('outside','unknown') GROUP BY kind,task,label`)) {
       engine.window_usage(windowKinds.indexOf(r.kind), !!r.task, r.requests ?? 0, r.uncachedInput ?? 0,
         r.cacheWrite ?? 0, r.cachedInput ?? 0, r.output ?? 0, r.reasoning ?? 0, r.headline ?? 0)
-      if (!r.task) overhead.push({ kind: r.kind, label: r.kind === 'helper' ? r.label : LABELS[r.kind], tokens: tokens(r), share: 0 })
+      if (!r.task) overheadRows.push({ kind: r.kind, label: r.kind === 'helper' ? r.label : LABELS[r.kind], tokens: tokens(r), share: 0 })
     }
   })
   const kinds: EfficiencyReport['kinds'] = buckets.map(([id, task, values, share]) => {
     const kind = windowKinds[id]
     return { kind, label: LABELS[kind], task, tokens: counts(values), share }
   })
-  for (const row of overhead) row.share = windowHeadline > 0 ? row.tokens.headline / windowHeadline : 0
-  overhead.sort((a,b) => b.tokens.headline - a.tokens.headline)
+  const overhead = order.map(([slot, share]) => {
+    const row = overheadRows[slot]
+    row.share = share
+    return row
+  })
   const models: EfficiencyReport['models'] = []
   for (const r of entries<Part>(`SELECT COALESCE(runtime,'unknown') AS runtime,COALESCE(model,'unknown') AS model,reasoning_effort AS effort,${TOKEN_SUM}
     FROM ledger WHERE at>=@from AND at<=@to AND kind NOT IN ('unknown','outside') GROUP BY runtime,model,reasoning_effort`)) {
@@ -433,7 +430,7 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
   }
   calibration.trend = deliveryTrend(forecast<LiveDelivery>(deliveriesSql, { version: host.workPointsVersion, start: from - 6 * DAY }), days, to)
   const address = projection.report_ratios(totals.headline, delivered.tasks, creditedPoints, v2.points, v2.headline,
-    shares.rework, shares.retry, shares.unclassified, overhead.reduce((sum, row) => sum + row.tokens.headline, 0), windowHeadline)
+    shares.rework, shares.retry, shares.unclassified, overheadHeadline, windowHeadline)
   const rates = new Float64Array(projection.memory.buffer, address, 8)
   const rate = (slot: number) => Number.isNaN(rates[slot]) ? null : rates[slot]
   return { days, from, to, calibration,
