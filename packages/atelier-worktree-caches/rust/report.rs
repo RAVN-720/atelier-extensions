@@ -238,3 +238,35 @@ fn report_evidence_and_task_cap() {
     assert!(!blocked(false, true, true));
     assert_eq!(task_limit(), 20);
 }
+
+#[no_mangle]
+pub extern "C" fn child_timeout() -> f64 {
+    30. * 60_000.
+}
+#[no_mangle]
+pub extern "C" fn request_timeout() -> f64 {
+    90_000.
+}
+
+#[no_mangle]
+pub extern "C" fn refresh_deadline(at: f64, started: f64, previous: f64) -> f64 {
+    (at + request_timeout())
+        .min(started + 15. * 60_000.)
+        .min(started + child_timeout())
+        .min(previous + owner_age())
+}
+#[no_mangle]
+pub extern "C" fn refresh_allowed(generated: f64, now: f64, deadline: f64, bytes: f64) -> bool {
+    bytes <= 16. * 1024. * 1024. && now < deadline && fresh(generated, now)
+}
+
+#[test]
+fn refresh_bounds() {
+    assert_eq!(refresh_deadline(100., 0., 0.), 90100.);
+    assert_eq!(refresh_deadline(599_999., 0., 0.), 600_000.);
+    assert_eq!(refresh_deadline(880_000., 0., 879_999.), 900_000.);
+    assert!(refresh_allowed(0., 599_999., 600_000., 16_777_216.));
+    assert!(!refresh_allowed(0., 599_999., 600_000., 16_777_217.));
+    assert!(!refresh_allowed(1., 599_999., 599_999., 0.));
+    assert!(!refresh_allowed(0., 600_000., 900_000., 1.));
+}
