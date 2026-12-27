@@ -1,38 +1,9 @@
-// @vitest-environment node
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import Database from 'better-sqlite3'
-import { mkdtempSync, writeFileSync, rmSync, mkdirSync, realpathSync } from 'node:fs'
-import { readFile, stat } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { createHash } from 'node:crypto'
-import { migrateWorkflowIncidents } from '@atelier-main/db/workflow-incidents'
-import { redactIncidentText } from '@atelier-main/workflow-incident-evidence'
-import { saveIncident } from '@atelier-main/workflow-incident-store'
-import { configureWorkflowIncidents } from '@atelier-main/workflow-incident-policy'
+import { expect, it, vi } from 'vitest'
 import { appendEvidence, judgeIncident, estimateTokens, JUDGE_TOKEN_BUDGET } from '../src/assessment'
-import { parseIncidentResolution } from '@atelier-main/workflow-incident-resolution'
-import { prepareIncidentHandoff, reportedIncidentError } from '@atelier-main/workflow-incident-handoff'
 import type { IncidentEnd, WorkflowIncident } from '@atelier-main/workflow-incident-types'
 
-let db: Database.Database, directory: string
 const end: IncidentEnd = { id: 'end-1', host: 'host', source: 'codex', sessionId: 'session', turnId: 'turn', endedAt: 2000,
   outcome: 'task_complete', locator: '/source.jsonl', evidence: 'The build could not start because its toolchain is missing.', incomplete: false }
-beforeEach(() => {
-  // Discovery canonicalizes roots; cursor keys and the helper cwd use that same
-  // path on macOS, where /var is an alias of /private/var.
-  directory = realpathSync(mkdtempSync(join(tmpdir(), 'atelier-incident-')))
-  vi.stubEnv('ATELIER_DATA', directory)
-  db = new Database(':memory:'); migrateWorkflowIncidents(db)
-  // These fixtures are native Codex ends, judged only with native sources on.
-  configureWorkflowIncidents(db, 'host', { enabled: true, nativeSources: true }, 0)
-  db.exec('CREATE TABLE chat_turns (session_id TEXT,conversation_id TEXT); CREATE TABLE task_stage_records (session_id TEXT);')
-})
-afterEach(() => { db.close(); vi.unstubAllEnvs(); rmSync(directory, { recursive: true, force: true }) })
-
-const event = (type: string, payload: object, timestamp = '2026-10-26T04:00:00Z') => ({ type, payload, timestamp })
-const start = event('event_msg', { type: 'task_started', turn_id: 'turn' })
-const ends = () => db.prepare('SELECT count(*) n FROM workflow_incident_ends').get()
 
 it('asks Jev to judge all outcomes semantically and rejects invalid choices', async () => {
   const decide = vi.fn().mockResolvedValue({ verdict: 'none', existing: 'new' })
@@ -65,11 +36,6 @@ it('keeps every judge request inside the Jev size limit however many large signa
   expect(request.state.end.evidence).toMatch(/^TASK START[\s\S]*FINAL OUTCOME$/)
   expect(request.state.existingIncidents[0]).toEqual({ id: 'signal-0', sourceId: 'source-0' })
 })
-
-const chatEnd: IncidentEnd = { id: 'source', host: 'host', source: 'atelier-chat', sessionId: 'session', turnId: 'turn', endedAt: 1,
-  outcome: 'settled', locator: 'chat.history conversationId=original', evidence: '', incomplete: false }
-const repair: WorkflowIncident = { id: 'incident', host: 'host', kind: 'environment', sourceId: 'source', summary: 'unused',
-  conversationId: 'repair', status: 'queued', createdAt: 1, updatedAt: 1 }
 
 it('estimates UTF-16 windows without treating split surrogates as CJK', () => {
   const samples = ['abc', '雙語🚀', 'a'.repeat(4095) + '🚀日', '測試'.repeat(16000), String.fromCharCode(...Array.from({ length: 65536 }, (_, i) => i))]
@@ -108,4 +74,24 @@ it('checks the candidate index and ask before abstaining on ambiguous incident i
   await expect(judgeIncident(asked, signals, decide)).rejects.toThrow('Invalid incident match')
   decide.mockResolvedValue({ ...valid, existing: 'uncertain', ask: 'bad' })
   await expect(judgeIncident(asked, signals, decide)).rejects.toThrow('Invalid ask class')
+})
+
+it.each([0, 9, 10, 11, 40])('keeps the exact evidence budget at %i candidates', async n => {
+  const signals: WorkflowIncident[] = Array.from({ length: n }, (_, i) => ({
+    id: 'signal-' + i, sourceId: 'source-' + i, host: end.host, kind: 'workflow', status: 'signal',
+    summary: '任務🚀\n"\ud800', createdAt: 1, updatedAt: 1
+  }))
+  for (const source of ['operator-task', 'atelier-stage'] as const) for (const outcome of ['settled', 'awaiting_user']) {
+    const decide = vi.fn().mockResolvedValue({ verdict: 'none', existing: 'new', ask: 'unsure' })
+    const request = async (evidence: string) => {
+      await judgeIncident({ ...end, source, outcome, evidence }, signals, decide)
+      return decide.mock.calls.at(-1)![0]
+    }
+    const base = await request('')
+    expect(base.state.existingIncidents).toHaveLength(n)
+    const limit = JUDGE_TOKEN_BUDGET - estimateTokens(JSON.stringify(base))
+    const exact = '文'.repeat(limit)
+    expect((await request(exact)).state.end.evidence).toBe(exact)
+    expect((await request(exact + '文')).state.end.evidence).toContain('[evidence clipped')
+  }
 })

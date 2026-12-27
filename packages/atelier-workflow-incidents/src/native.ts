@@ -7,9 +7,10 @@ import type { IncidentDatabase, IncidentEnd } from '@atelier-main/workflow-incid
 
 export const NATIVE_INCIDENT_SCOPE_VERSION = 1
 
+const record = (value: unknown): Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
+
 export function createNativeScope(dataPath: () => string) {
   let header: Buffer | undefined
-  const record = (value: unknown): Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
   const canonicalDirectory = (path: string) => {
     try { return realpathSync(path) } catch { return resolve(path) }
   }
@@ -93,7 +94,6 @@ export function createIncidentDecoder(host: WorkflowIncidentHost, scope: ReturnT
   const { nativeMetadataScope } = scope
   const { tag, action, visible, terminal } = incidentPolicy
 
-  const record = (v: unknown): Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {}
   const text = (v: unknown) => typeof v === 'string' ? v : ''
 
   function append(cursor: IncidentCursor, value: string) {
@@ -144,12 +144,12 @@ export function createIncidentDecoder(host: WorkflowIncidentHost, scope: ReturnT
     if (result <= 0 || !turnId || !cursor.sessionId) return null
     const final = text(p.last_agent_message)
     if (final && !cursor.current.includes(final)) append(cursor, `final: ${final}`)
-    const evidence = `${cursor.history ? `Earlier session context (bounded):\n${cursor.history}\n` : ''}Current execution:\n${cursor.current}`
-    const end: IncidentEnd = { id: `codex:${context.host}:${cursor.sessionId}:${turnId}`, host: context.host, source: 'codex', sessionId: cursor.sessionId,
+    const evidence = result === 2 ? `${cursor.history ? `Earlier session context (bounded):\n${cursor.history}\n` : ''}Current execution:\n${cursor.current}` : null
+    const end: IncidentEnd | null = evidence === null ? null : { id: `codex:${context.host}:${cursor.sessionId}:${turnId}`, host: context.host, source: 'codex', sessionId: cursor.sessionId,
       turnId, endedAt, outcome: text(p.type), locator: context.path, evidence, incomplete: cursor.incomplete, providerRateLimited: cursor.providerRateLimited }
     cursor.history = appendEvidence(cursor.history, cursor.current, true).value
     cursor.current = ''; cursor.turnId = null
-    return result === 2 ? end : null
+    return end
   }
 
   return consumeIncidentEvent
