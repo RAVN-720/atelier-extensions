@@ -1,112 +1,126 @@
-import { useEffect, useMemo, useReducer } from 'react'
-import { useConfirmedRead } from '../useConfirmedRead'
+import { useSyncExternalStore } from 'react'
+import { pollInForeground } from '../../../../../../view-ui/reads'
+import { watchClient } from '../../../../../../view-ui/watch'
+import policy from '../../../roster.json'
+import { sameJson, shareStructure } from '../structural-share'
 import type { WorkspaceTransport } from '../transport'
 
 interface OwnerAvatar { id: string; status: 'generating' | 'ready' | 'failed'; dataUrl?: string }
 export interface OwnerSummary { id: string; handle: string; name: string; avatar: OwnerAvatar | null }
 
-// Confirmed reads survive remounts. Discard chat histories and pending interactions before caching.
-async function readMentions(client: WorkspaceTransport, signal: AbortSignal): Promise<OwnerSummary[]> {
-  const rows = await client.call<OwnerSummary[]>('owners.list', {}, undefined, signal)
-  return rows.map(({ id, handle, name, avatar }) => ({
-    id, handle, name,
-    avatar: avatar ? { id: avatar.id, status: avatar.status, dataUrl: avatar.dataUrl } : null
-  }))
-}
+type Avatar = { dataUrl?: string; request?: AbortController; retry?: ReturnType<typeof setTimeout>; stage: number }
+const rosters = new WeakMap<WorkspaceTransport, ReturnType<typeof createRoster>>()
 
-/** The confirmed owner list is shared across readers. Keep only its current avatar ids. */
-interface AvatarCache { bytes: Map<string, string>; inflight: Map<string, AbortController>; queued: Set<string>; failures: Map<string, number>; retries: Map<string, ReturnType<typeof setTimeout>>; listeners: Set<() => void> }
-const avatarCaches = new WeakMap<WorkspaceTransport, AvatarCache>()
-function avatarCacheFor(client: WorkspaceTransport): AvatarCache {
-  let cache = avatarCaches.get(client)
-  if (!cache) { cache = { bytes: new Map(), inflight: new Map(), queued: new Set(), failures: new Map(), retries: new Map(), listeners: new Set() }; avatarCaches.set(client, cache) }
-  return cache
-}
-/** Waits before refetching after the 1st, 2nd and later failures. */
-export const AVATAR_RETRY_MS = [10_000, 30_000, 60_000] as const
-function loadAvatar(client: WorkspaceTransport, cache: AvatarCache, id: string): void {
-  if (cache.bytes.has(id) || cache.inflight.has(id) || cache.retries.has(id)) return
-  // Leave transport connections available for page content and the live stream.
-  // A whole owner's roster must not queue image reads ahead of the next page.
-  if (cache.inflight.size >= 2) { cache.queued.add(id); return }
-  const controller = new AbortController()
-  cache.inflight.set(id, controller)
-  const failed = () => {
-    if (controller.signal.aborted) return
-    const attempt = (cache.failures.get(id) ?? 0) + 1
-    cache.failures.set(id, attempt)
-    // Retried with backoff while an avatar hook is mounted; the tile shows meanwhile. Unmounted, the next mount fetches again.
-    cache.retries.set(id, setTimeout(() => {
-      cache.retries.delete(id)
-      if (cache.listeners.size) loadAvatar(client, cache, id)
-    }, AVATAR_RETRY_MS[Math.min(attempt, AVATAR_RETRY_MS.length) - 1]))
+/** One roster per transport. Keep only mention fields and the current avatar
+ * slots across remounts. Requests, timers and the watch belong to subscribers. */
+function createRoster(client: WorkspaceTransport) {
+  let owners: OwnerSummary[] | null = null
+  let snapshot: OwnerSummary[] | null = null
+  const slots = new Map<string, Avatar>()
+  const listeners = new Set<() => void>()
+  let stop: (() => void) | undefined
+  function publish() {
+    if (!owners) return
+    const next = shareStructure(snapshot, owners.map(owner => {
+      const avatar = owner.avatar
+      const dataUrl = avatar?.status === 'ready' && !avatar.dataUrl && slots.get(avatar.id)?.dataUrl
+      return dataUrl ? { ...owner, avatar: { ...avatar, dataUrl } } : owner
+    }))
+    if (snapshot === next) return
+    snapshot = next
+    for (const listener of listeners) listener()
   }
-  void client.call<OwnerAvatar>('owners.avatar', { avatarId: id }, undefined, controller.signal).then(avatar => {
-    if (controller.signal.aborted) return
-    if (avatar?.status !== 'ready' || !avatar.dataUrl) { failed(); return }
-    cache.failures.delete(id)
-    cache.bytes.set(id, avatar.dataUrl)
-    for (const listener of [...cache.listeners]) listener()
-  }, failed).finally(() => {
-    if (cache.inflight.get(id) !== controller) return
-    cache.inflight.delete(id)
-    if (!cache.listeners.size) return
-    for (const next of cache.queued) {
-      if (cache.inflight.size >= 2) break
-      cache.queued.delete(next)
-      loadAvatar(client, cache, next)
+  function cancel(slot: Avatar) {
+    slot.request?.abort()
+    clearTimeout(slot.retry)
+    slot.request = slot.retry = undefined
+    slot.stage = 0
+  }
+  async function load(id: string, slot: Avatar) {
+    const request = slot.request = new AbortController()
+    try {
+      const avatar = await client.call<OwnerAvatar>('owners.avatar', { avatarId: id }, undefined, request.signal)
+      if (request.signal.aborted) return
+      if (avatar?.status === 'ready' && avatar.dataUrl) {
+        slot.dataUrl = avatar.dataUrl
+        publish()
+      }
+    } catch { /* Retry while the roster still references this avatar. */ }
+    finally {
+      if (!request.signal.aborted) {
+        slot.request = undefined
+        if (!slot.dataUrl) {
+          const [delay, stage] = policy.retries[slot.stage]
+          slot.stage = stage
+          slot.retry = setTimeout(() => { slot.retry = undefined; pump() }, delay)
+        }
+        // A transport can throw synchronously. Never recurse through the whole roster.
+        queueMicrotask(pump)
+      }
     }
-  })
+  }
+  function pump() {
+    if (!listeners.size) return
+    let running = 0
+    for (const slot of slots.values()) if (slot.request) running++
+    for (const [id, slot] of slots) {
+      if (!policy.start[running]) break
+      const state = Number(!!slot.dataUrl) | Number(!!slot.request) << 1 | Number(!!slot.retry) << 2
+      if (policy.start[running] & (1 << state)) { running++; void load(id, slot) }
+    }
+  }
+  async function read(signal: AbortSignal) {
+    try {
+      const rows = await client.call<OwnerSummary[]>('owners.list', {}, undefined, signal)
+      if (signal.aborted) return null
+      const next = rows.map(({ id, handle, name, avatar }) => ({
+        id, handle, name, avatar: avatar ? { id: avatar.id, status: avatar.status, dataUrl: avatar.dataUrl } : null
+      }))
+      if (sameJson(owners, next)) return policy.poll
+      owners = next
+      const wanted = new Set<string>()
+      for (const { avatar } of owners) if (avatar?.status === 'ready' && !avatar.dataUrl) wanted.add(avatar.id)
+      for (const [id, slot] of slots) if (!wanted.has(id)) { slots.delete(id); cancel(slot) }
+      for (const id of wanted) if (!slots.has(id)) slots.set(id, { stage: 0 })
+      publish()
+      pump()
+    } catch { /* The composer keeps the last confirmed roster until the next poll. */ }
+    return policy.poll
+  }
+  return {
+    snapshot: () => snapshot,
+    subscribe(listener: () => void) {
+      listeners.add(listener)
+      if (listeners.size === 1) {
+        // Resuming the host starts a fresh poll, superseding any queued
+        // workspace events from before suspension.
+        let poll: ReturnType<typeof pollInForeground> | undefined
+        const pause = () => { poll?.(); poll = undefined }
+        const resume = () => { pause(); poll = pollInForeground({ read }) }
+        document.addEventListener('atelier:background', pause)
+        document.addEventListener('atelier:resume', resume)
+        resume()
+        const unwatch = watchClient(client, () => poll?.now())
+        stop = () => {
+          document.removeEventListener('atelier:background', pause)
+          document.removeEventListener('atelier:resume', resume)
+          pause(); unwatch()
+          for (const slot of slots.values()) cancel(slot)
+        }
+        pump()
+      }
+      return () => {
+        if (!listeners.delete(listener) || listeners.size) return
+        const close = stop
+        stop = undefined
+        close?.()
+      }
+    }
+  }
 }
 
-/** Fills `dataUrl` on ready avatars from the client's avatar cache, fetching the ones it lacks. */
-function useAvatarBytes<T extends OwnerSummary>(client: WorkspaceTransport, owners: T[] | undefined): T[] | undefined {
-  const [version, render] = useReducer(n => n + 1, 0)
-  const cache = avatarCacheFor(client)
-  useEffect(() => {
-    cache.listeners.add(render)
-    return () => {
-      cache.listeners.delete(render)
-      if (cache.listeners.size) return
-      cache.queued.clear()
-      // The last reader left: free the HTTP connections for the destination page.
-      // Remove ownership immediately; a transport ignoring abort cannot block a return.
-      for (const controller of cache.inflight.values()) controller.abort()
-      cache.inflight.clear()
-      for (const timer of cache.retries.values()) clearTimeout(timer)
-      cache.retries.clear()
-      cache.failures.clear()
-    }
-  }, [cache])
-  useEffect(() => {
-    if (!Array.isArray(owners)) return
-    const wanted = new Set<string>()
-    for (const { avatar } of owners) if (avatar?.status === 'ready' && !avatar.dataUrl) wanted.add(avatar.id)
-    for (const id of cache.queued) if (!wanted.has(id)) cache.queued.delete(id)
-    for (const [id, controller] of cache.inflight) if (!wanted.has(id)) {
-      cache.inflight.delete(id)
-      controller.abort()
-    }
-    for (const [id, timer] of cache.retries) if (!wanted.has(id)) {
-      clearTimeout(timer)
-      cache.retries.delete(id)
-    }
-    for (const id of cache.failures.keys()) if (!wanted.has(id)) cache.failures.delete(id)
-    for (const id of cache.bytes.keys()) if (!wanted.has(id)) cache.bytes.delete(id)
-    for (const id of wanted) loadAvatar(client, cache, id)
-  }, [client, cache, owners])
-  // `version` marks new bytes in the cache.
-  return useMemo(() => !Array.isArray(owners) ? owners : owners.map(owner => {
-    const avatar = owner.avatar
-    if (avatar?.status !== 'ready' || avatar.dataUrl) return owner
-    const dataUrl = cache.bytes.get(avatar.id)
-    return dataUrl ? { ...owner, avatar: { ...avatar, dataUrl } } : owner
-  }), [owners, cache, version]) // eslint-disable-line react-hooks/exhaustive-deps
-}
-
-/** Owner list. `null` only until the first successful read. */
-export function useOwners(client: WorkspaceTransport): { owners: OwnerSummary[] | null; error: string | null; reload(): void } {
-  const { value, error, reload } = useConfirmedRead<OwnerSummary[]>(client, 'owners', signal => readMentions(client, signal))
-  const owners = useAvatarBytes(client, value)
-  return { owners: owners ?? null, error, reload }
+export function useOwners(client: WorkspaceTransport) {
+  let roster = rosters.get(client)
+  if (!roster) rosters.set(client, roster = createRoster(client))
+  return { owners: useSyncExternalStore(roster.subscribe, roster.snapshot, roster.snapshot) }
 }
