@@ -76,6 +76,15 @@ const sentence = (store: PromptStore, index: number): Place => placeOf(store.get
 const page = (store: PromptStore): EditPage => openPage(store.get().view!, 'o')!
 const stored = () => [...kept.keys()].filter(key => key.includes('/op/') || key.includes('/field/'))
 
+it('releases past revisions when no field or pending write needs their sentences', async () => {
+  const { store, written, state } = await open()
+  for (let i = 0; i < 80; i++) {
+    written('Revision ' + i + '.')
+    await store.read()
+  }
+  expect([...store['texts'].keys()]).toEqual([state.view.rev])
+})
+
 it('a choice shows at once and goes out again, under the same id, until the host has answered', async () => {
   const { store, state, writes } = await open()
   state.fail = 'offline'
@@ -239,9 +248,11 @@ it('of two sentences that read the same it is the right one, or the person is as
   await tick(20_000)
   expect(words()).toEqual([])
   expect(store.get().held).toMatchObject([{ quote: 'Run tests.', why: 'unsure', spots: [1, 2, 4] }])
+  expect([...store['texts'].keys()]).toEqual([state.view.rev - 1, state.view.rev])
   store.settleAt(store.get().held[0].id, 2)
   await tick()
   expect(state.view.decisions.map(item => [item.choice.kind, item.span?.from.sentence])).toEqual([['keep', 2]])
+  expect([...store['texts'].keys()]).toEqual([state.view.rev])
   expect(store.get().held).toEqual([])
 })
 it('a choice whose sentence is gone is listed with its quote, and never sent about another one', async () => {
