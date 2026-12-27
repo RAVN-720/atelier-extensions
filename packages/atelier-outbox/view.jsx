@@ -778,7 +778,7 @@ function Connections({ close }) {
           {slack && <label>{uiText("Slack 工作區")}<select value={domain} disabled={busy} onChange={e => setDomain(e.target.value)}>
             <option value="" disabled>{uiText("選擇工作區")}</option>
             {workspaces.map(w => <option key={w.workspace} value={w.workspace}>{w.workspace}</option>)}</select></label>}
-          {projectId && !data.workspaces.some(w => w.projectId === projectId) && <small>{uiText("專案收到第一則 Slack 私訊草稿後，才能連接原工作區。")}</small>}
+          {projectId && !service.startsWith('Discord ') && !data.workspaces.some(w => w.projectId === projectId) && <small>{uiText("專案收到第一則 Slack 私訊草稿後，才能連接原工作區。")}</small>}
           {service.startsWith('Discord ') && data.discord?.filter(item => !item.projectId || item.projectId === projectId).map(item => <Button key={item.id} variant="primary" disabled={busy}
             onClick={() => connect({ projectId, service, credential: item.id })}>{uiText('使用 ') + credentialLabel(item)}</Button>)}
           {service === 'GitHub' && data.github?.map(item => <Button key={item.id} variant="primary" disabled={busy}

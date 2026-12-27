@@ -1,7 +1,7 @@
 'use strict'
 
 const targetPattern = /^https:\/\/discord\.com\/channels\/([1-9]\d{16,19})\/([1-9]\d{16,19})(?:\/([1-9]\d{16,19}))?$/
-const hookPattern = /^https:\/\/discord\.com\/api\/webhooks\/([1-9]\d{16,19})\/[\w.-]{20,256}$/
+const hookPattern = /^https:\/\/discord\.com\/api\/(?:v10\/)?webhooks\/([1-9]\d{16,19})\/[\w.-]{20,256}$/
 const botPattern = /^[\w-]{16,64}\.[\w-]{4,16}\.[\w-]{16,128}$/
 const api = 'https://discord.com/api/v10'
 const hookService = 'Discord Webhook'

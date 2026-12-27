@@ -120,3 +120,14 @@ test('interrupted readback rechecks the original message without posting again',
   await assert.rejects(direct.verifyReceipt(ready,proof))
   assert.equal(calls.filter(r=>r.method==='POST').length,1)
 })
+
+test('versioned project webhook retains its URL for delivery and receipt',async t=>{
+  const {queue,direct,connect,calls,vault}=fixture(t,[destination,posted,posted])
+  vault.updates=token.replace('/api/', '/api/v10/')
+  await connect()
+  const item=queue.propose(origin,announcement)
+  queue.decide({items:await direct.bind([item]),action:'send'})
+  await queue.tick()
+  assert.deepEqual(calls.map(r=>r.url),[vault.updates,vault.updates+'?wait=true',vault.updates+'/messages/'+id])
+  assert.equal(queue.list().items[0].receipt,receipt)
+})
