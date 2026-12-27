@@ -91,6 +91,24 @@ beforeEach(() => {
 })
 
 describe('planning', () => {
+  it('learns only visible estimates while keeping every held task in stable priority order', async () => {
+    for (let i = 0; i < 75; i++) task('item-' + i)
+    task('late-priority', { priority: 'urgent' })
+    task('due', { dueDate: DATE })
+    task('held-a')
+    task('held-b', { priority: 'high' })
+    sql("UPDATE tasks SET project_id=NULL WHERE id NOT LIKE 'held-%'")
+    timeboxSaveScheduleRule({ text: 'Weekends', effect: { kind: 'projectDays', projectIds: ['p1'], weekdays: [6, 0] } })
+    const prepare = vi.spyOn(getDb().$client, 'prepare')
+    try {
+      const draft = await timeboxPlanningDraft({ date: DATE })
+      expect(draft.focus.map(item => item.id)).toEqual(['due', 'late-priority', ...Array.from({ length: 38 }, (_, i) => 'item-' + i)])
+      expect(draft.ruleHeld.map(item => item.id)).toEqual(['held-b', 'held-a'])
+      const reads = prepare.mock.calls.filter(([sql]) => /from "timebox_actuals"/i.test(sql))
+      expect(reads).toHaveLength(2)
+    } finally { prepare.mockRestore() }
+  })
+
   it.each(['high', 'urgent'])('selects %s focus candidates with reasons, due fragments, and capacity', async priority => {
     task('design', { title: '設計時間盒 UI', priority })
     task('dev', { title: '一般開發', workflowId: 'wf' })

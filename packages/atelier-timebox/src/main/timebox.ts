@@ -12,13 +12,13 @@ import {
   parseTimeboxReport, REPORT_MAX_MINUTES, type TimeboxReport,
   checkRepeatRule, nextOccurrence, occursOn, remainingRule, repeatLabel,
   askAgain, KIND_OVERRIDE_MIN, classifyWork, CLASS_REASONS, defaultFocusEstimate, FRAGMENT_ESTIMATES, fragmentKindKey,
-  FREE_KIND_KEY, learnedEstimate, taskKindKey, type ClassDecision, type TimeboxSettings, type WorkFacts
+  FREE_KIND_KEY, createFocusOrder, learnedEstimate, taskKindKey, type ClassDecision, type TimeboxSettings, type WorkFacts
 } from '../shared/timebox-rules'
 import { addDays, formatClock, formatClockRange, formatShortDate, isTimeboxDate, localDate, MINUTE_MS, minuteOfDay } from '../shared/timebox-time'
 
 import type { TimeboxHost } from './host'
 import { TimeboxRevisionConflict, type ProposalBasis, type ProposalEdit, type SeriesFields, type SeriesOp, type StoredDay, type StoredFocusItem, type StoredSeries, type TimeboxStore } from './timebox-store'
-import type { OpenTask, TimeboxSources, TimeboxCalendar, TimeboxScheduleRules } from '../runtime'
+import type { TimeboxSources, TimeboxCalendar, TimeboxScheduleRules } from '../runtime'
 
 export const REPORT_HELP = '看不懂這句話。可以說「晚 20 分」「還要 40 分」「插一件事 1 小時」或「這件今天做不完」。'
 
@@ -47,7 +47,6 @@ export function createTimeboxCommands(host: TimeboxHost, store: TimeboxStore, so
 
   const ESTIMATE_MIN = 5
   const ESTIMATE_MAX = 600
-  const MAX_CANDIDATES = 40
   const STALE_CODE = 'timebox_stale_proposal'
 
   function requireDate(value: unknown, today: string): string {
@@ -151,29 +150,48 @@ export function createTimeboxCommands(host: TimeboxHost, store: TimeboxStore, so
     const open = openTaskFacts(at, notes => notes && notes.length > 401
       ? Buffer.from(notes.slice(0, 401), 'utf16le').toString('utf16le') : notes)
     const decisions = await classifyAll(open.map(({ task, facts }) => ({ facts, notes: task.notes, projectName: task.projectName })), at)
-    const taskCandidate = ({ task, facts }: { task: OpenTask; facts: WorkFacts }): Candidate | null => {
-      const decision = decisions.get(task.id)!
-      if (decision.workClass !== 'focus') return null
-      const stored = saved.get(task.id)
+    const holds = scheduleRulesOn(date)
+    const reasons = new Map<number, string>()
+    const order = createFocusOrder()
+    // SQLite may contain noncanonical dates. Preserve exact JS string ordering
+    // while keeping titles, IDs and dates out of the guest.
+    const dates = new Map<string, number>()
+    for (const { task } of open) if (decisions.get(task.id)!.workClass === 'focus') dates.set(task.dueDate ?? '9999-99-99', 0)
+    let rank = 0
+    for (const due of [...dates.keys()].sort()) dates.set(due, rank++)
+    for (const [index, { task }] of open.entries()) {
+      if (decisions.get(task.id)!.workClass !== 'focus') continue
+      const stored = saved.get(task.id), reason = holds(task.projectId)
+      if (reason) reasons.set(index, reason)
+      order.offer_focus(index, !!stored, stored?.position ?? 0, carried.has(task.id), dates.get(task.dueDate ?? '9999-99-99')!,
+        taskPriorityRank(task.priority), task.updatedAt, !!reason)
+    }
+    const tasks: Candidate[] = [], held: MovedItem[] = []
+    // Read duration history only for returned rows. Adjacent tasks often
+    // share the same kind. Keep one history, even with many held projects.
+    let previousKind: string | undefined, history: ReturnType<typeof recentActuals> = []
+    const count = order.finish_focus()
+    for (let i = 0; i < count; i++) {
+      const index = order.focus_slot(i)
+      const { task, facts } = open[index]
+      const stored = saved.get(task.id), decision = decisions.get(task.id)!
       const base = stored?.estimateMinutes ?? carried.get(task.id)?.estimateMinutes ?? defaultFocusEstimate(task.complexityLevel)
-      const learned = stored ? { estimateMinutes: base, note: null } : learnedEstimate(base, recentActuals(facts.kindKey))
-      return {
+      if (!stored && facts.kindKey !== previousKind) {
+        previousKind = facts.kindKey
+        history = recentActuals(facts.kindKey)
+      }
+      const learned = stored ? { estimateMinutes: base, note: null } : learnedEstimate(base, history)
+      const reason = reasons.get(index)
+      if (reason) {
+        held.push({ id: task.id, title: task.title, estimateMinutes: learned.estimateMinutes, reason })
+        continue
+      }
+      tasks.push({
         id: task.id, taskId: task.id, title: task.title, projectName: task.projectName, reason: decision.reason ?? CLASS_REASONS.undecided,
         classSource: decision.source, estimateMinutes: learned.estimateMinutes, estimateNote: learned.note, kindKey: facts.kindKey, labels: null,
         selected: stored ? stored.selected : carried.has(task.id) || (task.dueDate !== null && task.dueDate <= date) || ['urgent', 'high'].includes(task.priority)
-      }
+      })
     }
-    const order = (task: OpenTask) => [saved.has(task.id) ? 0 : 1, saved.get(task.id)?.position ?? 0, carried.has(task.id) ? 0 : 1, task.dueDate ?? '9999-99-99', taskPriorityRank(task.priority), -task.updatedAt] as const
-    const compare = (a: readonly (string | number)[], b: readonly (string | number)[]) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1; return 0 }
-    // Focus work a scheduling rule keeps off this date is listed as held, not offered.
-    const holds = scheduleRulesOn(date)
-    const held: MovedItem[] = []
-    const tasks = open.sort((a, b) => compare(order(a.task), order(b.task))).flatMap(entry => {
-      const candidate = taskCandidate(entry)
-      const reason = candidate && holds(entry.task.projectId)
-      if (candidate && reason) held.push({ id: candidate.id, title: candidate.title, estimateMinutes: candidate.estimateMinutes, reason })
-      return candidate && !reason ? [candidate] : []
-    }).slice(0, MAX_CANDIDATES)
     const free = (item: { id: string; title: string; estimateMinutes: number; selected: boolean; reason: string; labels?: FocusLabels | null }): Candidate => ({
       id: item.id, taskId: null, title: item.title, projectName: null, reason: item.reason, classSource: 'user',
       estimateMinutes: item.estimateMinutes, selected: item.selected, estimateNote: null, kindKey: FREE_KIND_KEY, labels: item.labels ?? null

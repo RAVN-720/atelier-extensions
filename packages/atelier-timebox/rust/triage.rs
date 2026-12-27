@@ -91,6 +91,19 @@ pub fn stage_kind(name: &[u16]) -> u32 {
 }
 
 pub fn learned(raw: &[f64]) -> Option<Vec<f64>> {
+    let (&estimate, records) = raw.split_first()?;
+    let ratio = median(records)?;
+    if ratio < 0. {
+        return Some(vec![estimate, -1.]);
+    }
+    let rounded = ((estimate * ratio / 5.).round() * 5.).max(5.);
+    if rounded >= estimate {
+        return Some(vec![estimate, -1.]);
+    }
+    Some(vec![rounded, ((1. - ratio) * 100.).round()])
+}
+
+fn median(raw: &[f64]) -> Option<f64> {
     if raw.len() % 2 != 0 {
         return None;
     }
@@ -103,7 +116,7 @@ pub fn learned(raw: &[f64]) -> Option<Vec<f64>> {
         }
     }
     if n < triage_limit(4) as usize {
-        return Some(vec![-1.]);
+        return Some(-1.);
     }
     values[..n].sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let mid = n / 2;
@@ -112,7 +125,7 @@ pub fn learned(raw: &[f64]) -> Option<Vec<f64>> {
     } else {
         (values[mid - 1] + values[mid]) / 2.
     };
-    Some(vec![if ratio > triage_limit(6) { -1. } else { ratio }])
+    Some(if ratio > triage_limit(6) { -1. } else { ratio })
 }
 
 #[cfg(test)]
@@ -147,11 +160,92 @@ mod tests {
     }
     #[test]
     fn ignores_invalid_and_old_durations() {
-        assert_eq!(learned(&[0., 2., 10., 4., 10., 6.]), Some(vec![-1.]));
-        assert_eq!(
-            learned(&[10., 9., 10., 7., 10., 8., 10., 8.]),
-            Some(vec![0.8])
-        );
-        assert_eq!(learned(&[1., 1.].repeat(12)), Some(vec![-1.]));
+        assert_eq!(median(&[0., 2., 10., 4., 10., 6.]), Some(-1.));
+        assert_eq!(median(&[10., 9., 10., 7., 10., 8., 10., 8.]), Some(0.8));
+        assert_eq!(median(&[1., 1.].repeat(12)), Some(-1.));
     }
+}
+
+// A fresh guest per planning pass keeps all held tasks but only the best
+// forty offered ones. Numeric ranks preserve the host's UTF-16 date order.
+const FOCUS_LIMIT: usize = 40;
+type Rank = [f64; 7];
+#[derive(Default)]
+struct Focus {
+    offered: Vec<Rank>,
+    held: Vec<Rank>,
+}
+impl Focus {
+    fn consider(&mut self, rank: Rank, held: bool) {
+        if held {
+            self.held.push(rank);
+            return;
+        }
+        let at = self.offered.partition_point(|r| *r < rank);
+        if at < FOCUS_LIMIT {
+            if self.offered.len() == FOCUS_LIMIT {
+                self.offered.pop();
+            }
+            self.offered.insert(at, rank);
+        }
+    }
+
+    fn finish(&mut self) -> usize {
+        self.held
+            .sort_unstable_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        self.held.len() + self.offered.len()
+    }
+    fn slot(&self, i: usize) -> usize {
+        self.offered
+            .get(i)
+            .or_else(|| self.held.get(i - self.offered.len()))
+            .map_or(usize::MAX, |row| row[6] as usize)
+    }
+}
+
+thread_local! {static FOCUS: std::cell::RefCell<Focus> = std::cell::RefCell::new(Focus::default());}
+#[no_mangle]
+pub extern "C" fn offer_focus(
+    slot: u32,
+    saved: bool,
+    position: f64,
+    carried: bool,
+    due: u32,
+    priority: f64,
+    updated: f64,
+    held: bool,
+) {
+    let rank = [
+        (!saved) as u8 as f64,
+        position,
+        (!carried) as u8 as f64,
+        due as f64,
+        priority,
+        -updated,
+        slot as f64,
+    ];
+    FOCUS.with_borrow_mut(|queue| queue.consider(rank, held))
+}
+#[no_mangle]
+pub extern "C" fn finish_focus() -> usize {
+    FOCUS.with_borrow_mut(Focus::finish)
+}
+#[no_mangle]
+pub extern "C" fn focus_slot(i: usize) -> usize {
+    FOCUS.with_borrow(|queue| queue.slot(i))
+}
+#[test]
+fn focus_is_bounded_and_ordered_across_equal_ranks() {
+    let mut queue = Focus::default();
+    for i in 0..5000 {
+        queue.consider([1., 0., 1., 0., 0., 0., i as f64], i % 100 == 0);
+    }
+    queue.consider([0., 1., 1., 0., 0., 0., 5000.], false);
+    assert_eq!(queue.finish(), 90);
+    assert_eq!(queue.slot(0), 5000);
+    assert_eq!(queue.slot(1), 1);
+    assert_eq!(queue.slot(39), 39);
+    assert_eq!(queue.slot(40), 0);
+    assert_eq!(queue.slot(89), 4900);
+    assert_eq!(queue.slot(90), usize::MAX);
 }

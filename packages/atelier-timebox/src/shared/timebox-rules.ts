@@ -13,6 +13,15 @@ interface CalendarPolicy {
   calendar_keep(focus: boolean, fragment: boolean, deleted: boolean, hasEvent: boolean): number
   calendar_end(start: number, end: number, minute: number): number
 }
+interface FocusOrder {
+  offer_focus(slot: number, saved: boolean, position: number, carried: boolean, due: number, priority: number, updated: number, held: boolean): void
+  finish_focus(): number
+  focus_slot(index: number): number
+}
+
+// A pass may be interrupted by a store exception. Its queue must not be reused.
+export const createFocusOrder = () => new WebAssembly.Instance(compiled).exports as unknown as FocusOrder
+
 interface Engine extends CalendarPolicy {
   block_status(done: boolean, current: boolean, closed: boolean, end: number, now: number): number
   settings_error(start: number, end: number, noStart: boolean, noEnd: boolean, lunchStart: number, lunchEnd: number,
@@ -180,8 +189,6 @@ export function mergeTimeboxSettings(previous: TimeboxSettings, patch: Partial<T
 
 // ─── Minutes ─────────────────────────────────────────────────────────────────
 
-export const round5 = (minutes: number) => Math.max(5, Math.round(minutes / 5) * 5)
-
 /** 120 → [60, 60]; 200 → [65, 65, 70]. Parts are multiples of 5 and sum to the rounded total. */
 export function splitFocusMinutes(minutes: number, splitMinutes: number): number[] {
   return Array.from(schedule(2, 2, v => v.set([minutes, splitMinutes])))
@@ -298,16 +305,14 @@ export interface DurationRecord { estimateMinutes: number; actualMinutes: number
 /** With ≥3 records whose median actual/estimate is ≤ 0.85, shrink the estimate (rounded to 5). Records are newest first. */
 export function learnedEstimate(estimateMinutes: number, records: readonly DurationRecord[]): { estimateMinutes: number; note: string | null } {
   const n = Math.min(LEARNING_RECENT_RECORDS, records.length)
-  const [median] = schedule(6, 2 * n, buffer => {
+  const [minutes, faster] = schedule(6, 1 + 2 * n, buffer => {
+    buffer[0] = estimateMinutes
     for (let i = 0; i < n; i++) {
-      buffer[2 * i] = records[i].estimateMinutes
-      buffer[2 * i + 1] = records[i].actualMinutes
+      buffer[2 * i + 1] = records[i].estimateMinutes
+      buffer[2 * i + 2] = records[i].actualMinutes
     }
   })
-  if (median < 0) return { estimateMinutes, note: null }
-  const shrunk = round5(estimateMinutes * median)
-  if (shrunk >= estimateMinutes) return { estimateMinutes, note: null }
-  return { estimateMinutes: shrunk, note: `這類工作通常比預估快 ${Math.round((1 - median) * 100)}%` }
+  return { estimateMinutes: minutes, note: faster < 0 ? null : `這類工作通常比預估快 ${faster}%` }
 }
 
 
@@ -401,11 +406,6 @@ function reportText(input: string, method: number) {
   return { engine, value, output }
 }
 export const normalizeReport = (text: string) => reportText(text, 1).output()
-export function toNumber(text: string): number | null {
-  if (/^\d/.test(text)) return Number(text)
-  const n = reportText(text, 0).value
-  return Number.isNaN(n) ? null : n
-}
 export const parseDuration = (text: string) => reportText(text, 2).value || null
 export function parseTimeboxReport(text: string): TimeboxReport | null {
   const { engine, value, output } = reportText(text, 3)

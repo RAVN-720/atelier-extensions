@@ -317,9 +317,6 @@ pub extern "C" fn read_report(method: i32) -> f64 {
         return BUF.with_borrow(|b| super::triage::stage_kind(&b.value) as f64);
     }
     BUF.with_borrow_mut(|b| {
-        if method == 0 {
-            return number(&b.value).unwrap_or(f64::NAN);
-        }
         let clean = normalized(&b.value);
         if method == 1 {
             b.value = clean;
