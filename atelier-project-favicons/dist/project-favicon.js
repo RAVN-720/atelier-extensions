@@ -330,11 +330,12 @@ function createProjectFaviconService(host) {
     const lifetime = new AbortController();
     let disposed = false;
     let stopLoop;
-    /** Inputs that decide identity; checked again after asynchronous reads. */
-    function resolutionInputs(project, resources) {
-        return JSON.stringify([project.name, project.color, project.directory, project.iconPath,
-            projectIconRoots(project.directory, resources), (0, host_1.pickFaviconSource)(resources), (0, host_1.pickVendorAvatarUrls)(resources)]);
+    // Keep only derived sources across awaits. Hosts can reuse and mutate their rows.
+    function sources(id, directory) {
+        const rows = host.readResources(id);
+        return { roots: projectIconRoots(directory, rows), webSource: (0, host_1.pickFaviconSource)(rows), avatars: (0, host_1.pickVendorAvatarUrls)(rows) };
     }
+    const same = (a, b) => a.length === b.length && a.every((value, i) => value === b[i]);
     async function firstLocalIcon(candidates) {
         for (const candidate of candidates) {
             const url = await readLocalIconFile(candidate.path);
@@ -357,8 +358,7 @@ function createProjectFaviconService(host) {
      *
      * Null means every source came up empty and the caller must draw one.
      */
-    async function resolveIconSources(project, resources, webSource, remote) {
-        const roots = projectIconRoots(project.directory, resources);
+    async function resolveIconSources(project, { roots, webSource, avatars }, remote) {
         if (project.iconPath) {
             const pinned = await readPinnedProjectIcon(project.iconPath, roots);
             if (pinned)
@@ -389,7 +389,7 @@ function createProjectFaviconService(host) {
         const lesser = await firstLocalIcon([...candidatesOfTier(local, 'icon'), ...candidatesOfTier(local, 'avatar')]);
         if (lesser)
             return lesser;
-        for (const avatar of (0, host_1.pickVendorAvatarUrls)(resources)) {
+        for (const avatar of avatars) {
             if (disposed)
                 return null;
             const url = await fetchSource(avatar, remote, 'avatar');
@@ -421,9 +421,8 @@ function createProjectFaviconService(host) {
         const generation = Symbol();
         resolveGeneration.set(projectId, generation);
         try {
-            const resources = host.readResources(projectId);
-            const webSource = (0, host_1.pickFaviconSource)(resources);
-            const found = await resolveIconSources(project, resources, webSource, { fetchImpl, lookupImpl, decode: decodePaintableIcon, lifetime: lifetime.signal });
+            const initial = sources(projectId, project.directory);
+            const found = await resolveIconSources(project, initial, { fetchImpl, lookupImpl, decode: decodePaintableIcon, lifetime: lifetime.signal });
             if (disposed)
                 return null;
             const resolution = found ?? (isPixelProject(project) ? null : {
@@ -438,10 +437,12 @@ function createProjectFaviconService(host) {
             if (resolveGeneration.get(projectId) !== generation)
                 return url;
             const stored = host.readProject(projectId);
-            if (!stored)
+            if (!stored || stored.name !== project.name || stored.color !== project.color ||
+                stored.directory !== project.directory || stored.iconPath !== project.iconPath)
                 return url;
-            const currentResources = host.readResources(projectId);
-            if (resolutionInputs(stored, currentResources) !== resolutionInputs(project, resources))
+            const current = sources(projectId, stored.directory);
+            if (initial.webSource?.pageUrl !== current.webSource?.pageUrl || initial.webSource?.origin !== current.webSource?.origin ||
+                !same(initial.roots, current.roots) || !same(initial.avatars, current.avatars))
                 return url;
             const changed = url !== stored.faviconUrl || sourceKey !== stored.faviconSourceUrl;
             host.writeCache(projectId, { faviconUrl: url, faviconSourceUrl: sourceKey, faviconFetchedAt: now });
