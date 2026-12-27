@@ -62,7 +62,7 @@ beforeEach(() => {
   mkdirSync(host.repo, { recursive: true })
   host.script = join(directory, 'worktree-caches.mjs')
   writeFileSync(host.script, '// fixture only\n')
-  service = createWorktreeCacheService(dependencies, host.script)
+  service = createWorktreeCacheService(dependencies, host.script, undefined, 'darwin')
   host.db = Object.assign(new DatabaseSync(join(directory, 'ownership.sqlite')), { name: join(directory, 'ownership.sqlite') })
   host.db.exec('PRAGMA journal_mode=WAL')
   host.db.exec(`CREATE TABLE projects(directory TEXT); CREATE TABLE project_resources(kind TEXT,path TEXT);
@@ -125,6 +125,21 @@ it('aggregates co-ownership conservatively and rejects invalid timestamps as act
   task('active', 'in_progress', { worktreePath: '~/coowned' })
   task('invalid', 'done', { worktreePath: '~/invalid' }, null, Number.NaN)
   expect(buildWorktreeOwnersManifest().owned.every(x => x.state === 'active')).toBe(true)
+})
+it.each(['daily', 'disk-check', 'completed', 'host'] as const)('skips %s before checking owners or launching a child on Windows', async source => {
+  const worktreeOwners = vi.fn(async () => null)
+  const write = vi.fn(writePrivateJson)
+  const windows = createWorktreeCacheService({ ...dependencies, worktreeOwners, writePrivateJson: write }, host.script, undefined, 'win32')
+  const requests = [false, false, true].map(dryRun => windows.run({ source, dryRun }))
+  expect(await Promise.all(requests)).toEqual([false, false, true].map(dryRun => ({
+    freedBytes: 0, deleted: 0, skipped: { 'worktree-caches': 'unsupported-platform' },
+    availableBefore: 0, availableAfter: 0, dryRun, reportPath: null,
+    planned: 0, removedWorktrees: 0, plannedWorktrees: 0
+  })))
+  expect(worktreeOwners).not.toHaveBeenCalled()
+  expect(host.execFile).not.toHaveBeenCalled()
+  expect(write).not.toHaveBeenCalled()
+  expect(existsSync(marker())).toBe(false)
 })
 it.each(['legacy', 'coordinator', 'coordinator retry'])('writes private %s ownership and launches an asynchronous bounded child with argument arrays', async mode => {
   const snapshot = { ...buildWorktreeOwnersManifest(), runsStatus: 'ok' as const, runs: {

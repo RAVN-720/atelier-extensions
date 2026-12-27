@@ -17,7 +17,7 @@ const fixture = {
 const runWorktreeCachePrune = vi.fn<DiskCleanupHost['pruneWorktrees']>()
 const runAgentOutputsArchive = vi.fn<DiskCleanupHost['archiveAgentOutputs']>()
 const unexpected = () => { throw new Error('Unexpected host access') }
-const { pruneBeforeCleanup, pruneArtifactRoots } = createDiskCleanupService({
+const host: DiskCleanupHost = {
   sourceRepository: () => fixture.repo,
   dataPath: () => fixture.data,
   bundleCommit: () => fixture.commit,
@@ -26,7 +26,8 @@ const { pruneBeforeCleanup, pruneArtifactRoots } = createDiskCleanupService({
   archiveAgentOutputs: runAgentOutputsArchive,
   db: unexpected, createTask: unexpected, readTask: unexpected, updateTask: unexpected,
   scheduleTask: unexpected, closeTask: unexpected, taskUpdated: unexpected, hasPendingChatMessages: unexpected, notify: unexpected
-})
+}
+const { pruneBeforeCleanup, pruneArtifactRoots } = createDiskCleanupService(host, 'darwin')
 
 let directory: string
 let warn: ReturnType<typeof vi.spyOn>
@@ -80,11 +81,19 @@ it('runs a bounded asynchronous Node child with paths as arguments and maps its 
   expect(warn).not.toHaveBeenCalled()
 })
 it.each([
-  'repository'
-])('skips an unavailable %s without launching a child', async missing => {
-  if (missing === 'repository') fixture.repo = null
-  else rmSync(join(fixture.repo!, 'scripts/artifact-retention.mjs'))
-  await expect(pruneArtifactRoots()).resolves.toBeNull()
+  { platform: 'win32', expected: { freedBytes: 0, deleted: 0, skipped: { 'artifact-retention': 'data-path-missing' } } },
+  { platform: 'darwin', expected: null }
+] as const)('reports an unavailable repository on $platform without launching a child', async ({ platform, expected }) => {
+  fixture.repo = null
+  await expect(createDiskCleanupService(host, platform).pruneArtifactRoots()).resolves.toEqual(expected)
+  expect(fixture.execFile).not.toHaveBeenCalled()
+})
+it('preserves both Windows skip reasons without reporting a missing worktree report', async () => {
+  fixture.repo = null
+  runWorktreeCachePrune.mockResolvedValue({ freedBytes: 0, deleted: 0, skipped: { 'worktree-caches': 'unsupported-platform' } })
+  await expect(createDiskCleanupService(host, 'win32').pruneBeforeCleanup()).resolves.toEqual({
+    freedBytes: 0, deleted: 0, skipped: { 'worktree-caches': 'unsupported-platform', 'artifact-retention': 'data-path-missing' }
+  })
   expect(fixture.execFile).not.toHaveBeenCalled()
 })
 it.each([
