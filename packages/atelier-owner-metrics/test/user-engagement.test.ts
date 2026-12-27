@@ -6,8 +6,8 @@ import Database from 'better-sqlite3'
 import { migratedMemoryDb } from '@atelier-test/migrated-db'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { migrateOwnerAuthorColumns } from '@atelier-main/db/owners'
-import { dayStart, dayEnd } from './modules/atelier-owner-scoreboard'
-import { activeWaitMs, isQuietHour, nextWakingStart, userTexts, userActions, userActivityTimes, userSessions, userWaits, openUserWaits, userDayReport, computeUserMetric, userOwnerConversationIds } from './modules/user-engagement'
+const { dayStart, dayEnd } = metrics['atelier-owner-scoreboard']
+const { activeWaitMs, isQuietHour, nextWakingStart, userTexts, userActions, userActivityTimes, userSessions, userWaits, openUserWaits, userDayReport, computeUserMetric, userOwnerConversationIds } = metrics['user-engagement']
 
 const D = '2026-11-01', H = 3_600_000, at = (hour: number, date = D) => dayStart(date) + hour * H
 let db: Database.Database, seq: number
@@ -270,6 +270,27 @@ describe('waits and daily score', () => {
     expect(report.deductions.filter(row => row.kind === 'mood').map(row => row.points)).toEqual([10])
     expect(userDayReport(db,D,at(10)).mood).toBeNull()
     expect(userDayReport(db,D,at(15))).toEqual(report)
+  })
+  it('samples scalar metrics without reading report labels or unrelated histories', () => {
+    owner(); conversation('sample')
+    for (let i = 0; i < 8; i++) {
+      mood(message('sample', at(10), 'fixture'), i % 2 ? 'annoyed' : 'upset')
+      form(at(8, '2026-10-30'), i % 2 ? at(9) : null)
+    }
+    const report = userDayReport(db, D, dayEnd(D))
+    const prepare = vi.spyOn(db, 'prepare')
+    try {
+      expect(computeUserMetric(db, 'user_score', D)).toBe(report.score)
+      expect(computeUserMetric(db, 'user_mood', D)).toBe(report.mood)
+      expect(prepare.mock.calls.some(([sql]) => sql.includes('substr(m.content'))).toBe(false)
+      prepare.mockClear()
+      expect(computeUserMetric(db, 'user_response_hours', D)).toBe(report.responseHours)
+      expect(prepare.mock.calls.some(([sql]) => sql.includes('user_message_moods'))).toBe(false)
+      prepare.mockClear()
+      expect(computeUserMetric(db, 'user_actions', D)).toBe(report.actions)
+      expect(prepare.mock.calls.some(([sql]) => sql.includes('user_presence'))).toBe(false)
+      expect(computeUserMetric(db, 'user_sessions', D)).toBe(report.sessions)
+    } finally { prepare.mockRestore() }
   })
   it('returns the five metrics, with null mood and response time on an empty day', () => {
     expect(computeUserMetric(db,'user_score',D)).toBe(50)

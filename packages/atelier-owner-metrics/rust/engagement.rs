@@ -16,6 +16,7 @@ struct Day {
     mood_total: f64,
     mood_count: u32,
     pending: u32,
+    stale: u32,
     used: [f64; 4],
     total: f64,
 }
@@ -121,18 +122,100 @@ pub extern "C" fn day_finish() -> f64 {
 pub extern "C" fn day_times() -> *const f64 {
     DAY.with_borrow(|day| day.timeline.as_ref().unwrap().as_ptr())
 }
+// Shared by itemized reports and scalar samples. A scalar has no labels
+// or per-item allocation to preserve. Capping the sum is order independent.
+const GOALS: [(f64, f64); 2] = [(3., 10.), (10., 2.)];
+const SLOW: f64 = 4. * HOUR;
+const VERY_SLOW: f64 = 15. * HOUR;
+const STALE: f64 = 15. * HOUR;
+const STALE_LIMIT: u32 = 5;
+const STALE_POINTS: f64 = 5.;
+const WAIT_POINTS: [f64; 3] = [0., 3., 6.];
+const WAIT_CAP: f64 = 30.;
+const MOOD_CAP: f64 = 30.;
+
+#[no_mangle]
+pub extern "C" fn score_rule(field: usize) -> f64 {
+    [
+        GOALS[0].0, GOALS[0].1, GOALS[1].0, GOALS[1].1,
+        SLOW, WAIT_POINTS[1], VERY_SLOW, WAIT_POINTS[2],
+        STALE, STALE_POINTS, STALE_LIMIT as f64, WAIT_CAP, MOOD_CAP,
+    ].get(field).copied().unwrap_or(f64::NAN)
+}
+
+#[no_mangle]
+pub extern "C" fn missing_points(bucket: usize, count: f64) -> f64 {
+    GOALS.get(bucket).map_or(0., |(target, cost)| (target - count).max(0.) * cost)
+}
+
+fn response_level(elapsed: f64, slow: f64, very_slow: f64) -> u32 {
+    if elapsed > very_slow {
+        2
+    } else {
+        u32::from(elapsed > slow)
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn sample_wait(stale: bool, elapsed: f64) {
+    DAY.with_borrow_mut(|day| {
+        let points = if stale {
+            if day.stale >= STALE_LIMIT || elapsed < STALE {
+                return;
+            }
+            day.stale += 1;
+            STALE_POINTS
+        } else {
+            WAIT_POINTS[response_level(elapsed, SLOW, VERY_SLOW) as usize]
+        };
+        day.deduct(2, points, WAIT_CAP);
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn sample_loss(tag: usize) {
+    if let Some(&(_, points)) = MOODS.get(tag) {
+        DAY.with_borrow_mut(|day| day.deduct(3, points, MOOD_CAP));
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn sample_score(actions: f64) -> f64 {
+    DAY.with_borrow(|day| {
+        let missing = missing_points(0, day.sessions as f64) + missing_points(1, actions);
+        (100. - day.total - missing).max(0.)
+    })
+}
+
+#[test]
+fn scalar_scores_keep_thresholds_caps_and_session_gaps() {
+    assert_eq!(sample_score(0.), 50.);
+    sample_wait(false, SLOW);
+    sample_wait(true, STALE - 1.);
+    assert_eq!(sample_score(0.), 50.);
+    for _ in 0..7 {
+        sample_wait(true, STALE);
+    }
+    assert_eq!(sample_score(0.), 25.);
+    sample_wait(false, VERY_SLOW);
+    assert_eq!(sample_score(0.), 22.);
+    sample_wait(false, VERY_SLOW + 1.);
+    for _ in 0..9 {
+        sample_loss(2);
+    }
+    assert_eq!(sample_score(0.), 0.);
+    assert_eq!(sample_score(10.), 10.);
+    assert_eq!(sample_score(11.), 10.);
+    assert!(response_median().is_nan());
+}
+
 // Reports need every elapsed duration for the median, but only slow
 // responses need a sorted, labeled row. Future completions count for neither.
 #[no_mangle]
 pub extern "C" fn day_response(end: f64, now: f64, elapsed: f64, slow: f64, very_slow: f64) -> u32 {
     if end <= now {
         DAY.with_borrow_mut(|day| day.responses.push(elapsed / HOUR));
-        if elapsed > very_slow {
-            return 2;
-        }
-        if elapsed > slow {
-            return 1;
-        }
+        return response_level(elapsed, slow, very_slow);
     }
     0
 }

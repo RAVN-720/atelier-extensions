@@ -8,9 +8,21 @@ import { Bot, MessageSquare, CircleCheck, CircleHelp, CircleMinus, Clock, Trendi
 import { LoadingSkeleton } from '../../../view-ui/LoadingSkeleton'
 import { pollInForeground } from '../../../view-ui/reads'
 import { useSustainedText } from '../../../view-ui/useSustained'
-import { isOwnerStatus, type OwnerAPI } from './atelier-owner-transport'
 import type { OwnerBet, OwnerBetTarget, OwnerRate, OwnerStatus } from '@atelier-shared/contracts/atelier-owner'
 import panel from './panel.json'
+
+export interface OwnerAPI {
+  status(): Promise<OwnerStatus>
+  openChat(): Promise<{ conversationId: string }>
+}
+
+/** Shape guard for owner.status: a stub transport or an unrelated reply must
+ * hide the owner section rather than break the page. */
+function isOwnerStatus(value: unknown): value is OwnerStatus {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const v = value as Partial<OwnerStatus>
+  return !!v.settings && typeof v.settings === 'object' && typeof v.settings.enabled === 'boolean' && Array.isArray(v.bets)
+}
 
 const icons = { CircleCheck, CircleHelp, CircleMinus, Clock, TrendingDown }
 const label = (table: Record<string, string>, key: string) => Object.hasOwn(table, key) ? uiText(table[key]) : key

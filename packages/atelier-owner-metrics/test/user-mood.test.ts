@@ -1,14 +1,14 @@
 import {beforeEach as beforeMetrics} from 'vitest'
-import {registerOwnerMetrics} from './extension'
+import {metrics, registerOwnerMetrics} from './extension'
 beforeMetrics(registerOwnerMetrics)
 // @vitest-environment node
 import Database from 'better-sqlite3'
 import { migratedMemoryDb } from '@atelier-test/migrated-db'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { dayStart } from './modules/atelier-owner-scoreboard'
+const { dayStart } = metrics['atelier-owner-scoreboard']
 import { readOwnerState, writeOwnerState } from '@atelier-main/atelier-owner-store'
-import { classifyUserMoods, userMoodDone, USER_MOOD_LIMITS } from './modules/user-mood'
-import { userActions, userDayReport } from './modules/user-engagement'
+const { classifyUserMoods, userMoodDone } = metrics['user-mood']
+const { userActions, userDayReport, USER_MOOD_LIMITS } = metrics['user-engagement']
 import type { decideWithJev } from '@atelier-main/jev-router'
 
 const D = '2026-11-01', H = 3_600_000, at = (hour: number, date = D) => dayStart(date) + hour * H

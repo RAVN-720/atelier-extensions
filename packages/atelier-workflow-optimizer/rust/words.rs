@@ -155,3 +155,44 @@ mod tests {
         assert!(draft(&input[..input.len() - 1]).is_none())
     }
 }
+
+// Six words per active edit: from, to, original slot, previous and next
+// source units, last replacement unit (plus one, zero means deletion).
+// Slot breaks ties without allocating a second set of edits for stable sort.
+pub fn compose(data: &mut [u32]) -> bool {
+    let (rows, tail) = data.as_chunks_mut::<6>();
+    if !tail.is_empty() {
+        return false;
+    }
+    rows.sort_unstable_by_key(|row| (row[0], row[2]));
+    let mut cursor = 0;
+    let mut trailing_space = false;
+    for [from, to, _, left, right, replacement] in rows {
+        if *from > cursor {
+            trailing_space = space(*left);
+        }
+        if *replacement != 0 {
+            trailing_space = space(*replacement - 1);
+        } else if trailing_space && space(*right) {
+            *to = to.saturating_add(1);
+        }
+        cursor = *to;
+    }
+    true
+}
+
+#[test]
+fn compose_keeps_ties_and_collapses_only_one_adjacent_space() {
+    let mut rows = [
+        3, 4, 2, 0, 32, 0,
+        1, 3, 1, 0, 0xfeff, 0,
+        1, 1, 0, 0, 0, 0x3000 + 1,
+    ];
+    assert!(compose(&mut rows));
+    assert_eq!(rows, [
+        1, 1, 0, 0, 0, 0x3000 + 1,
+        1, 4, 1, 0, 0xfeff, 0,
+        3, 5, 2, 0, 32, 0,
+    ]);
+    assert!(!compose(&mut rows[1..]));
+}

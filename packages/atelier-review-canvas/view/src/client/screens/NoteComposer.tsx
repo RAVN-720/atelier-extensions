@@ -9,7 +9,7 @@ import { useComposerLayout } from './useComposerLayout'
 import { bridge } from '../../../bridge'
 import { useMentionAutocomplete } from '../owners/useMentionAutocomplete'
 import { MentionPicker, mentionOptionId } from '../owners/MentionPicker'
-import type { OwnerSummary } from '../../shared/contracts/owners'
+import type { OwnerSummary } from '../owners/useOwners'
 import './note-composer.css'
 export function NoteComposer({ value, onChange, onSubmit, onEscape, label, placeholder, sendLabel = uiText('加入意見'), before, after, autoFocus = false, disabled = false, canSubmit, className = '', dictation, onVoice, mentionOwners }: {
  client?: unknown; /** The same candidates and aliases as chat; omitted by ordinary note composers. */ mentionOwners?: OwnerSummary[]; value: string; onChange: (text: string) => void; onSubmit?: () => void; onEscape?: () => void; label: string; placeholder: string; sendLabel?: string; before?: ReactNode; after?: ReactNode; autoFocus?: boolean; disabled?: boolean; inactive?: boolean; canSubmit?: boolean; className?: string; dictation?: () => (text: string) => void; onVoice?: (busy: boolean) => void

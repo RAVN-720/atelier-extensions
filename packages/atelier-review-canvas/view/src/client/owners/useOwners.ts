@@ -1,7 +1,18 @@
 import { useEffect, useMemo, useReducer } from 'react'
-import type { OwnerAvatar, OwnerSummary } from '../../shared/contracts/owners'
 import { useConfirmedRead } from '../useConfirmedRead'
 import type { WorkspaceTransport } from '../transport'
+
+interface OwnerAvatar { id: string; status: 'generating' | 'ready' | 'failed'; dataUrl?: string }
+export interface OwnerSummary { id: string; handle: string; name: string; avatar: OwnerAvatar | null }
+
+// Confirmed reads survive remounts. Discard chat histories and pending interactions before caching.
+async function readMentions(client: WorkspaceTransport, signal: AbortSignal): Promise<OwnerSummary[]> {
+  const rows = await client.call<OwnerSummary[]>('owners.list', {}, undefined, signal)
+  return rows.map(({ id, handle, name, avatar }) => ({
+    id, handle, name,
+    avatar: avatar ? { id: avatar.id, status: avatar.status, dataUrl: avatar.dataUrl } : null
+  }))
+}
 
 /** The confirmed owner list is shared across readers. Keep only its current avatar ids. */
 interface AvatarCache { bytes: Map<string, string>; inflight: Map<string, AbortController>; queued: Set<string>; failures: Map<string, number>; retries: Map<string, ReturnType<typeof setTimeout>>; listeners: Set<() => void> }
@@ -95,7 +106,7 @@ function useAvatarBytes<T extends OwnerSummary>(client: WorkspaceTransport, owne
 
 /** Owner list. `null` only until the first successful read. */
 export function useOwners(client: WorkspaceTransport): { owners: OwnerSummary[] | null; error: string | null; reload(): void } {
-  const { value, error, reload } = useConfirmedRead<OwnerSummary[]>(client, 'owners', signal => client.call('owners.list', {}, undefined, signal))
+  const { value, error, reload } = useConfirmedRead<OwnerSummary[]>(client, 'owners', signal => readMentions(client, signal))
   const owners = useAvatarBytes(client, value)
   return { owners: owners ?? null, error, reload }
 }

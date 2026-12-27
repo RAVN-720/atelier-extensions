@@ -1,7 +1,6 @@
 import { waitFor } from '@testing-library/react'
 import { indexedDB, IDBKeyRange, IDBObjectStore } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { TestReport } from '../../shared/stage-review-content'
 import { rectanglePoints, type ScreenComment } from '../screens/screen-comments'
 import { canvasHost, groupedDoc, picture, repaint, sourceCanvas, reviewCanvas, reviewDoc, secondRound, thread, type CanvasHost } from '../test-fixtures/review-canvas'
 import { CallError } from '../transport'
@@ -650,7 +649,7 @@ describe('this device', () => {
 
 describe('the old viewer’s comments', () => {
   const comment = (id: string, over: Partial<ScreenComment> = {}): ScreenComment => ({ id, caseId: 'case-1', side: 'after', shape: { kind: 'point', point: { x: 0.25, y: 0.5 } }, text: `意見 ${id}`, createdAt: 1, ...over })
-  const report = { cases: reviewDoc().pages.map((page, index) => ({ id: `case-${index + 1}`, title: page.title, group: page.group })) } as unknown as TestReport
+  const report = { cases: reviewDoc().pages.map((page, index) => ({ id: `case-${index + 1}`, title: page.title, group: page.group })) }
   function local(list: ScreenComment[], store: CanvasStore) {
     const state = { list }
     const notes = { current: () => state.list, clear: (sent: Array<Pick<ScreenComment, 'id' | 'text'>>) => { state.list = state.list.filter(entry => !sent.some(item => item.id === entry.id && item.text === entry.text)) }, remove: (id: string) => { state.list = state.list.filter(entry => entry.id !== id) } }

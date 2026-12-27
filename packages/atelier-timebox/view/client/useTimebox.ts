@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncE
 import type { CalendarSources, DayPlan, DayView, PlanningDraft, ReplanProposal, ScheduleRuleEffect, ScheduleRules, TimeboxNow, TimeboxProcedureName, TimeboxProcedures } from '../../src/shared/contracts/timebox'
 import { CommandAttempts } from './command-attempts'
 import { pollInForeground } from '../../../../view-ui/reads'
-import { watchClient } from './shared-watch'
+import { watchClient } from '../../../../view-ui/watch'
 import type { WorkspaceTransport } from './transport'
 import { useSustainedText } from '../../../../view-ui/useSustained'
 import { localDate } from './timebox-format'
@@ -13,7 +13,7 @@ import { liveNow, nextBoundary, NO_EDITS, type PlanningEdits } from './timebox-l
 
 /** Reads and writes for timeboxing over the shared workspace transport (`/mobile/call`).
  * Every read is one shared owner per client and key: the badge, the day panel and a
- * screen subscribe to the same request and the same confirmed value. Confirmed values
+ * screen subscribe to the same request and the same confirmed value. Recent confirmed values
  * outlive remounts and failed reads; `timebox:changed` arrives as a workspace change. */
 
 type Input<K extends TimeboxProcedureName> = TimeboxProcedures[K]['input']
@@ -38,19 +38,47 @@ interface Query<T> {
   set(value: T): void
 }
 
-const registries = new WeakMap<WorkspaceTransport, Map<string, Query<unknown>>>()
+// Keep recent day, projection and draft reads for fast remounts. The fixed
+// now, calendar and rules keys can have pending writes and are never evicted.
+class Registry extends Map<string, Query<unknown>> {
+  readonly inactive = new Set<string>()
+  retire(key: string) {
+    if (key === NOW_KEY || key === CALENDARS_KEY || key === RULES_KEY) return
+    this.inactive.add(key)
+    if (this.inactive.size > 32) {
+      const oldest = this.inactive.values().next().value!
+      this.inactive.delete(oldest)
+      this.delete(oldest)
+    }
+  }
+}
+const registries = new WeakMap<WorkspaceTransport, Registry>()
 const fingerprint = (value: unknown) => JSON.stringify(value)
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 
-function queryFor<T>(client: WorkspaceTransport, key: string, read: (signal: AbortSignal) => Promise<T>, intervalMs: number): Query<T> {
+function queryFor<T>(client: WorkspaceTransport, key: string, read: (signal: AbortSignal) => Promise<T>, intervalMs: number): Omit<Query<T>, 'set'> {
+  // Rendering (including abandoned React renders) must not allocate a cache
+  // entry. Resolve the current owner at subscription, even after eviction.
+  const current = () => registries.get(client)?.get(key) as Query<T> | undefined
+  return {
+    subscribe: listener => (current() ?? openQuery(client, key, read, intervalMs)).subscribe(listener),
+    getSnapshot: () => current()?.getSnapshot() ?? EMPTY,
+    reload: () => current()?.reload(),
+    poke: () => current()?.poke()
+  }
+}
+
+function openQuery<T>(client: WorkspaceTransport, key: string, read: (signal: AbortSignal) => Promise<T>, intervalMs: number): Query<T> {
   let registry = registries.get(client)
-  if (!registry) { registry = new Map(); registries.set(client, registry) }
-  const found = registry.get(key)
-  if (found) return found as Query<T>
-  let snapshot: Snapshot<T> = { value: undefined, error: null, receivedAt: 0 }
+  if (!registry) { registry = new Registry(); registries.set(client, registry) }
+  let snapshot: Snapshot<T> = EMPTY
   let generation = 0
   let poll: ReturnType<typeof pollInForeground> | null = null
-  let stopWatch = () => {}
+  let stopWatch: (() => void) | undefined
+  function onForegroundChange(visible: boolean) {
+    if (visible) stopWatch ??= watchClient(client, () => query.poke())
+    else { const stop = stopWatch; stopWatch = undefined; stop?.() }
+  }
   const listeners = new Set<() => void>()
   const publish = (next: Snapshot<T>) => {
     const same = next.error === snapshot.error && fingerprint(next.value) === fingerprint(snapshot.value)
@@ -62,7 +90,7 @@ function queryFor<T>(client: WorkspaceTransport, key: string, read: (signal: Abo
     const intent = ++generation
     poll?.(); poll = null
     if (!listeners.size) return
-    poll = pollInForeground({ stopOnNull: true, isActive: () => client.active !== false, read: async signal => {
+    poll = pollInForeground({ onForegroundChange, stopOnNull: true, isActive: () => client.active !== false, read: async signal => {
       try {
         const value = await read(signal)
         if (signal.aborted || intent !== generation) return null
@@ -82,12 +110,14 @@ function queryFor<T>(client: WorkspaceTransport, key: string, read: (signal: Abo
     set: value => publish({ value, error: null, receivedAt: Date.now() }),
     subscribe(listener) {
       listeners.add(listener)
-      if (listeners.size === 1) { reload(); stopWatch = watchClient(client, () => query.poke()) }
+      if (listeners.size === 1) { registry.inactive.delete(key); reload() }
       return () => {
         if (!listeners.delete(listener) || listeners.size) return
         generation++
-        poll?.(); poll = null
-        stopWatch()
+        const dispose = poll; poll = null
+        registry.retire(key)
+        onForegroundChange(false)
+        dispose?.()
       }
     }
   }
@@ -99,8 +129,9 @@ const EMPTY: Snapshot<never> = { value: undefined, error: null, receivedAt: 0 }
 const idle: Query<never> = { subscribe: () => () => {}, getSnapshot: () => EMPTY, reload: () => {}, poke: () => {}, set: () => {} }
 
 function useQuery<T>(client: WorkspaceTransport | null, key: string | null, read: (client: WorkspaceTransport, signal: AbortSignal) => Promise<T>, intervalMs: number) {
-  const readRef = useRef(read); readRef.current = read
-  const query = useMemo(() => client && key ? queryFor<T>(client, key, signal => readRef.current(client, signal), intervalMs) : idle as Query<T>, [client, key, intervalMs])
+  // The read belongs to this key. A later date selected by one subscriber
+  // must never redirect the other subscribers’ requests.
+  const query = useMemo(() => client && key ? queryFor<T>(client, key, signal => read(client, signal), intervalMs) : idle as Query<T>, [client, key, intervalMs])
   const snapshot = useSyncExternalStore(query.subscribe, query.getSnapshot, query.getSnapshot)
   // Background-read errors show only once they last; the next good read clears them.
   const error = useSustainedText(snapshot.error)

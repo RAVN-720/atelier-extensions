@@ -1,5 +1,4 @@
 import type { PromptTarget, PromptView, PromptWriteResult, SkillAPI, SkillRevision, StepSkill, WorkflowPromptAPI, WorkflowPromptOverview } from '../../../../../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
-import type { WorkspaceClient } from '../../../transport'
 
 type Without<T> = Omit<T, 'requestId' | 'locales'>
 type Input<K extends keyof WorkflowPromptAPI> = Without<Parameters<WorkflowPromptAPI[K]>[0]>

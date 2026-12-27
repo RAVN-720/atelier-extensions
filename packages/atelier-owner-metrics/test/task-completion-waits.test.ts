@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { initDb, getDb } from '@atelier-main/db'
 import { taskHandlers } from '@atelier-main/task-handlers'
-import { registerOwnerMetrics } from './extension'
-import { userWaits, openUserWaits } from './modules/user-engagement'
+import { metrics, registerOwnerMetrics } from './extension'
+const { userWaits, openUserWaits } = metrics['user-engagement']
 
 const dir = mkdtempSync(join(tmpdir(), 'owner-metrics-completion-'))
 const previous = process.env.ATELIER_DATA

@@ -63,3 +63,5 @@ export declare function planGuide(): string
 
 export declare function findingLinks(sentences: readonly PromptSentence[], issues: readonly PromptIssue[]): Uint32Array
 export declare function automaticRewrite(table: boolean, count: number): number
+
+export function composeParts(source: string, parts: readonly { from: number; to: number; text: string; op: string }[], off: ReadonlySet<string>): string | null
