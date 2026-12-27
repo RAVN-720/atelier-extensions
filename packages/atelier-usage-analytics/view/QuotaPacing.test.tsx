@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, expect, it, vi } from 'vitest'
 import { QuotaPacing } from './QuotaPacing'
 import type { ViewBridge } from '../../../view-ui/bridge'
-import type { QuotaPacing as Pacing, QuotaPacingInput } from './contracts'
+import type { QuotaPacing as Pacing, QuotaPacingInput } from '@atelier-shared/contracts/system'
 import { accounts } from './test-fixtures'
 afterEach(cleanup)
 

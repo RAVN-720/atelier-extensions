@@ -390,6 +390,22 @@ test('snapshots labels and numeric dimensions when the host reuses cursor rows',
   assert.deepEqual(out.stepCells.map(c => [c.nodeName, c.complexity]), [['first', 1], ['second', 2]])
 })
 
+test('keeps a large borrowed window ordered through nested reports and reused cursor rows', () => {
+  const host = reportHost(0, true)
+  host.efficiency.reportReads().iterate = function* (sql) {
+    if (!sql.includes('GROUP BY kind,task,label')) return
+    const row = { kind: 'helper', task: 0 }
+    for (let i = 0; i < 16384; i++) {
+      if (i === 8192) assert.deepEqual(report(reportHost(0, true)).overhead, [])
+      yield Object.assign(row, { label: String(i), headline: i % 2 })
+    }
+  }
+  const out = report(host)
+  assert.equal(out.overhead.length, 16384)
+  assert.deepEqual([0, 8191, 8192, 16383].map(i => [out.overhead[i].label, out.overhead[i].share]),
+    [['1', 1 / 8192], ['16383', 1 / 8192], ['0', 0], ['16382', 0]])
+})
+
 test('preserves overhead ties and uses every window group for the denominator', () => {
   const host = reportHost(0, true)
   host.efficiency.reportReads().iterate = function* (sql) {

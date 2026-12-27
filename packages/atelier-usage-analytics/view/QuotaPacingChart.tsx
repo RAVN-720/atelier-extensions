@@ -1,6 +1,6 @@
 import { useLocale } from '../../../view-ui/catalog'
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
-import type { QuotaPacingHour } from './contracts'
+import type { QuotaPacingHour } from '@atelier-shared/contracts/system'
 
 /** One hourly series of the pacing view; every chart in the view shares the same hours. */
 export interface PacingSeries {

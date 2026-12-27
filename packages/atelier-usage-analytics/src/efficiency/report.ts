@@ -2,10 +2,43 @@
 import { columns, cte, queries, horizon } from '../report-plan.json'
 import { wasm } from '../policy-wasm.json'
 
-import type { Calibration, CalibrationRow, DeliveryDay } from '../../view/efficiency/contracts'
 import type { EfficiencyReportHost } from '@atelier-main/efficiency-report-host'
 import type { WorkflowTier } from '@atelier-shared/workflow-tiers'
 import type { EfficiencyDays, EfficiencyDimension, EfficiencyGroup, EfficiencyReport, EfficiencyReportInput, EfficiencyStep, EfficiencyStepCell, ModelTokens, TokenCounts, UsageKind } from '@atelier-shared/contracts/efficiency'
+
+// The extension adds calibration to the host's exact-token contract.
+// A view can still receive a report from before calibration was available.
+export type Report = EfficiencyReport & { calibration?: Calibration }
+export interface CalibrationRow {
+  taskId: string
+  title: string
+  points: number
+  calibratedPoints: number
+  samples: number
+  expected: number
+  actual: number
+  excess: number
+  rework: number
+  retry: number
+  unclassified: number
+  step: string | null
+  stepTokens: number
+}
+export interface DeliveryDay { at: number; points: number; tokens: number; tasks: number; perPoint: number | null }
+export interface Calibration {
+  eligible: number
+  evaluated: number
+  actual: number
+  expected: number
+  baselineWape: number | null
+  wape: number | null
+  overruns: number
+  activeOverruns: number
+  activeEvaluated: number
+  rows: CalibrationRow[]
+  active: CalibrationRow[]
+  trend: DeliveryDay[]
+}
 
 interface Engine {
   report_days(days: number): EfficiencyDays
@@ -26,6 +59,7 @@ interface Engine {
   remember_vector(task: number, saved: number, complexity: number, workload: number, present: number): number
   step_attempt(record: number, workflow: number, node: number, visit: number, task: number,
     slot: number, redo: number, retained: number, rejections: number): number
+  window_order(count: number): number
   window_usage(kind: number, task: boolean, requests: number, input: number, write: number,
     cached: number, output: number, reasoning: number, headline: number): void
   begin_pacing(start: number, end: number, cap: number): boolean
@@ -53,7 +87,7 @@ export function stream<T>(method: number, feed: (guest: Engine) => void): T {
   return result<T>(guest, method)
 }
 
-type WindowSummary = [number, Array<[number, boolean, number[], number]>, number, Array<[number, number]>]
+type WindowSummary = [number, Array<[number, boolean, number[], number]>, number]
 function result<T>(guest: Engine, method: number): T {
   const size = guest.evaluate(method)
   if (!size) throw new Error('Invalid usage records')
@@ -316,23 +350,34 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
     ...cellMeta[i], ...stats, tokensPerVisit: counts(perVisit), thin
   }))
   const stepCellCoverage = summary.coverage
-  const overheadRows: EfficiencyReport['overhead'] = []
-  const [windowHeadline, buckets, overheadHeadline, order] = stream<WindowSummary>(8, engine => {
+  // Keep the guest and source order private to this projection. Only display
+  // rows survive while the host reads coverage, calibration and trends.
+  function summarizeWindow() {
+    const overheadRows: EfficiencyReport['overhead'] = []
+    const window = createGuest()
     for (const r of entries<TokenCounts & { kind: UsageKind; task: number; label: string }>(queries.window)) {
-      engine.window_usage(windowKinds.indexOf(r.kind), !!r.task, r.requests ?? 0, r.uncachedInput ?? 0,
+      window.window_usage(windowKinds.indexOf(r.kind), !!r.task, r.requests ?? 0, r.uncachedInput ?? 0,
         r.cacheWrite ?? 0, r.cachedInput ?? 0, r.output ?? 0, r.reasoning ?? 0, r.headline ?? 0)
       if (!r.task) overheadRows.push({ kind: r.kind, label: r.kind === 'helper' ? r.label : LABELS[r.kind], tokens: tokens(r), share: 0 })
     }
-  })
-  const kinds: EfficiencyReport['kinds'] = buckets.map(([id, task, values, share]) => {
-    const kind = windowKinds[id]
-    return { kind, label: LABELS[kind], task, tokens: counts(values), share }
-  })
-  const overhead = order.map(([slot, share]) => {
-    const row = overheadRows[slot]
-    row.share = share
-    return row
-  })
+    const [windowHeadline, buckets, overheadHeadline] = result<WindowSummary>(window, 8)
+    const kinds: EfficiencyReport['kinds'] = buckets.map(([id, task, values, share]) => {
+      const kind = windowKinds[id]
+      return { kind, label: LABELS[kind], task, tokens: counts(values), share }
+    })
+    // Read the Rust permutation in place. No further calls may grow this
+    // guest's memory until the host has consumed the borrowed view.
+    const ptr = window.window_order(overheadRows.length)
+    if (!ptr) throw new Error('Invalid usage records')
+    const order = new Float64Array(window.memory.buffer, ptr, 2 * overheadRows.length)
+    const overhead = overheadRows.map((_, i) => {
+      const row = overheadRows[order[2 * i]], share = order[2 * i + 1]
+      row.share = Number.isFinite(share) ? share : null! // JSON compatibility for invalid legacy counters
+      return row
+    })
+    return { windowHeadline, overheadHeadline, kinds, overhead }
+  }
+  const { windowHeadline, overheadHeadline, kinds, overhead } = summarizeWindow()
   const models: EfficiencyReport['models'] = []
   for (const r of entries<Part>(queries.models)) {
     models.push({ runtime: r.runtime, model: r.model, effort: r.effort, tokens: tokens(r) })

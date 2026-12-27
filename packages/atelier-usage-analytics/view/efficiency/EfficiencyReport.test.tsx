@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, expect, it, vi } from 'vitest'
 import { EfficiencyReport } from './EfficiencyReport'
 import { efficiencyReportFixture } from './fixture'
-import type { EfficiencyReport as Report } from './contracts'
+import type { Report } from '../../src/efficiency/report'
 import type { ViewBridge, ViewState } from '../../../../view-ui/bridge'
 import { accounts } from '../test-fixtures'
 afterEach(() => { cleanup(); vi.useRealTimers() })
