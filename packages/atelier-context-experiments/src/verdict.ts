@@ -18,6 +18,7 @@ type VerdictKernel = {
   last_change(at: number, last: number, started: number, reverted: number): number
   memory: WebAssembly.Memory
   request_sql_ptr(): number
+  request_kinds(scope: number): number
   rate_query(key: number, index: number): number
   request_sql(scope: number, owner: boolean, first: boolean, latest: boolean): number
   request_floor(start: number): number
@@ -86,14 +87,18 @@ const side = (m: Moments | undefined): ExperimentMeanSide => {
 // parameter array is cached on the long-lived controller.
 function requests(db: Database.Database, scope: ExperimentScope, filter: ContextExperiment['filter'], metric: ExperimentPrimaryMetric) {
   const first = metric !== 'input_per_request', owner = filter?.ownerId
+  const scopeId = ['stage', 'chat', 'owner', 'all'].indexOf(scope)
+  const kinds = policy.request_kinds(scopeId)
+  if (!kinds) throw new Error('Unknown experiment scope')
+  const base = queryText(kinds).split(',')
+  if (owner) base.push(owner)
   function prepare(latest: boolean) {
-    const size = policy.request_sql(['stage', 'chat', 'owner', 'all'].indexOf(scope), !!owner, first, latest)
-    if (!size) throw new Error('Unknown experiment scope')
+    const size = policy.request_sql(scopeId, !!owner, first, latest)
     return db.prepare(queryText(size))
   }
   function params(from: number, to: number) {
     const begin = policy.request_begin(from, first)
-    return [...(owner ? [owner] : []), begin, to, ...(first ? [from] : [])]
+    return first ? [...base, begin, to, from] : [...base, begin, to]
   }
   let grouped: Database.Statement | undefined, sample: Database.Statement | undefined
   function moments(from: number, to: number) {
@@ -197,9 +202,13 @@ function dailyCounts(db: Database.Database, keys: ExperimentGuardrail[], from: s
     }
     for (let i = 1; size; size = policy.rate_query(id, i++)) {
       const rows = db.prepare(queryText(size)).iterate(start, end)
-      for (const row of rows as Iterable<{ at: number; n: number; d: number }>) {
-        const index = slot(ownerDateOf(row.at))
-        if (index !== undefined) rates.record_rate(id, index, row.n, row.d)
+      // Keep the original projections for core's exact SQL translation.
+      for (const row of rows as Iterable<Record<string, number>>) {
+        const index = slot(ownerDateOf(row.credited_at ?? row.created_at ?? row.at))
+        if (index === undefined) continue
+        if ('credited_at' in row) rates.record_rate(id, index, row.rework_rounds, 1)
+        else if ('created_at' in row) rates.record_rate(id, index, 1, 0)
+        else rates.record_rate(id, index, 0, 1)
       }
     }
   }

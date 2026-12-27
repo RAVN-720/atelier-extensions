@@ -149,9 +149,9 @@ describe('guardrail cursors', () => {
             busy = true
             try {
               const date = start + HOUR
-              if (sql.includes('work_units')) yield { at: date, n: 2, d: 1 }
-              else if (sql.includes('agent_interactions')) yield { at: date, n: 1, d: 0 }
-              else { yield { at: date, n: 0, d: 1 }; yield { at: date, n: 0, d: 1 } }
+              if (sql.includes('work_units')) yield { credited_at: date, rework_rounds: 2 }
+              else if (sql.includes('agent_interactions')) yield { created_at: date }
+              else { yield { at: date }; yield { at: date } }
               consumed++
             } finally { busy = false }
           }

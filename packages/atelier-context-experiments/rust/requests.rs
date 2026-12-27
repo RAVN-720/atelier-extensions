@@ -13,15 +13,29 @@ pub extern "C" fn request_sql_ptr() -> *const u8 {
     SQL.with_borrow(|sql| sql.as_ptr())
 }
 
+// Core's official SQL inventory matches whitespace and placeholder counts
+// exactly. Scope kinds are bound values, never literals in the SQL text.
+const KINDS: [&str; 4] = [
+    "stage",
+    "user_chat,task_chat,schedule",
+    "owner",
+    "stage,user_chat,task_chat,schedule,owner",
+];
+
+#[no_mangle]
+pub extern "C" fn request_kinds(scope: usize) -> usize {
+    let Some(kinds) = KINDS.get(scope) else {
+        return 0;
+    };
+    SQL.with_borrow_mut(|sql| sql[..kinds.len()].copy_from_slice(kinds.as_bytes()));
+    kinds.len()
+}
+
 // The caller copies the result before calling the database or host.
 #[no_mangle]
-pub extern "C" fn request_sql(scope: u32, owner: bool, first: bool, latest: bool) -> usize {
-    let kinds = match scope {
-        0 => "'stage'",
-        1 => "'user_chat','task_chat','schedule'",
-        2 => "'owner'",
-        3 => "'stage','user_chat','task_chat','schedule','owner'",
-        _ => return 0,
+pub extern "C" fn request_sql(scope: usize, owner: bool, first: bool, latest: bool) -> usize {
+    let Some(kinds) = KINDS.get(scope) else {
+        return 0;
     };
     SQL.with_borrow_mut(|sql| {
         let mut size = 0;
@@ -34,21 +48,24 @@ pub extern "C" fn request_sql(scope: u32, owner: bool, first: bool, latest: bool
             "SELECT stratum, COUNT(*) AS n, SUM(value) AS total, SUM(CAST(value AS REAL) * value) AS squares FROM ("
         });
         if first {
-            push("SELECT stratum, at, value FROM (");
+            push("SELECT stratum, at, value FROM (\n        ");
         }
         push("SELECT runtime || '/' || kind AS stratum, at, input_tokens AS value");
         if first {
-            push(", ROW_NUMBER() OVER (PARTITION BY kind, CASE WHEN kind = 'stage' THEN stage_record_id ELSE chat_turn_id END ORDER BY at, id) AS rn");
+            push(",\n          ROW_NUMBER() OVER (PARTITION BY kind, CASE WHEN kind = 'stage' THEN stage_record_id ELSE chat_turn_id END ORDER BY at, id) AS rn\n       ");
         }
         push(" FROM model_requests WHERE depth = 0 AND kind IN (");
-        push(kinds);
+        push("?");
+        for _ in kinds.as_bytes().iter().filter(|&&b| b == b',') {
+            push(",?");
+        }
         push(")");
         if owner {
             push(" AND owner_id = ?");
         }
         push(" AND at >= ? AND at < ?");
         if first {
-            push(" AND (CASE WHEN kind = 'stage' THEN stage_record_id ELSE chat_turn_id END) IS NOT NULL) WHERE rn = 1 AND at >= ?");
+            push(" AND (CASE WHEN kind = 'stage' THEN stage_record_id ELSE chat_turn_id END) IS NOT NULL\n      ) WHERE rn = 1 AND at >= ?");
         }
         push(if latest { ") WHERE stratum = ? ORDER BY at DESC LIMIT ?" } else { ") GROUP BY stratum" });
         size
@@ -86,7 +103,11 @@ fn bind_order_and_query_bounds() {
                 let query = std::str::from_utf8(&sql[..len]).unwrap();
                 assert_eq!(
                     query.matches('?').count(),
-                    2 + owner as usize + first as usize + 2 * latest as usize
+                    KINDS[scope].split(',').count()
+                        + 2
+                        + owner as usize
+                        + first as usize
+                        + 2 * latest as usize
                 );
                 assert_eq!(query.contains("ORDER BY at, id"), first);
                 assert_eq!(query.contains("owner_id"), owner);
@@ -107,9 +128,9 @@ fn bind_order_and_query_bounds() {
 #[no_mangle]
 pub extern "C" fn rate_query(key: usize, index: usize) -> usize {
     let text = match (key, index) {
-        (rates::REVIEW_ROUNDS, 0) => "SELECT credited_at AS at, rework_rounds AS n, 1 AS d FROM work_units WHERE status = 'credited' AND credited_at >= ? AND credited_at < ?",
-        (rates::CHAT_ASKS, 0) => "SELECT created_at AS at, 1 AS n, 0 AS d FROM agent_interactions WHERE scope_kind = 'chat-turn' AND created_at >= ? AND created_at < ?",
-        (rates::CHAT_ASKS, 1) => "SELECT MIN(at) AS at, 0 AS n, 1 AS d FROM model_requests WHERE depth = 0 AND kind IN ('user_chat','task_chat') AND chat_turn_id IS NOT NULL AND at >= ? AND at < ? GROUP BY chat_turn_id",
+        (rates::REVIEW_ROUNDS, 0) => "SELECT credited_at, rework_rounds FROM work_units WHERE status = 'credited' AND credited_at >= ? AND credited_at < ?",
+        (rates::CHAT_ASKS, 0) => "SELECT created_at FROM agent_interactions WHERE scope_kind = 'chat-turn' AND created_at >= ? AND created_at < ?",
+        (rates::CHAT_ASKS, 1) => "SELECT MIN(at) AS at FROM model_requests WHERE depth = 0 AND kind IN ('user_chat','task_chat') AND chat_turn_id IS NOT NULL AND at >= ? AND at < ? GROUP BY chat_turn_id",
         _ => return 0,
     };
     SQL.with_borrow_mut(|sql| sql[..text.len()].copy_from_slice(text.as_bytes()));

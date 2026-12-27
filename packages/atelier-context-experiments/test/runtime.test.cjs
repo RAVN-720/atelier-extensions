@@ -114,3 +114,34 @@ test('Rust request plan reuses two statements per metric and binds owner IDs', (
     }
   } finally { db.close() }
 })
+
+test('measurement SQL and bind order match the reviewed host contract', () => {
+  let api
+  activate({ features: { register: (_, feature) => { api = feature } }, onDispose() {} })
+  const controller = api.controller({
+    verdict: { dayStart: Number, dayEnd: Number, ownerDateOf: String, shiftDate: (day, n) => String(+day + n) },
+    overlaps: () => true, listContextExperiments: () => [{ id: 'prior', startedAt: 140 }]
+  })
+  const calls = []
+  const db = { prepare(sql) {
+    const execute = (...args) => {
+      calls.push([sql, args])
+      return sql.includes('COUNT(*)') ? [{ stratum: 'runtime/stage', n: 1, total: 9, squares: 81 }] : []
+    }
+    return { iterate: execute, all: execute }
+  } }
+  const subject = { id: 'current', startedAt: 150, primaryMetric: 'first_request_input', minRelativeChange: 0.05 }
+  for (const scope of ['stage', 'chat', 'owner', 'all']) {
+    for (const filter of [null, { ownerId: 'sample' }]) {
+      controller.experimentInterim(db, { ...subject, scope, filter, status: 'running' }, 160)
+    }
+  }
+  controller.experimentInterim(db, {
+    ...subject, scope: 'all', status: 'kept_watching', guardrails: ['chat_asks', 'review_rounds']
+  }, 160)
+  // Four scopes × two owner modes × two metrics × (before, after, latest),
+  // then three guardrail projections across two windows. Whitespace matters.
+  assert.equal(calls.length, 54)
+  const digest = require('node:crypto').createHash('sha256').update(JSON.stringify(calls)).digest('hex')
+  assert.equal(digest, '440f1b1cec0d33bbe9f9d312cabc0ea5975c66170153b305c694b4698e839995')
+})
