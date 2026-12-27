@@ -4,6 +4,7 @@ import { registerExtension, resetExtensionsForTest } from '@atelier-main/extensi
 import { PROMPT_SCORING_FEATURE_ID } from '@atelier-main/prompt-score-store'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Database from 'better-sqlite3'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 import { migratedMemoryDb } from '@atelier-test/migrated-db'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
 import * as schema from '@atelier-main/db/schema'
@@ -306,6 +307,48 @@ describe('project progress', () => {
 })
 
 describe('task wakes', () => {
+  it.each(['unlink', 'archive', 'restart'])('services a concurrent %s between linked tasks and retries only live work', async change => {
+    vi.stubEnv('ATELIER_COORDINATOR_MODE', 'active')
+    vi.stubEnv('ATELIER_OWNER_QUOTA_GATE', 'off')
+    try {
+      at('2026-10-20T00:00:00Z')
+      const owner = addOwner('shop')
+      for (const id of ['first', 'second']) { addTask(id); link(owner.id, id) }
+      const host = createOwnerAutomationHost().loop
+      const reads: string[] = []
+      let interrupted: Promise<void> | undefined
+      const loop = createOwnerLoop({ ...host, ownerTaskState(_db, id) {
+        reads.push(id)
+        interrupted ??= nextTurn().then(() => {
+          if (change === 'unlink') db.prepare('DELETE FROM owner_loop_tasks WHERE owner_id=? AND task_id=?').run(owner.id, id)
+          else if (change === 'archive') db.prepare("UPDATE owners SET status='archived' WHERE id=?").run(owner.id)
+          else {
+            const image = db.serialize()
+            db.close()
+            db = new Database(image)
+            mocks.orm = drizzle(db, { schema }) as unknown as typeof mocks.orm
+          }
+        })
+        return reads.length === 1 ? 'waiting' : 'active'
+      } })
+      await loop.sweepOwners(Date.now())
+      await interrupted
+      expect(reads).toHaveLength(change === 'restart' ? 1 : 2)
+      expect(runRows(owner.id)).toEqual([])
+      const cursor = readOwnerState<{ states: Record<string, string> }>(db, `owners-cursor:${owner.id}`)
+      expect(cursor?.states).toEqual(change === 'unlink' ? { [reads[1]]: 'active' } : undefined)
+
+      db.prepare("UPDATE owners SET status='active' WHERE id=?").run(owner.id)
+      db.prepare("UPDATE tasks SET status='done'").run()
+      const restarted = createOwnerLoop(host)
+      await Promise.all([restarted.sweepOwners(Date.now()), restarted.sweepOwners(Date.now())])
+      expect(runRows(owner.id)).toMatchObject([{ kind: 'task_update', status: 'done' }])
+      expect(readOwnerState(db, `owners-cursor:${owner.id}`)).toMatchObject({
+        states: change === 'unlink' ? { [reads[1]]: 'done' } : { first: 'done', second: 'done' }
+      })
+    } finally { vi.unstubAllEnvs() }
+  })
+
   it.each(['done', 'canceled', 'failed', 'waiting'].flatMap(state =>
     [false, true].map(existingCursor => ({ state, existingCursor }))
   ))('consumes project task $state without waking (existing cursor: $existingCursor)', async ({ state, existingCursor }) => {

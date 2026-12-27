@@ -1,5 +1,6 @@
 import type { Delivery, MonitorCreateInput, OwnerMonitor, ScriptTarget, TaskTarget } from '@atelier-main/owner-monitors'
 import { hostname } from 'node:os'
+import { setImmediate as yieldTurn } from 'node:timers/promises'
 import type { AtelierDueWake } from '@atelier-main/atelier-owner'
 import type { OwnerBet } from '@atelier-shared/contracts/atelier-owner'
 import type { DueCommit, PendingWake } from '@atelier-main/owner-wake-settlement'
@@ -250,8 +251,13 @@ export function createOwnerLoop(host: LoopHost) {
     return part('hour') * 60 + part('minute')
   }
 
-  function collectDue(db: Database.Database, owner: OwnerRow, now: number): Due[] {
-    const extensionReview = host.extensionOwnerDue?.(owner.id, now)
+  function linkedTasks(db: Database.Database, ownerId: string) {
+    const links = db.prepare(sweep.links).pluck().all(ownerId, policy.owner_limit(4)) as string[]
+    return links.length ? eligibleTaskIds(host, db, links) : new Set<string>()
+  }
+
+  function collectDue(db: Database.Database, owner: OwnerRow, now: number, states: Map<string, TaskState>,
+    extensionReview: ReturnType<NonNullable<LoopHost['extensionOwnerDue']>>): Due[] {
     if (extensionReview !== undefined) return extensionReview ? [{
       reason: 'daily_review', standalone: true, detail: extensionReview.detail,
       commit: { reason: 'daily_review', extensionFingerprint: extensionReview.fingerprint }
@@ -286,14 +292,10 @@ export function createOwnerLoop(host: LoopHost) {
       const detail = `daily_review: ${today}`
       due.push({ reason: 'daily_review', standalone: true, detail, commit: { reason: 'daily_review' } })
     }
-    const links = db.prepare(sweep.links).pluck().all(owner.id, policy.owner_limit(4)) as string[]
-    if (links.length) {
-      const eligible = eligibleTaskIds(host, db, links)
+    if (states.size) {
       const cursor = readOwnerState<Cursor>(db, cursorKey(owner.id)) ?? { states: {}, lastTaskWake: 0 }
       const notable: Array<[string, TaskState]> = [], quiet: Record<string, TaskState> = {}
-      for (const id of links) {
-        if (!eligible.has(id)) continue // the durable recovery wake owns this wait
-        const state = ownerTaskState(db, id)
+      for (const [id, state] of states) {
         const action = policy.disposition(projectOwner, state === cursor.states[id], NOTABLE.indexOf(state))
         if (action === 2) notable.push([id, state])
         else if (action === 1) quiet[id] = state
@@ -392,11 +394,39 @@ export function createOwnerLoop(host: LoopHost) {
   function wakeOwner(ownerId: string, now: number): Promise<void> {
     return serializeOwnerWake(async () => {
       const db = client()
-      const owner = getOwnerRow(db, ownerId)
+      const readyOwner = () => {
+        const row = getOwnerRow(db, ownerId)
+        if (row?.status !== 'active' || row.kind !== 'loop') return
+        if (!readOwnerState<PendingWake>(db, pendingWakeKey(ownerId))) return row
+      }
       settleOwnerWake(db, ownerId, now)
-      if (!owner || owner.status !== 'active' || owner.kind !== 'loop') return
-      if (readOwnerState<PendingWake>(db, pendingWakeKey(owner.id))) return
-      const due = collectDue(db, owner, now)
+      let owner = readyOwner()
+      if (!owner) return
+
+      // A live task can require many synchronous workflow reads over PostgreSQL.
+      // Keep the wake serialized, but let the coordinator serve I/O between tasks.
+      let review = host.extensionOwnerDue?.(ownerId, now)
+      const states = new Map<string, TaskState>()
+      if (review === undefined) {
+        const coordinator = process.env.ATELIER_COORDINATOR_MODE === 'active'
+        for (const id of linkedTasks(db, ownerId)) {
+          if (coordinator && states.size) {
+            await yieldTurn()
+            if (!db.open || client() !== db) return
+          }
+          states.set(id, ownerTaskState(db, id))
+        }
+        if (coordinator && states.size > 1) {
+          // Recheck ownership before writing any cursor. Newly linked tasks wait
+          // for the next sweep and open recoveries keep their own wake.
+          owner = readyOwner()
+          if (!owner) return
+          review = host.extensionOwnerDue?.(ownerId, now)
+          const eligible = linkedTasks(db, ownerId)
+          for (const id of states.keys()) if (!eligible.has(id)) states.delete(id)
+        }
+      }
+      const due = collectDue(db, owner, now, states, review)
       if (!due.some(item => item.standalone)) return
       const reasons = [...new Set(due.map(item => item.reason))]
       // One automatic run at a time, independent of the user's dialogue.

@@ -26,6 +26,7 @@ module.exports = __toCommonJS(index_exports);
 
 // src/owners.ts
 var import_node_os = require("node:os");
+var import_promises = require("node:timers/promises");
 var import_node_fs = require("node:fs");
 var import_node_path = require("node:path");
 
@@ -207,8 +208,11 @@ function createOwnerLoop(host) {
     const part = (type) => Number(parts.find((item) => item.type === type)?.value ?? 0);
     return part("hour") * 60 + part("minute");
   };
-  function collectDue(db, owner, now) {
-    const extensionReview = host.extensionOwnerDue?.(owner.id, now);
+  function linkedTasks(db, ownerId) {
+    const links = db.prepare(sweep.links).pluck().all(ownerId, policy.owner_limit(4));
+    return links.length ? eligibleTaskIds(host, db, links) : /* @__PURE__ */ new Set();
+  }
+  function collectDue(db, owner, now, states, extensionReview) {
     if (extensionReview !== void 0) return extensionReview ? [{
       reason: "daily_review",
       standalone: true,
@@ -248,14 +252,10 @@ function createOwnerLoop(host) {
       const detail = `daily_review: ${today}`;
       due.push({ reason: "daily_review", standalone: true, detail, commit: { reason: "daily_review" } });
     }
-    const links = db.prepare(sweep.links).pluck().all(owner.id, policy.owner_limit(4));
-    if (links.length) {
-      const eligible = eligibleTaskIds(host, db, links);
+    if (states.size) {
       const cursor = readOwnerState(db, cursorKey(owner.id)) ?? { states: {}, lastTaskWake: 0 };
       const notable = [], quiet = {};
-      for (const id of links) {
-        if (!eligible.has(id)) continue;
-        const state = ownerTaskState(db, id);
+      for (const [id, state] of states) {
         const action = policy.disposition(projectOwner, state === cursor.states[id], NOTABLE.indexOf(state));
         if (action === 2) notable.push([id, state]);
         else if (action === 1) quiet[id] = state;
@@ -350,11 +350,34 @@ function createOwnerLoop(host) {
   function wakeOwner(ownerId, now) {
     return serializeOwnerWake(async () => {
       const db = client();
-      const owner = getOwnerRow(db, ownerId);
+      const readyOwner = () => {
+        const row = getOwnerRow(db, ownerId);
+        if (row?.status !== "active" || row.kind !== "loop") return;
+        if (!readOwnerState(db, pendingWakeKey(ownerId))) return row;
+      };
       settleOwnerWake(db, ownerId, now);
-      if (!owner || owner.status !== "active" || owner.kind !== "loop") return;
-      if (readOwnerState(db, pendingWakeKey(owner.id))) return;
-      const due = collectDue(db, owner, now);
+      let owner = readyOwner();
+      if (!owner) return;
+      let review = host.extensionOwnerDue?.(ownerId, now);
+      const states = /* @__PURE__ */ new Map();
+      if (review === void 0) {
+        const coordinator = process.env.ATELIER_COORDINATOR_MODE === "active";
+        for (const id of linkedTasks(db, ownerId)) {
+          if (coordinator && states.size) {
+            await (0, import_promises.setImmediate)();
+            if (!db.open || client() !== db) return;
+          }
+          states.set(id, ownerTaskState(db, id));
+        }
+        if (coordinator && states.size > 1) {
+          owner = readyOwner();
+          if (!owner) return;
+          review = host.extensionOwnerDue?.(ownerId, now);
+          const eligible = linkedTasks(db, ownerId);
+          for (const id of states.keys()) if (!eligible.has(id)) states.delete(id);
+        }
+      }
+      const due = collectDue(db, owner, now, states, review);
       if (!due.some((item) => item.standalone)) return;
       const reasons = [...new Set(due.map((item) => item.reason))];
       if (hasRunningOwnerRun(db, owner.id, [...AUTOMATIC_WAKE_KINDS])) return;
