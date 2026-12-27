@@ -67,7 +67,6 @@ const policy = require('../dist/rules.js') as {
 }
 export const transfers = Object.freeze({ refresh: policy.refresh, bodyEnd: policy.bodyEnd, grow: policy.grow, transferLimit: policy.transferLimit })
 const KIND_PRIORITY = policy.catalog(2)
-export const VENDOR_ICON_HOSTS = policy.catalog(0)
 export const FAVICON_MIME_TYPES = policy.catalog(1)
 export const FAVICON_MAX_BYTES = policy.imageLimit
 export const FAVICON_MAX_REDIRECTS = policy.redirectLimit
@@ -76,83 +75,47 @@ export function isVendorIconHost(hostname: string): boolean {
   return !!(policy.hostFlags(hostname.trim().toLowerCase().replace(/\.$/, '')) & 1)
 }
 
-export function isVendorIconSource(url: string | null | undefined): boolean {
-  const origin = faviconOrigin(url)
-  if (!origin) return false
-  try {
-    return isVendorIconHost(new URL(origin).hostname)
-  } catch {
-    return false
-  }
-}
-
-/**
- * The owner's avatar behind a code-host repository URL. The host's own favicon
- * is refused, but the account picture is a real, project-specific image and is
- * the step between "this project has no logo" and "draw it one".
- */
-export function vendorAvatarUrl(url: string | null | undefined): string | null {
-  const origin = faviconOrigin(url)
-  if (!origin) return null
-  let host: string
-  let owner: string | undefined
-  try {
-    const parsed = new URL(origin)
-    host = parsed.hostname.toLowerCase().replace(/^www\./, '')
-    // `git@host:owner/repo.git` keeps its path after the colon, where no URL
-    // parser will look for it.
-    const scpLike = /^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:(.+)$/.exec(url!.trim())
-    const path = scpLike ? scpLike[1] : new URL(faviconPageUrl(url) ?? origin).pathname
-    owner = /[^/]+/.exec(path)?.[0]
-  } catch {
-    return null
-  }
-  if (!owner || /\.(git|json|html?)$/i.test(owner)) return null
-  if (host === 'github.com') return `https://github.com/${encodeURIComponent(owner)}.png?size=128`
-  if (host === 'gitlab.com') return `https://gitlab.com/${encodeURIComponent(owner)}.png`
-  return null
-}
-
-/** Image types a favicon may legitimately arrive as; anything else is a miss. */
-/**
- * Normalize any resource URL into the `https://host` origin whose favicon
- * represents it. Understands the git remote spellings a `repo` resource may
- * carry (`git@host:owner/repo`, `ssh://git@host/owner/repo`); returns null for
- * anything without a public web host (`file://`, localhost, bare paths).
- */
-export function faviconOrigin(url: string | null | undefined): string | null {
+// Parse each candidate once. Git remotes identify an origin, never a document.
+// Only explicit HTTP(S) links keep their path and query for page lookup.
+function resourceUrl(url: string | null | undefined) {
   const raw = url?.trim()
   if (!raw) return null
-  const scpLike = /^[A-Za-z0-9._-]+@([A-Za-z0-9.-]+):/.exec(raw)
-  const candidate = scpLike ? `https://${scpLike[1]}` : raw.replace(/^ssh:\/\/(?:[^@/]+@)?/i, 'https://')
+  const scp = /^[A-Za-z0-9._-]+@([A-Za-z0-9.-]+):(?:(.+)$)?/.exec(raw)
+  const candidate = scp ? `https://${scp[1]}` : raw.replace(/^ssh:\/\/(?:[^@/]+@)?/i, 'https://')
   let parsed: URL
-  try {
-    parsed = new URL(candidate)
-  } catch {
-    return null
-  }
+  try { parsed = new URL(candidate) } catch { return null }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
   const host = parsed.hostname
-  if (!host || !host.includes('.')) return null
-  // A project whose resource is a bare IP has no brand to borrow a mark from,
-  // and every private scope is refused outright.
-  if (/^\d+\.\d+\.\d+\.\d+$/.test(host) || isBlockedHostname(host)) return null
-  return `${parsed.protocol}//${parsed.host}`
+  if (!host.includes('.') || /^\d+\.\d+\.\d+\.\d+$/.test(host) || isBlockedHostname(host)) return null
+  return { parsed, remotePath: scp?.[2], web: /^https?:\/\//i.test(raw) }
 }
 
-/** The page we ask for `<link rel=icon>`, i.e. the resource's own document. */
+export function faviconOrigin(url: string | null | undefined): string | null {
+  return resourceUrl(url)?.parsed.origin ?? null
+}
+
+function page(source: NonNullable<ReturnType<typeof resourceUrl>>): string {
+  if (!source.web) return source.parsed.origin
+  source.parsed.hash = ''
+  return source.parsed.href
+}
+
 export function faviconPageUrl(url: string | null | undefined): string | null {
-  const origin = faviconOrigin(url)
-  if (!origin) return null
-  const raw = url!.trim()
-  if (!/^https?:\/\//i.test(raw)) return origin
-  try {
-    const parsed = new URL(raw)
-    parsed.hash = ''
-    return parsed.toString()
-  } catch {
-    return origin
-  }
+  const source = resourceUrl(url)
+  return source && page(source)
+}
+
+/** A code host's owner avatar is project-specific, unlike the vendor favicon. */
+export function vendorAvatarUrl(url: string | null | undefined): string | null {
+  const source = resourceUrl(url)
+  if (!source) return null
+  const { parsed, remotePath, web } = source
+  const host = parsed.hostname.replace(/^www\./, '')
+  if (host !== 'github.com' && host !== 'gitlab.com') return null
+  const path = web ? parsed.pathname : remotePath
+  const owner = path && /[^/]+/.exec(path)?.[0]
+  if (!owner || /\.(git|json|html?)$/i.test(owner)) return null
+  return `https://${host}/${encodeURIComponent(owner)}.png${host === 'github.com' ? '?size=128' : ''}`
 }
 
 export interface FaviconSource {
@@ -171,19 +134,19 @@ export function pickFaviconSource(resources: readonly ProjectResource[]): Favico
   const source = resources.some(item => !Number.isFinite(item.sortOrder))
     ? [...resources].sort((a, b) => KIND_PRIORITY.indexOf(a.kind) - KIND_PRIORITY.indexOf(b.kind) || a.sortOrder - b.sortOrder)
     : resources
-  let selected: ProjectResource | undefined
-  let best = -1, origin = ''
+  let selected: ReturnType<typeof resourceUrl> = null
+  let best = -1, order = 0
   for (const item of source) {
     const rank = KIND_PRIORITY.indexOf(item.kind)
-    if (!policy.precedes(rank, item.sortOrder, best, selected?.sortOrder ?? 0)) continue
-    const candidate = faviconOrigin(item.url)
-    if (!candidate || isVendorIconHost(new URL(candidate).hostname)) continue
-    selected = item
+    if (!policy.precedes(rank, item.sortOrder, best, order)) continue
+    const candidate = resourceUrl(item.url)
+    if (!candidate || isVendorIconHost(candidate.parsed.hostname)) continue
+    selected = candidate
     best = rank
-    origin = candidate
+    order = item.sortOrder
     if (source !== resources) break
   }
-  return selected ? { origin, pageUrl: faviconPageUrl(selected.url) ?? origin } : null
+  return selected && { origin: selected.parsed.origin, pageUrl: page(selected) }
 }
 
 /**

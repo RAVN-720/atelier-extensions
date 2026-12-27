@@ -9,8 +9,7 @@ import {
   isVendorIconHost,
   parseIconLinks,
   pickFaviconSource,
-  pickVendorAvatarUrls,
-  type FaviconSource
+  pickVendorAvatarUrls
 } from './host'
 import type { FaviconHost, LocalIconCandidate, ProjectResource } from './host'
 
@@ -360,11 +359,13 @@ export function createProjectFaviconService(host: FaviconHost) {
   let disposed = false
   let stopLoop: (() => void) | undefined
 
-  /** Inputs that decide identity; checked again after asynchronous reads. */
-  function resolutionInputs(project: { name: string; color: string | null; directory: string | null; iconPath: string | null }, resources: readonly ProjectResource[]): string {
-    return JSON.stringify([project.name, project.color, project.directory, project.iconPath,
-      projectIconRoots(project.directory, resources), pickFaviconSource(resources), pickVendorAvatarUrls(resources)])
+  // Keep only derived sources across awaits. Hosts can reuse and mutate their rows.
+  function sources(id: string, directory: string | null) {
+    const rows = host.readResources(id)
+    return { roots: projectIconRoots(directory, rows), webSource: pickFaviconSource(rows), avatars: pickVendorAvatarUrls(rows) }
   }
+
+  const same = (a: string[], b: string[]) => a.length === b.length && a.every((value, i) => value === b[i])
 
   /** One resolved mark: what to draw, and the key its cache entry hangs off. */
   interface IconResolution {
@@ -396,11 +397,9 @@ export function createProjectFaviconService(host: FaviconHost) {
    */
   async function resolveIconSources(
     project: { name: string; directory: string | null; iconPath: string | null },
-    resources: readonly ProjectResource[],
-    webSource: FaviconSource | null,
+    { roots, webSource, avatars }: ReturnType<typeof sources>,
     remote: Remote
   ): Promise<IconResolution | null> {
-    const roots = projectIconRoots(project.directory, resources)
     if (project.iconPath) {
       const pinned = await readPinnedProjectIcon(project.iconPath, roots)
       if (pinned) return { url: pinned.url, sourceKey: `file://${pinned.path}` }
@@ -427,7 +426,7 @@ export function createProjectFaviconService(host: FaviconHost) {
     const lesser = await firstLocalIcon([...candidatesOfTier(local, 'icon'), ...candidatesOfTier(local, 'avatar')])
     if (lesser) return lesser
 
-    for (const avatar of pickVendorAvatarUrls(resources)) {
+    for (const avatar of avatars) {
       if (disposed) return null
       const url = await fetchSource(avatar, remote, 'avatar')
       if (url) return { url, sourceKey: avatar }
@@ -461,10 +460,8 @@ export function createProjectFaviconService(host: FaviconHost) {
     resolveGeneration.set(projectId, generation)
 
     try {
-      const resources = host.readResources(projectId)
-      const webSource = pickFaviconSource(resources)
-
-      const found = await resolveIconSources(project, resources, webSource, { fetchImpl, lookupImpl, decode: decodePaintableIcon, lifetime: lifetime.signal })
+      const initial = sources(projectId, project.directory)
+      const found = await resolveIconSources(project, initial, { fetchImpl, lookupImpl, decode: decodePaintableIcon, lifetime: lifetime.signal })
       if (disposed) return null
       const resolution: IconResolution | null = found ?? (isPixelProject(project) ? null : {
         url: generateProjectMonogramIcon(project.name, project.color),
@@ -479,9 +476,11 @@ export function createProjectFaviconService(host: FaviconHost) {
       if (resolveGeneration.get(projectId) !== generation) return url
 
       const stored = host.readProject(projectId)
-      if (!stored) return url
-      const currentResources = host.readResources(projectId)
-      if (resolutionInputs(stored, currentResources) !== resolutionInputs(project, resources)) return url
+      if (!stored || stored.name !== project.name || stored.color !== project.color ||
+          stored.directory !== project.directory || stored.iconPath !== project.iconPath) return url
+      const current = sources(projectId, stored.directory)
+      if (initial.webSource?.pageUrl !== current.webSource?.pageUrl || initial.webSource?.origin !== current.webSource?.origin ||
+          !same(initial.roots, current.roots) || !same(initial.avatars, current.avatars)) return url
       const changed = url !== stored.faviconUrl || sourceKey !== stored.faviconSourceUrl
       host.writeCache(projectId, { faviconUrl: url, faviconSourceUrl: sourceKey, faviconFetchedAt: now })
       if (changed) host.changed(projectId)
