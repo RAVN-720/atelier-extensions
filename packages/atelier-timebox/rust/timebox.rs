@@ -88,20 +88,20 @@ fn earliest(
     }
     (at + minutes <= hi).then_some(at)
 }
-fn gaps(slots: &[Interval], buffer: f64, from: f64, end: f64) -> Vec<f64> {
-    let mut out = vec![];
+fn free_minutes(slots: &[Interval], buffer: f64, from: f64, end: f64) -> f64 {
+    let mut out = 0.;
     let mut last = f64::NEG_INFINITY;
     for s in slots {
         let start = from.max(last + buffer);
         let stop = s.start.min(end);
         if s.end > from && stop > start {
-            out.extend([start, stop]);
+            out = out + stop - start;
         }
         last = last.max(s.end)
     }
     let start = from.max(last + buffer);
     if end > start {
-        out.extend([start, end]);
+        out = out + end - start;
     }
     out
 }
@@ -182,9 +182,7 @@ fn plan(input: &[f64]) -> Option<Vec<f64>> {
         out.extend([1., start, end]);
     }
     slots.sort_by(|a, b| a.start.total_cmp(&b.start));
-    out[0] = gaps(&slots, buffer, lo, hi)
-        .chunks_exact(2)
-        .fold(0., |acc, g| acc + g[1] - g[0]);
+    out[0] = free_minutes(&slots, buffer, lo, hi);
     order(&mut slots, buffer);
     let items: Vec<[f64; 3]> = raw.chunks_exact(3).map(|r| [r[0], r[1], r[2]]).collect();
     let mut am: Vec<_> = (0..items.len()).filter(|&i| items[i][2] == 1.).collect();
@@ -344,34 +342,22 @@ fn run(method: u32, v: &[f64]) -> Option<Vec<f64>> {
     if method == 2 {
         return split(*v.first()?, *v.get(1)?);
     }
-    let (h, data) = v.split_at_checked(5)?;
-    let [work, a, b, lo, hi] = *h.first_chunk::<5>()?;
-    let (&buffer, data) = data.split_first()?;
-    let mut slots = intervals(data)?;
-    if method == 4 {
-        order(&mut slots, buffer)
-    } else if method == 5 {
-        slots.sort_by(|a, b| a.start.total_cmp(&b.start))
-    }
-    match method {
-        8 => {
-            let (from, to) = replan::gap(&slots, a, hi);
-            Some(vec![from, to])
-        }
-        3 => Some(vec![
-            fits(&slots, work != 0., a, b, buffer, lo, hi) as u8 as f64
-        ]),
-        4 => Some(vec![
-            earliest(&slots, work != 0., a, buffer, lo, hi).unwrap_or(f64::NAN)
-        ]),
-        5 => {
-            let mut v = gaps(&slots, buffer, lo, hi);
-            v.push(0.);
-            Some(v)
-        }
-        _ => None,
+    None
+}
+
+#[no_mangle]
+pub extern "C" fn block_status(done: bool, current: bool, closed: bool, end: f64, now: f64) -> u32 {
+    if done {
+        0
+    } else if current {
+        1
+    } else if closed || end <= now {
+        2
+    } else {
+        3
     }
 }
+
 thread_local! {static BUFFER:RefCell<Vec<f64>>=const{RefCell::new(Vec::new())};}
 #[no_mangle]
 pub extern "C" fn reserve(n: usize) -> *mut f64 {
@@ -390,6 +376,28 @@ pub extern "C" fn evaluate(method: u32) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn midday_placement() {
+        let mut slots = [
+            Interval::new(840., 900., false),
+            Interval::new(770., 820., false),
+        ];
+        assert!(!fits(&slots, true, 820., 840., 10., 0., 1440.));
+        assert!(fits(&slots, true, 830., 840., 10., 0., 1440.));
+        assert!(fits(&slots, false, 740., 770., 10., 0., 1440.));
+        order(&mut slots, 10.);
+        assert_eq!(earliest(&slots, true, 30., 10., 780., 1110.), Some(910.));
+        assert_eq!(replan::gap(&slots, 790., 1110.), (820., 840.));
+        assert_eq!(free_minutes(&slots, 10., 780., 930.), 30.);
+    }
+    #[test]
+    fn finished_precedes_active_and_closed() {
+        assert_eq!(block_status(true, true, true, 50., 50.), 0);
+        assert_eq!(block_status(false, true, true, 50., 50.), 1);
+        assert_eq!(block_status(false, false, true, 51., 50.), 2);
+        assert_eq!(block_status(false, false, false, 50., 50.), 2);
+        assert_eq!(block_status(false, false, false, 51., 50.), 3);
+    }
     #[test]
     fn equal_splits() {
         assert_eq!(split(200., 90.).unwrap(), [65., 65., 70.]);
