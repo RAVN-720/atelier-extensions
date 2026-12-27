@@ -6,10 +6,12 @@ function check(condition, message = '請確認服務、目標網址及文字內�
   if (!condition) throw new Error(message)
 }
 
+const { discordDraft, checkCredential, deliverDiscord, hookService, botService } = require('./discord.cjs')
+
 function key(projectId, service) {
   check(typeof projectId === 'string' && projectId.trim() && projectId.length <= 500)
-  check(service === 'GitHub' || service === 'Asana')
-  return service.toLowerCase() + '.' + createHash('sha256').update(projectId).digest('hex')
+  check(['GitHub', 'Asana', hookService, botService].includes(service))
+  return service.toLowerCase().replace(' ', '-') + '.' + createHash('sha256').update(projectId).digest('hex')
 }
 
 const { plainHtml } = require('./rich-text.cjs')
@@ -27,6 +29,7 @@ function validate({ service, body, target, attachments, mentions }) {
   check(typeof body === 'string' && body.trim() && body.length <= 32000 && !body.includes('\0'))
   check(typeof target === 'string' && target.length <= 4000 && !/[\s\\\x00-\x1f\x7f]/.test(target))
   check(!attachments || (Array.isArray(attachments) && !attachments.length))
+  if (service === 'Discord') return discordDraft({ target, body, mentions })
   if (service === 'GitHub') {
     validateMentions('github', body, mentions)
     const parts = /^https:\/\/github\.com\/[a-zA-Z0-9_-]+\/([a-zA-Z0-9_.-]+)\/pull\/[1-9]\d*\/?(?:#discussion_r[1-9]\d*)?$/.exec(target)
@@ -93,7 +96,12 @@ function createDirect({ github, asana, accounts, fetch = globalThis.fetch }) {
     const name = key(projectId, service)
     if (credential === null) return accounts.remove(name)
     check(service === 'GitHub' || !accounts.link(credential), '請選擇保管庫裡的權杖。')
+    if (service === hookService || service === botService) {
+      const grant = accounts.describe({ credential })
+      check(grant && (!grant.projectId || grant.projectId === projectId), '請選擇這個專案的 Discord 憑證。')
+    }
     const { token, ...identity } = await open(credential)
+    checkCredential(service, token)
     accounts.write(name, { projectId, service, credential, ...identity })
   }
 
@@ -167,10 +175,11 @@ function createDirect({ github, asana, accounts, fetch = globalThis.fetch }) {
         refs.push({id, revision})
         continue
       }
-      validate(item)
-      const name = key(item.projectId, item.service)
+      const draft = validate(item)
+      const name = key(item.projectId, draft.service ?? item.service)
       if (!seen.has(name)) seen.set(name, await accounts.read(name))
       const account = seen.get(name)
+      if (draft.service && !account?.token) throw refuse('請在「直接送出設定」連接此專案的 ' + draft.service + '。')
       check(account?.id && account.token, '請先連接此專案的服務帳號。')
       check(!item.mentions?.some(m => m.scope !== scopeFor(item, account, m)), '發送帳號已變更，請重新選擇標註的成員。')
       refs.push({id, revision, connectionId: account.id})
@@ -188,14 +197,15 @@ function createDirect({ github, asana, accounts, fetch = globalThis.fetch }) {
 
   async function deliver(item, { readOnly = false, receipt, beforeWrite, checkpoint }) {
     const draft = validate(item)
-    let sent = readOnly ? checkedReceipt(draft, receipt) : null
-    const name = key(item.projectId, item.service)
+    const name = key(item.projectId, draft.service ?? item.service)
     /** The approved account with its current token, or a refusal. */
     async function approved(rejected) {
       const account = await accounts.read(name, rejected)
       check(item.connectionId && account?.id === item.connectionId && account.token, '原核准的服務連線已變更。')
       return account
     }
+    if (item.service === 'Discord') return deliverDiscord(draft, { approved, beforeWrite, checkpoint, readOnly, receipt, fetch })
+    let sent = readOnly ? checkedReceipt(draft, receipt) : null
     const account = await approved()
     const isGitHub = item.service === 'GitHub'
     const api = isGitHub ? 'https://api.github.com' : 'https://app.asana.com/api/1.0'

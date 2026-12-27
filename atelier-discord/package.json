@@ -1,0 +1,63 @@
+{
+  "name": "atelier-discord",
+  "displayName": "Discord",
+  "descriptions": {
+    "en": "Connect a Discord announcement channel, route support and feedback to tasks, and review posts and replies in Outbox."
+  },
+  "version": "1.0.0",
+  "description": "連接 Discord 公告頻道，將求助與意見轉為專案任務，透過訊息匣審核公告和回覆。",
+  "main": "./index.cjs",
+  "engines": {
+    "atelier": "^1.37.0",
+    "node": ">=22.13.0"
+  },
+  "category": "integration",
+  "tags": [
+    "discord",
+    "community",
+    "announcements"
+  ],
+  "icon": "icon.svg",
+  "contributes": {
+    "background": true,
+    "shareCredentialsWith": [
+      "atelier-outbox"
+    ],
+    "commands": [
+      "atelier-discord.list",
+      "atelier-discord.connect",
+      "atelier-discord.bot",
+      "atelier-discord.routes",
+      "atelier-discord.sync",
+      "atelier-discord.disconnect",
+      "atelier-discord.agent.announcements"
+    ],
+    "views": [
+      {
+        "id": "atelier-discord.settings",
+        "slot": "settings.page",
+        "title": "Discord",
+        "script": "./dist/view.js",
+        "style": "./dist/view.css",
+        "procedures": [
+          "atelier-discord.list",
+          "atelier-discord.connect",
+          "atelier-discord.bot",
+          "atelier-discord.routes",
+          "atelier-discord.sync",
+          "atelier-discord.disconnect"
+        ],
+        "hostRequests": [
+          "pick-credential"
+        ]
+      }
+    ],
+    "skills": [
+      {
+        "key": "announcements",
+        "slug": "discord-announcements",
+        "text": "For a Discord maintenance, incident, update or recovery announcement, run node \"$ATELIER_TASK_HELPER\" extension atelier-discord.agent.announcements '{}' to discover the current project's verified channels. Select the intended server by ID. Use node \"$ATELIER_TASK_HELPER\" extension atelier-outbox.agent.propose with JSON fields mode=direct, service=Discord, target=the exact returned channel URL, key=a stable event and phase identifier, recipient=the channel, title, context and body. Include verified times with zone, affected features, impact and next update if known. Never guess a cause or claim resolution without evidence. Include any requested delivery time and time zone in context and ask the reviewer to schedule it in Outbox. Confirm the draft ID and state. Never post directly, disclose credentials, or duplicate an automated notice."
+      }
+    ]
+  }
+}
