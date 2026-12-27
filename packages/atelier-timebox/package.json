@@ -67,26 +67,12 @@
     "README.md"
   ],
   "scripts": {
-    "build": "shasum -a 256 -c rust/timebox.sha256 rust/schedule.sha256 && esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=index.cjs && npm run build:panel && npm run build:badge",
-    "test": "vitest run --dir test",
-    "prepack": "npm run build",
-    "build:panel": "esbuild view/index.tsx --bundle --platform=browser --target=safari15 --format=iife --jsx=automatic --minify --legal-comments=eof --outfile=dist/timebox-panel.js",
-    "test:view": "vitest run --config vitest.view.config.mjs",
-    "build:badge": "esbuild view/desktop-badge/index.tsx --bundle --platform=browser --target=safari15 --format=iife --jsx=automatic --minify --legal-comments=eof --outfile=dist/timebox-badge.js"
+    "build": "node verify-archive.mjs",
+    "test": "node --test legacy.test.mjs",
+    "prepack": "npm run build"
   },
   "devDependencies": {
-    "@types/better-sqlite3": "^7.6.13",
     "better-sqlite3": "^11.10.0",
-    "drizzle-orm": "^0.45.3",
-    "esbuild": "^0.25.12",
-    "vitest": "^4.1.11",
-    "@internationalized/date": "^3.12.3",
-    "@testing-library/jest-dom": "^6.8.0",
-    "@testing-library/react": "^16.3.3",
-    "jsdom": "^26.1.0",
-    "lucide-react": "^0.577.0",
-    "react": "^19.2.8",
-    "react-aria-components": "^1.20.0",
-    "react-dom": "^19.2.8"
+    "drizzle-orm": "^0.45.3"
   }
 }
