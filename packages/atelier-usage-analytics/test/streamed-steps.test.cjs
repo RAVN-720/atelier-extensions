@@ -1,7 +1,7 @@
 'use strict'
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const { createUsageAnalytics } = require('../index.cjs')
+const { createUsageAnalytics, runWeight } = require('../index.cjs')
 
 function reportHost(count, stream, hooks = {}) {
   function* rows(sql) {
@@ -400,4 +400,36 @@ test('preserves overhead ties and uses every window group for the denominator', 
   const out = report(host)
   assert.deepEqual(out.overhead.map(r => [r.label, r.share]), [['B', 4/16], ['D', 4/16], ['C', 2/16], ['A', 1/16]])
   assert.equal(out.totals.overheadTokenShare, 11/16)
+})
+
+
+test('isolates nested weights from a live calibration read and discards invalid context labels', () => {
+  const now = 1_900_000_000_000, day = 86_400_000
+  const readReport = mixed => {
+    const host = reportHost(0, true)
+    host.efficiency.reportReads().iterate = function* (sql) {
+      if (!sql.includes('candidates AS MATERIALIZED')) return
+      for (let i = 0; i < 20; i++) {
+        const row = { id: 'prior' + i, project: i % 2 ? null : 'w', workflow: i % 3 ? 'w' : null, points: 1,
+          effort: 0, uncertainty: 0, scope: 0, verification: 0, actual: i + 1,
+          created: now - 15*day, assessed: now - 14*day, credited: now - 12*day, lastAt: now - 13*day }
+        if (mixed) yield { ...row, id: 'bad' + i, project: 'orphan' + i, workflow: 'other' + i, points: -1 }
+        yield row
+        if (mixed && i === 0) {
+          const weight = (runtime, inputTokens, cachedInputTokens, outputTokens) =>
+            runWeight({ runtime, inputTokens, cachedInputTokens, outputTokens })
+          assert.deepEqual(weight('codex', 1, 0, 2), { weight: 17, estimated: false })
+          assert.deepEqual(weight('claude', 100, 20, 3), { weight: 97, estimated: false })
+          assert.deepEqual(weight('codex', 100, NaN, 3), { weight: 124, estimated: true })
+          assert.deepEqual(weight('codex', Infinity, 0, 0), { weight: null, estimated: false })
+        }
+      }
+      yield { project: null, workflow: 'w', points: 1, effort: 0, uncertainty: 0, scope: 0, verification: 0,
+        id: 'active', created: now-day, assessed: now-10, lastAt: now-5, credited: null, actual: 100 }
+    }
+    return report(host).calibration
+  }
+  const clean = readReport(false)
+  assert.equal(clean.active[0].taskId, 'active')
+  assert.deepEqual(readReport(true), clean)
 })

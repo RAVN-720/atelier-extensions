@@ -84,34 +84,28 @@ export interface Sample {
   lastAt: number
   actual: number
 }
-type Prediction = Pick<CalibrationRow, 'expected' | 'calibratedPoints' | 'samples'> & { baseline: number }
 type RawRow = Pick<CalibrationRow, 'points' | 'calibratedPoints' | 'samples' | 'expected' | 'actual' | 'excess'> & { taskId: number }
 type RawReport = Omit<Calibration, 'rows' | 'active' | 'trend' | 'eligible'> & { rows: RawRow[]; active: RawRow[] }
 
 // Rust filters the rows as they arrive. Remap the accepted samples to
 // locale order after the cursor closes, without buffering the input objects.
-function observations(rows: Iterable<Sample>, from: number, to: number, task?: Sample) {
+export function calibrate(samples: Iterable<Sample>, from: number, to: number, eligible: number): Calibration {
   const guest = createGuest(), ids = new Map<string, number>(), keys = new Map<string | null, number>()
-  function intern<T>(map: Map<T, number>, key: T) {
-    if (!map.has(key)) map.set(key, map.size)
-    return map.get(key)!
-  }
   const score = (x?: number) => typeof x === 'number' ? x : NaN
-  function push(s: Sample) {
+  for (const s of samples) {
     // Keep the original task insertion order for stable locale ties. Project
     // and workflow labels are only used for equality, so reserve tentative
     // slots and commit them only when Rust accepts this observation.
-    const id = intern(ids, s.id), { project, workflow } = s
+    const { project, workflow } = s
+    const id = ids.get(s.id) ?? ids.size
+    if (id === ids.size) ids.set(s.id, id)
     const p = keys.get(project) ?? keys.size
     const w = project === workflow ? p : keys.get(workflow) ?? keys.size + Number(p === keys.size)
     if (!guest.sample(id, p, w, s.points, s.created, s.assessed ?? NaN, s.credited ?? NaN, s.lastAt, s.actual,
-      score(s.effort), score(s.uncertainty), score(s.scope), score(s.verification))) return false
+      score(s.effort), score(s.uncertainty), score(s.scope), score(s.verification))) continue
     if (p === keys.size) keys.set(project, p)
     if (w === keys.size) keys.set(workflow, w)
-    return true
   }
-  const valid = !task || push(task)
-  for (const row of rows) push(row)
   const names = Array.from(ids.keys()).sort((a, b) => a.localeCompare(b))
   const size = 16 + 4 * names.length
   if (size > 0x7fffffff) throw new RangeError('Usage history exceeds the Wasm address space')
@@ -119,16 +113,6 @@ function observations(rows: Iterable<Sample>, from: number, to: number, task?: S
   data.setFloat64(0, from, true)
   data.setFloat64(8, to, true)
   names.forEach((name, i) => data.setUint32(16 + 4 * ids.get(name)!, i, true))
-  return { guest, names, valid }
-}
-
-export function forecast(task: Sample, history: Iterable<Sample>) {
-  const { guest, valid } = observations(history, 0, 0, task)
-  return valid ? result<Prediction | null>(guest, 3) : null
-}
-
-export function calibrate(samples: Iterable<Sample>, from: number, to: number, eligible: number): Calibration {
-  const { guest, names } = observations(samples, from, to)
   const report = result<RawReport>(guest, 4)
   const hydrate = ({ taskId, ...row }: RawRow): CalibrationRow => ({
     ...row, taskId: names[taskId], title: '', rework: 0, retry: 0, unclassified: 0, step: null, stepTokens: 0

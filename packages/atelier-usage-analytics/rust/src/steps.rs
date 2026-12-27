@@ -1,5 +1,6 @@
 //! Summarize each attempt once. Only dense numeric identifiers and counters
 //! enter the guest, never task IDs, assessments, prompts or model labels.
+#[cfg(test)]
 use super::numbers;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -395,6 +396,7 @@ pub extern "C" fn step_attempt(
         1 | (u32::from(step_label) << 1) | (u32::from(cell_label) << 2)
     })
 }
+#[cfg(test)]
 fn summarize(mut data: &[u8]) -> Option<Summary> {
     let limit = data.len() / 8;
     let index = |x: f64| (x >= 0. && x.fract() == 0. && x < limit as f64).then_some(x as usize);
@@ -430,11 +432,10 @@ fn summarize(mut data: &[u8]) -> Option<Summary> {
     report.finish()
 }
 pub fn run(data: &[u8]) -> Option<Vec<u8>> {
-    let summary = if data.is_empty() {
-        REPORT.with_borrow_mut(|report| std::mem::take(report).finish())?
-    } else {
-        summarize(data)?
-    };
+    if !data.is_empty() {
+        return None;
+    }
+    let summary = REPORT.with_borrow_mut(|report| std::mem::take(report).finish())?;
     serde_json::to_vec(&summary).ok()
 }
 
@@ -472,9 +473,10 @@ mod tests {
         let x = summarize(&packet(&[0.; 8])).unwrap();
         assert_eq!(x.coverage.token_share, None);
         assert_eq!(x.coverage.visit_share, Some(0.));
-        assert!(run(&packet(&[0.; 7])).is_none());
-        assert!(run(&packet(&[0., 1., 0., 0., 0., 0., 0., 0.])).is_none());
-        assert!(run(&packet(&[0., 0., 0., 0., 0., 0., 0., 1.])).is_none());
+        assert!(summarize(&packet(&[0.; 7])).is_none());
+        assert!(run(&packet(&[0.; 8])).is_none());
+        assert!(summarize(&packet(&[0., 1., 0., 0., 0., 0., 0., 0.])).is_none());
+        assert!(summarize(&packet(&[0., 0., 0., 0., 0., 0., 0., 1.])).is_none());
     }
 
     #[test]
