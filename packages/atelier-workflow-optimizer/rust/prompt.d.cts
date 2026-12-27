@@ -10,6 +10,8 @@ export interface ProposalControls {
 }
 
 export type ProposalGeneration = { state: 'ready'; result: PlanResult } | { state: 'failed'; error: string } | { state: 'dismissed' }
+export declare function sentenceCount(text: string): number
+export declare function fitsWindow(base: string, next: string, start: number, end: number, most: number): boolean
 export declare function sentenceTexts(text: string): string[]
 export declare function sentenceSpan(text: string, first: number, last?: number): PromptSpan | null
 export declare function spansOverlap(a: PromptSpan | null, b: PromptSpan | null): boolean

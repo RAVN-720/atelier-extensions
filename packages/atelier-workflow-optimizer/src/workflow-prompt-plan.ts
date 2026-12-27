@@ -1,6 +1,6 @@
 import type { PromptChoice, PromptDecision, PromptDestination, PromptIssue, PromptMoveTarget, PromptProposal } from '../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
 import { lastJsonValue } from '../dist/shared/model-json.js'
-import { automaticRewrite, findingLinks, marked, columns, sameLinks, planGuide, exposesHiddenText, matches, instructionGroups, diffText, draftSentences, draftCells, layoutKernel, readPositions, sentenceTexts, supersededByOverlap, applyEdits, hiddenLines, hiddenRegions, orderEdits, promptLines, promptSentences, removalRange, type PromptLine, type PromptSentence } from '../rust/prompt.cjs'
+import { fitsWindow, sentenceCount, automaticRewrite, findingLinks, marked, columns, sameLinks, planGuide, exposesHiddenText, matches, instructionGroups, diffText, draftSentences, draftCells, layoutKernel, readPositions, sentenceTexts, supersededByOverlap, applyEdits, hiddenLines, hiddenRegions, orderEdits, promptLines, promptSentences, removalRange, type PromptLine, type PromptSentence } from '../rust/prompt.cjs'
 
 /**
  * 優化, without its model: start from the draft, carry out the decisions, handle
@@ -552,7 +552,7 @@ export class PromptPlan {
       if (text.includes('\n') || marked(text) || !this.fits(owner.cell!, text, 1)) throw new ItemError('結果不是一句話')
       this.cells[owner.cell!].whole = { text, op }
     } else {
-      const most = item.kind === 'rewrite' ? 1 : Math.max(1, pieces(sentenceTexts(item.edited))), cell = this.cells[item.sentence]
+      const most = item.kind === 'rewrite' ? 1 : Math.max(1, sentenceCount(item.edited)), cell = this.cells[item.sentence]
       if (!this.oneSentence(item.sentence, owner.part ? this.withPart(item.sentence, owner.part, text) : text, most)) throw new ItemError('結果不是一句話')
       if (owner.part) owner.part.text = text
       // An instruction about the whole prompt already wrote this sentence.
@@ -604,12 +604,8 @@ export class PromptPlan {
     const { start, end } = this.sentences[index], nearby = this.sentences.slice(Math.max(0, index - 1), index + 2)
     // A table row is read by the rows above it.
     const row = nearby.some(sentence => sentence.form === 'row'), from = row ? 0 : nearby[0].lineStart, to = row ? this.work.length : nearby[nearby.length - 1].end
-    const read = (window: string) => promptSentences(window).map(range => ({ ...range, text: window.slice(range.start, range.end) }))
-    const before = read(this.work.slice(from, to)), at = before.findIndex(range => range.start === start - from)
-    const after = read(this.work.slice(from, start) + text + this.work.slice(end, to)), tail = before.length - at - 1
-    const middle = after.slice(at, after.length - tail)
-    if (at < 0 || !middle.length || middle[0].start !== start - from || middle[middle.length - 1].end !== start - from + text.length || pieces(middle.map(range => range.text)) > most) return false
-    return before.every((range, place) => place === at || (place < at ? after[place] : after[after.length - before.length + place])?.text === range.text)
+    return fitsWindow(this.work.slice(from, to), this.work.slice(from, start) + text + this.work.slice(end, to),
+      start - from, start - from + text.length, most)
   }
   /** `fits`, as one sentence in the original's own form: no marker of its own, and lines only where the original has them. */
   private oneSentence(index: number, text: string, most: number): boolean {
@@ -819,9 +815,6 @@ const told = (asked: readonly PromptDecision[]): string => asked.map(({ span, ch
 
 const add = (kept: Map<string, number>, text: string) => { kept.set(text, (kept.get(text) ?? 0) + 1) }
 const take = (kept: Map<string, number>, text: string) => { const count = (kept.get(text) ?? 0) - 1; if (count > 0) kept.set(text, count); else kept.delete(text) }
-
-/** Sentences, counting clauses a semicolon joins as one. */
-const pieces = (sentences: readonly string[]): number => sentences.filter((text, index) => index === sentences.length - 1 || !/[；;]$/.test(text)).length
 
 /** A sentence as it is stored: one line of text, its own continuation lines kept. */
 const line = (text: string) => text.replace(/\r\n?/g, '\n').trim()

@@ -10,6 +10,7 @@ mod moves;
 mod layout;
 mod words;
 mod shape;
+mod fit;
 use std::cell::RefCell;
 const LIMIT: usize = 1_100_000;
 const SAME: u32 = 1 << 31;
