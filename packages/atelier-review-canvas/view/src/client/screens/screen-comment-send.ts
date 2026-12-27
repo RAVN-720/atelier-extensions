@@ -1,12 +1,7 @@
 import viewCatalog from '../../../../messages.compiled.json'
 import { compiledMessages } from '../../../../../../view-ui/catalog'
-const { msg, t: uiText } = compiledMessages(viewCatalog)
-import type { WorkspaceClient } from '../transport'
-import type { TestReport, TestReportShot } from '../../shared/stage-review-content'
-import { STAGE_DECISION_MAX_ATTACHMENTS } from '../../shared/chat-attachments'
-import { uploadAttachmentChunks } from '../../shared/chat-attachment-transfer'
-import { loadShot } from './test-report-images'
-import { feedbackBlock, noteGroups, pinOf, type NoteGroup, type ScreenComment } from './screen-comments'
+const { t: uiText } = compiledMessages(viewCatalog)
+import { pinOf, type NoteGroup } from './screen-comments'
 
 /** Longest edge of an attached picture; larger screenshots are scaled down. */
 const MAX_EDGE = 2400
@@ -68,41 +63,6 @@ export async function renderAnnotatedShot(src: string, group: NoteGroup): Promis
     context.fillText(String(comment.number), x, y + 1)
   }
   return new Promise((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error(uiText('無法產生附圖'))), 'image/png'))
-}
-
-/** `sent` is what the block carries: the only comments the caller may clear. */
-export type ScreenNotePayload = { block: string; attachments: string[]; sent: ScreenComment[] }
-
-/**
- * Upload what the decision carries: one annotated picture per commented
- * screenshot, and build the text block that names them. Any failed upload throws,
- * so the caller keeps the draft and sends nothing.
- */
-export async function prepareScreenNotes(client: WorkspaceClient, report: TestReport, comments: ScreenComment[], render = renderAnnotatedShot): Promise<ScreenNotePayload> {
-  const groups = noteGroups(comments, report.cases.map(item => ({ id: item.id, title: item.title, hasBefore: !!item.before?.shot, hasAfter: !!item.after?.shot })))
-  const shots = new Map(report.cases.map(item => [item.id, item]))
-  const shotOf = (group: NoteGroup): TestReportShot | undefined => shots.get(group.caseId)?.[group.side]?.shot
-  if (groups.filter(group => shotOf(group)).length > STAGE_DECISION_MAX_ATTACHMENTS) {
-    throw new Error(msg`附圖最多 ${STAGE_DECISION_MAX_ATTACHMENTS} 張，請把意見集中在少一點的畫面。`)
-  }
-  const upload = (blob: Blob, name: string) => uploadAttachmentChunks(blob, name, { id: crypto.randomUUID(), offset: 0 },
-    input => client.call<{ path: string }>('chat.saveAttachment', input, crypto.randomUUID()))
-  const attachments: string[] = []
-  const figures: Array<number | null> = []
-  for (const [index, group] of groups.entries()) {
-    const shot = shotOf(group)
-    if (!shot) { figures.push(null); continue }
-    let path: string
-    try {
-      const picture = await render(await loadShot(client, shot), group)
-      path = await upload(picture, `screen-notes-${index + 1}.png`)
-    } catch (error) {
-      throw new Error(msg`附圖上傳失敗（${group.title}）：${error instanceof Error ? error.message : String(error)}`, { cause: error })
-    }
-    attachments.push(path)
-    figures.push(attachments.length)
-  }
-  return { block: feedbackBlock(groups, figures), attachments, sent: groups.flatMap(group => group.comments) }
 }
 
 /**

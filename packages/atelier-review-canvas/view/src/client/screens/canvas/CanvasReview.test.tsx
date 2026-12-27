@@ -12,14 +12,14 @@ import { resetCanvasImagesForTests } from '../../canvas/canvas-images'
 import { canvasHost, groupedDoc, repaint, sourceCanvas, reviewCanvas, reviewDoc, secondRound, thread, type CanvasHost } from '../../test-fixtures/review-canvas'
 import { regroup, type MockCanvas } from '../../canvas/canvas-mock'
 import type { WorkspaceAction } from '../../transport'
-import { resetScreenCommentsForTest, useScreenComments } from '../screen-comment-store'
+import { resetScreenCommentsForTest, useScreenComments } from '@atelier-host/src/client/screens/screen-comment-store'
 import { TaskDetail } from '@atelier-host/src/client/screens/WorkDetail'
 import type { CanvasHost as Host } from '../../../shared/contracts/canvas'
 import { HostCanvases } from './HostCanvases'
 import { CanvasShot } from './CanvasShot'
 
 vi.mock('../../canvas/canvas-crop', () => ({ uploadCrop: vi.fn(async () => null) }))
-vi.mock('../screen-comment-send', async original => ({ ...await original<typeof import('../screen-comment-send')>(), prepareScreenNotes: vi.fn(async (_client: unknown, _report: unknown, sent: unknown) => ({ block: '畫面意見', attachments: ['/store/note.png'], sent })) }))
+vi.mock('@atelier-host/src/client/screens/screen-comment-send', async original => ({ ...await original<typeof import('@atelier-host/src/client/screens/screen-comment-send')>(), prepareScreenNotes: vi.fn(async (_client: unknown, _report: unknown, sent: unknown) => ({ block: '畫面意見', attachments: ['/store/note.png'], sent })) }))
 vi.mock('@atelier-host/src/client/screens/MobileWorkflowDetail', () => ({ MobileWorkflowDetail: ({ aboveComposer }: { aboveComposer?: ReactNode }) => <section aria-label="完整流程">{aboveComposer}</section> }))
 class TestPointerEvent extends MouseEvent {
   pointerId: number

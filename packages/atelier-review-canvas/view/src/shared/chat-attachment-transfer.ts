@@ -1,7 +1,10 @@
 import viewCatalog from '../../../messages.compiled.json'
 import { compiledMessages } from '../../../../../view-ui/catalog'
 const { t: uiText } = compiledMessages(viewCatalog)
-import { CHAT_ATTACHMENT_CHUNK_BYTES, CHAT_ATTACHMENT_UPLOAD_EXPIRED_MESSAGE, type ChatAttachmentUploadInput } from './chat-attachments'
+
+const CHAT_ATTACHMENT_CHUNK_BYTES = 1024 * 1024
+const CHAT_ATTACHMENT_UPLOAD_EXPIRED_MESSAGE = '上傳暫存已清除，請重新傳送附件。'
+interface ChatAttachmentUploadInput { name: string; dataBase64: string; conversationId?: string; upload: { id: string; offset: number; totalBytes: number } }
 
 /** Electron serializes daemon failures as plain errors with an IPC prefix. */
 function isTransferFailure(error: unknown, code: string, message: string): boolean {

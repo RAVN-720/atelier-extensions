@@ -10,7 +10,7 @@ import { canvasStore, type CanvasChoice, type CanvasDecisionHandle, type CanvasS
 import { useCanvasState } from '../../canvas/useCanvases'
 import type { WorkspaceClient } from '../../transport'
 import { useSustained } from '../../../../../../../view-ui/useSustained'
-import type { ScreenCommentsApi } from '../screen-comment-store'
+import type { ScreenCommentsApi } from '../screen-comments'
 
 /** What `task.completeStage` says; without the look at the canvas it is what it always was. */
 export type DecisionAnswer = { ok?: boolean; error?: string; canvasChanged?: CanvasChanged[]; canvasItemsChanged?: true } | undefined
