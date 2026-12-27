@@ -2,11 +2,12 @@
 // 訊息匣: one list of conversation threads over both queues, this package's proposals and core task-outbox drafts.
 // Pure data shaping for the view; no procedure calls.
 
-const sources = ['slack', 'github', 'asana', 'slides', 'notion']
-const names = { slack: 'Slack', github: 'GitHub', asana: 'Asana', slides: 'Google 簡報', notion: 'Notion' }
+const sources = ['slack', 'github', 'asana', 'slides', 'notion', 'discord']
+const names = { discord: 'Discord', slack: 'Slack', github: 'GitHub', asana: 'Asana', slides: 'Google 簡報', notion: 'Notion' }
 
 function sourceOf(service = '') {
   const value = String(service).toLowerCase()
+  if (value === 'discord') return 'discord'
   if (value.startsWith('slack')) return 'slack'
   if (value.startsWith('github')) return 'github'
   if (value.startsWith('asana')) return 'asana'
@@ -24,6 +25,9 @@ const notionLink = /^https:\/\/(?:app\.notion\.com|(?:www\.)?notion\.so)\/(?:[^?
 /** Where a reply lands, as one key per conversation: a Slack thread, a PR or its review thread, an Asana task, a Slides or Notion comment. */
 function locate(source, target = '') {
   let m
+  if (source === 'discord' && (m = /^https:\/\/discord\.com\/channels\/(\d+)\/(\d+)(?:\/(\d+))?$/.exec(target))) {
+    return { key: 'discord:' + m.slice(1).join(':'), place: 'Discord · ' + m[2], thread: !!m[3] }
+  }
   if (source === 'slack' && (m = slackLink.exec(target))) {
     const thread = m[5] || (m[3] ? m[3] + '.' + m[4] : '')
     return { key: 'slack:' + m[1] + ':' + m[2] + ':' + thread, place: m[1] + '.slack.com · ' + m[2], thread: !!thread }

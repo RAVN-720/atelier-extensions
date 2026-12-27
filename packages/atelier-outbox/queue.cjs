@@ -295,9 +295,13 @@ function createQueue({ db, now = Date.now, dispatch, verifyReceipt, isClosed = (
       check(draft.service === 'Notion' && proof.key === key && proof.target === draft.target, '請使用原 Notion 留言。')
     if (proof?.packageId === 'atelier-github-pr')
       check(draft.service === 'GitHub' && draft.mode === 'direct' && proof.key === key && proof.target === draft.target, '請使用原 GitHub 留言，並以 direct 送出。')
-    if (proof && ['atelier-slack-triage','atelier-slides-sync','atelier-notion-sync','atelier-github-pr'].includes(proof.packageId)) {
+    if (proof?.packageId === 'atelier-discord')
+      check(draft.service === 'Discord' && draft.mode === 'direct' && proof.key === key && proof.target === draft.target &&
+        /^discord:\d+:\d+:\d+$/.test(key) && key === 'discord:' + draft.target.split('/').slice(4).join(':'), '請使用原 Discord 訊息連結及識別碼。')
+    if (draft.service === 'Discord') check(draft.mode === 'direct', '請使用 Discord 直接送出。')
+    if (proof && ['atelier-slack-triage','atelier-slides-sync','atelier-notion-sync','atelier-github-pr','atelier-discord'].includes(proof.packageId)) {
       const query = {projectId:source.projectId,key,target:draft.target}
-      if (/^(slack|slides|notion|github):/.test(key) || intake?.tracked?.(query)) {
+      if (/^(slack|slides|notion|github|discord):/.test(key) || intake?.tracked?.(query)) {
         check(intake?.current(query) === true, '來源已更新，請重新閱讀。')
         source.tracked = true
         source.intakeProposal = {packageId:proof.packageId,key,target:proof.target}

@@ -1160,3 +1160,31 @@ test('service requests share the pending list but never enter a batch', async t 
     { packageId: 'atelier-slack-triage', id: '1', approve: true }
   ])
 })
+
+test('Discord connections show shared project grants and submit only a selected handle',async t=>{
+  const calls=[]
+  const {$,all,button,w}=mount(t,{
+    async call(path,input){
+      if(path==='atelier-outbox.list')return {items:[],timeZone:'UTC'}
+      if(path==='atelier-outbox.connections')return {projects:[{id:'p',name:'Paper'}],workspaces:[],connections:[],discord:[
+        {id:'one',name:'UPDATES',projectId:'p',projectName:'Paper'},
+        {id:'two',name:'OTHER',projectId:'b',projectName:'Books'}]}
+      if(path==='atelier-outbox.connect'){calls.push(JSON.parse(JSON.stringify(input)));return {}}
+      assert.fail('Unexpected procedure '+path)
+    }
+  })
+  ;(await waitFor(()=>$('.top [aria-label="直接送出設定"]'))).click()
+  const select=async(index,value)=>{
+    const element=await waitFor(()=>all('.connections select')[index]?.querySelector('option') && all('.connections select')[index])
+    element.value=value
+    element.dispatchEvent(new w.Event('change',{bubbles:true}))
+  }
+  await select(0,'p')
+  await waitFor(()=>all('.connections option').some(o=>o.textContent==='Discord Bot'))
+  await select(1,'Discord Webhook')
+  const submit=await waitFor(()=>button('使用 UPDATES · Paper'))
+  assert.ok(!$('.connections').textContent.includes('OTHER'))
+  submit.click()
+  await waitFor(()=>calls.length===1)
+  assert.deepEqual(calls,[{projectId:'p',service:'Discord Webhook',credential:'one'}])
+})
