@@ -9,8 +9,9 @@ const DAYS: usize = 30;
 const STAGE_FAILURES: usize = 0;
 const STAGE_RETRIES: usize = 1;
 const TASK_REWORKS: usize = 2;
-const REVIEW_ROUNDS: usize = 3;
+pub(super) const REVIEW_ROUNDS: usize = 3;
 const ASKS: usize = 4;
+pub(super) const CHAT_ASKS: usize = 5;
 const KEYS: usize = 6;
 type Buckets = [[[f64; 2]; DAYS + 1]; KEYS];
 thread_local! {
