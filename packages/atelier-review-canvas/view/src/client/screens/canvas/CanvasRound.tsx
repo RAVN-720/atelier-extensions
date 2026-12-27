@@ -9,11 +9,10 @@ import { formatDecisionTime, textLang } from '../../../shared/stage-decision'
 import { answerable, isPageAnchor, isWaiting, ITEM_LABEL, mainBlock, reopenSlot, roundOf, tooLong, unsentWords, type CanvasOp, type RoundItem } from '../../canvas/canvas-model'
 import type { CanvasStore } from '../../canvas/canvas-store'
 import { NoteComposer } from '../NoteComposer'
-import { PinBadge } from '../TestReportNotes'
 import { reducedMotion } from '../viewer-springs'
 import { CanvasShot } from './CanvasShot'
 import { canvasPlace, ownText } from '../../../shared/canvas-doc'
-import { LengthNote } from './CanvasThreads'
+import { LengthNote, PinBadge } from './CanvasThreads'
 import { UnsentActions } from './UnsentWords'
 
 /** What the item says once a page has several: the user's own words for this item. */

@@ -1,8 +1,9 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import type { FragmentItem } from '../../src/shared/contracts/timebox'
-import { earliestStart, fitsAt, freeGaps, freeMinutesOf, gapNote, newPlanBlock, placeDay, type PlanBlock } from '../../src/shared/timebox-placement'
+import { computeTimeboxNow, describeGap, newPlanBlock, placeDay, type PlanBlock } from '../../src/shared/timebox-placement'
 import { DEFAULT_TIMEBOX_SETTINGS } from '../../src/shared/timebox-rules'
+import { instantAt } from '../../src/shared/timebox-time'
 
 const hm = (text: string) => { const [h, m] = text.split(':').map(Number); return h * 60 + m }
 const span = (block: { start: number; end: number }) => {
@@ -95,16 +96,19 @@ describe('placement helpers', () => {
     newPlanBlock({ id: 'm', kind: 'meeting', title: 'm', start: hm('14:00'), end: hm('15:00') }),
     newPlanBlock({ id: 'l', kind: 'break', title: '午餐', start: hm('12:50'), end: hm('13:40') })
   ]
-  it('needs a buffer before work blocks, none before meetings and breaks', () => {
-    expect(fitsAt(occupied, 'fragment', hm('13:40'), hm('14:00'), 10, 0, 1440)).toBe(false)
-    expect(fitsAt(occupied, 'fragment', hm('13:50'), hm('14:00'), 10, 0, 1440)).toBe(true)
-    expect(fitsAt(occupied, 'break', hm('12:20'), hm('12:50'), 10, 0, 1440)).toBe(true)
-    expect(earliestStart(occupied, 'focus', 30, 10, hm('13:00'), hm('18:30'))).toBe(hm('15:10'))
+  it('uses the midday buffer when placing focus work in the actual plan', () => {
+    const result = placeDay({ settings: { ...DEFAULT_TIMEBOX_SETTINGS, bufferMinutes: 10, workEnd: hm('15:30'), lunchStart: null, lunchEnd: null },
+      from: hm('13:00'), meetings: [], keep: occupied, fragments: [], focus: [{ id: 'x', taskId: null, title: 'X', estimateMinutes: 20 }], newId: ids() })
+    expect(span(result.blocks.find(block => block.title === 'X')!)).toBe('15:10–15:30')
+    expect(result.freeMinutes).toBe(30)
+    expect(describeGap(hm('13:40'), hm('14:00'), 30)).toBe('13:40–14:00 只剩 20 分，放不下')
   })
-  it('describes the gap a block no longer fits', () => {
-    expect(gapNote(occupied, hm('13:10'), 30, hm('18:30'))).toBe('13:40–14:00 只剩 20 分，放不下')
-  })
-  it('measures free gaps from a mid-day start', () => {
-    expect(freeMinutesOf(freeGaps(occupied, 10, hm('13:00'), hm('15:30')))).toBe(10 + 20)
+  it('returns only the active fragments, resolving duplicates in the same order', () => {
+    const date = '2026-11-09'
+    const block = newPlanBlock({ id: 'f', kind: 'fragment', title: 'f', start: 720, end: 760, fragmentIds: ['b', 'missing', 'a', 'b'] })
+    const first = fragment('a', 10, 'today'), last = fragment('b', 15, 'today')
+    const result = computeTimeboxNow({ date, at: instantAt(date, 730), workEnd: 1000, blocks: [block],
+      fragments: [fragment('b', 1, 'today'), first, fragment('unused', 1, 'today'), last] })
+    expect(result.fragments).toEqual([last, first, last])
   })
 })
