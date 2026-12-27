@@ -1,4 +1,4 @@
-import type { WorkflowGrowthDetail } from './types'
+import type { WorkflowGrowthDetail } from '@atelier-shared/workflow-growth'
 const flag=(on:boolean)=>on?'':undefined
 /** The last scored runs of the step, 100 at the top line and 0 at the bottom one. */
 export function scoreLine(growth: WorkflowGrowthDetail | null, nodeId: string): string {

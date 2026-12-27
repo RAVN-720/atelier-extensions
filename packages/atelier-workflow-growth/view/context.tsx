@@ -1,5 +1,9 @@
 import { createContext,useContext } from 'react'
-import type { OptimizationIntent,OptimizationReceipt } from './types'
+import type { OptimizationIntent,OptimizationReceipt,WorkflowSkillSummaries as HostSummaries } from '@atelier-shared/workflow-growth'
+export type WorkflowSkillSummaries = Pick<HostSummaries, 'authority'> & {
+  skills: Array<{ workflow: Pick<HostSummaries['skills'][number]['workflow'], 'id' | 'name'> }>
+}
+export type Target = { workflowId: string; nodeId?: string; nodeName?: string }
 export interface ViewState { active:boolean;revision?:number;params:Record<string,string|null> }
 export interface GrowthBridge {
  onState(listener:(state:ViewState)=>void):()=>void

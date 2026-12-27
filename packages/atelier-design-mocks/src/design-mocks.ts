@@ -1,9 +1,11 @@
 import { wasm } from './budget-wasm.json'
 import { createHash } from 'node:crypto'
 import type {
-  DesignMockImage, DesignMockImageSize, DesignMockList, DesignMockMime, DesignMockPage, DesignMockView, DesignProposalOutcome,
-  ProposeDesignInput, ProposeDesignResult, ResponseValues, StageAttemptCapability
-} from './contracts'
+  DesignMockImage, DesignMockImageSize, DesignMockList, DesignMockMime, DesignMockPage, DesignMockView, DesignProposalOutcome
+} from '@atelier-shared/contracts/design-mocks'
+import type { AskUserResponseValues as ResponseValues } from '@atelier-shared/contracts/interactions'
+import type { StageAttemptCapability } from '@atelier-shared/contracts/stage-capability'
+import type { ProposeDesignInput, ProposeDesignResult } from '@atelier-main/design-mock-feature'
 import type { DesignMockHost, MockRow } from './host'
 
 // Rules: the host's docs/design-mocks.md. One current image per page; superseded versions are deleted.

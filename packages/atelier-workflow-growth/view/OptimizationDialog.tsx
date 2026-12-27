@@ -10,7 +10,8 @@ import './sprite.css'
 import { X } from 'lucide-react'
 import { SelectField,TextArea } from './ui'
 import { useWorkflowEnvironment } from './context'
-import type { Target,OptimizationIntent,OptimizationReceipt,WorkflowGrowthDetail,WorkflowSkillSummaries } from './types'
+import type { OptimizationIntent,OptimizationReceipt,WorkflowGrowthDetail } from '@atelier-shared/workflow-growth'
+import type { Target, WorkflowSkillSummaries } from './context'
 const unavailable=()=>new Error(uiText('此 daemon 尚未支援流程養成，請更新後重試。'))
 export function OptimizationDialog({
   active,
