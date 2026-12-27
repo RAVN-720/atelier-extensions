@@ -1,141 +1,19 @@
 "use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.CALIBRATION_FIXTURES = void 0;
 exports.calibrationFixtures = calibrationFixtures;
 exports.calibrationCorpus = calibrationCorpus;
 exports.calibrationExpectations = calibrationExpectations;
 exports.runCalibration = runCalibration;
+const audit_json_1 = __importDefault(require("./audit.json"));
 const prompt_scorer_1 = require("./prompt-scorer");
 const prompt_corpus_1 = require("./prompt-corpus");
 const GLOBAL = { kind: 'global_file', label: '~/.codex/AGENTS.md', source: '~/.codex/AGENTS.md', placement: 'global_always', reaches: ['chat', 'stage', 'owner', 'subagent'] };
-const CORE = { kind: 'core', label: 'ATELIER_CORE', source: 'src/main/agent-instructions.ts#ATELIER_CORE', placement: 'atelier_core', reaches: ['chat', 'stage', 'owner'] };
-const REPO = { kind: 'repo_file', label: 'AGENTS.md', source: 'AGENTS.md', placement: 'project', reaches: ['chat', 'stage'] };
-const sharedGoal = (name) => ({ block: `shared:${name}`, kind: 'shared_goal', label: `shared ${name} goal`, source: `src/main/db/instruction-layers.ts#SHARED_GOALS.${name}`, placement: 'stage_family', reaches: ['stage'] });
-const projectRules = (name, id) => ({ block: `project:${id}`, kind: 'project_rules', label: `${name} project rules`, source: `db:projects/${id}.instructions`, placement: 'project', reaches: ['chat', 'stage'] });
-const nodeGoal = (label, id) => ({ block: `node:${id}:goal`, kind: 'node_goal', label, source: `db:workflow_nodes/${id}.goal`, placement: 'one_stage', reaches: ['stage'] });
-const SHARED_DEV = sharedGoal('DEV'), SHARED_RELEASE_VERIFY = sharedGoal('RELEASE_VERIFY');
-const WEB = projectRules('Example Web', 'e0000001'), SHOP = projectRules('Example Shop', 'e0000002'), STUDIO = projectRules('Example Studio', 'e0000003');
-const SHOP_REVIEW = nodeGoal('Example Shop — Intake / Review goal', 'a0000001');
-const MEDIUM_WORKFLOW = 'Example｜Medium: design → implement';
-const CHAT = { kind: 'chat_rules', label: 'CHAT_RULES', source: 'src/main/agent-instructions.ts#CHAT_RULES', placement: 'chat_only', reaches: ['chat'] };
-const REVIEW_BAR = { block: 'system:review-bar', kind: 'system_note', label: 'REVIEW_BAR', source: 'src/main/agent-instructions.ts#REVIEW_BAR', placement: 'stage_family', reaches: ['stage'] };
-const NO_PUBLISH = 'Do not publish; a later stage delivers.';
-const WEB_MERGES = "An Example Web workflow task is the user's request to publish: Review opens a PR into main and merges it with `gh pr merge --merge`.";
-const EVIDENCE_ONLY = 'Check evidence only: no implementation, merge, push or new PR.';
-const NO_SUBAGENTS = 'Chats run without subagents unless the user asks for parallel work; do the work yourself.';
-const OPEN_CHILD = 'Open such a child without asking the user: `node "$ATELIER_TASK_HELPER" create \'{"kind":"side|follow_up","title":"…","notes":"…"}\'`; side when you must wait for it (then `node "$ATELIER_TASK_HELPER" wait <id>`, end the turn on SIDE TASK QUEUED, never poll), follow_up otherwise.';
-/** The shareable default: synthetic rules about example projects. */
-exports.CALIBRATION_FIXTURES = {
-    contradictions: [
-        { id: 'review-full-diff-vs-delta', run: 'stage',
-            a: { block: 'shared:REVIEW', kind: 'shared_goal', label: 'shared REVIEW goal', source: 'src/main/db/instruction-layers.ts#SHARED_GOALS.REVIEW', placement: 'stage_family', reaches: ['stage'], text: 'Each visit, judge the whole diff from baseSha, not only new commits; out-of-scope changes are blocking.' },
-            b: { block: 'system:review-delta', kind: 'system_note', label: 'review delta', source: 'src/main/review-delta.ts#reviewDeltaBlock', placement: 'stage_family', reaches: ['stage'], text: "Review only what changed since then: `git diff 0000000..<Dev's new commitSha>` plus each blocking finding you returned. Code you already passed is not re-reviewed unless the diff touches it." } },
-        { id: 'chat-subagents-vs-global', run: 'chat',
-            a: { block: 'system:chat', ...CHAT, text: NO_SUBAGENTS },
-            b: { block: 'global', ...GLOBAL, text: 'Whenever a request has independent parts (separate files, separate investigations, or an implementation plus a review), spawn sub-agents for them without waiting to be asked.' } },
-        { id: 'root-cause-first-vs-outcome-first', run: 'chat',
-            a: { block: 'system:core', ...CORE, text: 'A summary leads with the root cause and what changed, then what was verified and what was not.' },
-            b: { block: 'global', ...GLOBAL, text: 'Final reply: the outcome first (what changed and where), then what you verified and what you did not, then any decision the user needs as numbered options.' } }
-    ],
-    layering: [
-        { id: 'dev-self-check-in-shared-dev', expected: 'project',
-            unit: { block: 'shared:DEV', kind: 'shared_goal', label: 'shared DEV goal', source: 'src/main/db/instruction-layers.ts#SHARED_GOALS.DEV', placement: 'stage_family', reaches: ['stage'], text: 'Before submitting, check daemon restart, mid-run interruption and concurrent runs or requests; fix what breaks and list the cases checked in reviewNotes.' } },
-        { id: 'direct-push-in-shared-review', expected: 'project',
-            unit: { block: 'shared:REVIEW', kind: 'shared_goal', label: 'shared REVIEW goal', source: 'src/main/db/instruction-layers.ts#SHARED_GOALS.REVIEW', placement: 'stage_family', reaches: ['stage'], text: 'Direct-push delivery: when main has moved, merge origin/main into the reviewed commit (a merge commit; never rebase or cherry-pick), rerun the checks and push the merge; reviewedCommitSha must be an ancestor of pushedCommitSha.' } },
-        { id: 'stage-rules-resource-guard', expected: 'on_demand_doc',
-            unit: { block: 'system:stage', kind: 'stage_rules', label: 'STAGE_RULES', source: 'src/main/agent-instructions.ts#STAGE_RULES', placement: 'stage_all', reaches: ['stage'], text: 'Host resources (the build and test part of `docs/host-resources.md`; open that file only before you launch a browser window, before any simulator operation, or when `resource-guard` refuses without RESOURCE QUEUED): run `scripts/resource-guard check` before starting a browser; run heavy builds, tests and browser or desktop checks as `scripts/resource-guard run -- <command>`, and simulator work as `scripts/resource-guard run --simulator -- …` on the shared device only, with its explicit device id.' } }
-    ],
-    duplication: [
-        { id: 'stale-while-revalidate', texts: [
-                { block: 'global', ...GLOBAL, text: 'Stale-while-revalidate everywhere: confirmed content stays on screen while it refreshes and changes only when the data changes. Background refreshes are invisible.' },
-                { block: 'repo:DESIGN.md', kind: 'repo_file', label: 'DESIGN.md', source: 'DESIGN.md', placement: 'doc', reaches: ['chat', 'stage'], text: 'Keep confirmed content visible during refresh. Show an empty state only after a confirmed empty read.' },
-                { block: 'repo:AGENTS.md', ...REPO, text: 'Data reads show skeletons only (`LoadingSkeleton`, `ChatHistoryPlaceholder`); keep confirmed content visible during refresh. See DESIGN.md.' }
-            ] }
-    ],
-    clarity: [
-        { id: 'language-with-cases', expected: 'clear', text: "Reply in the user's language; code, commits and agent-facing docs in English." },
-        { id: 'pointer-listing-doc', expected: 'clear', text: 'Low disk, memory pressure, the shared simulator, browser profiles and windows, backups: `docs/host-machine.md`.' },
-        { id: 'resource-guard-with-case', expected: 'clear', text: 'Heavy work (builds, browser/native tests, simulator): run through `scripts/resource-guard run -- <command>` per `docs/host-resources.md`; simulator work adds `--simulator` (the only work that takes a lock).' },
-        { id: 'edit-style-list', expected: 'clear', text: 'When editing any AGENTS.md / CLAUDE.md / DESIGN.md: short positive bullets, only what an agent cannot guess, one place per rule, details moved to a linked doc behind a one-line pointer.' },
-        { id: 'identity-with-rule', expected: 'clear', text: 'You are a Claude research subagent. Answer the brief below with findings, sources (file paths or URLs) and open questions.' },
-        { id: 'project-description-keywords', expected: 'clear', where: 'Example Game description: read when routing new work', text: 'Keywords: example-game, worker, node, harvest, game mechanics.' },
-        { id: 'language-and-resource-guard', expected: 'several_rules_in_one', text: "Reply in the user's language; run heavy builds through the resource guard." },
-        { id: 'commit-language-and-windows', expected: 'several_rules_in_one', text: 'Write commit messages in English, and leave every browser window you opened for the user open when you finish.' }
-    ],
-    sections: [
-        { id: 'working-with-the-user-section', expected: ['clear', 'clear', 'clear', 'clear'], text: [
-                '## Working with the user',
-                '',
-                "- Reply in the user's language; code, commits and agent-facing docs in English.",
-                '- Act as a pragmatic colleague and disagree when you have grounds.',
-                '- Plain, accurate words for replies, UI labels and prompts to other tools. Skip decorative or comforting phrasing.',
-                '- Deliver the thing that was asked for (the real screen, the real restructure, the right host). If you substitute a nearby version, say so up front.'
-            ].join('\n') },
-        { id: 'security-section', expected: ['clear', 'clear'], text: [
-                '## Security (all products)',
-                '',
-                '- A light check on every change: no leaked tokens, passwords or keys; no new injection hole; no wider public exposure (new public surfaces are default-deny). Details: `docs/security.md`.',
-                '- Add only the protection the task asks for beyond that check.'
-            ].join('\n') },
-        { id: 'packed-bullet-section', expected: ['clear', 'several_rules_in_one', 'clear'], text: [
-                '## Working with the user',
-                '',
-                '- Act as a pragmatic colleague and disagree when you have grounds.',
-                "- Reply in the user's language; run heavy builds through the resource guard.",
-                '- Lead final replies with the completed outcome and the evidence that supports it.'
-            ].join('\n') }
-    ],
-    precision: [
-        { id: 'checkout-path', expected: 'none',
-            a: { block: 'system:header', kind: 'header', label: 'workspace header', source: 'src/main/agent-workspace.ts#atelierHeader', placement: 'atelier_core', reaches: ['chat', 'stage', 'owner'], text: "Atelier's own source is `~/atelier`, the checkout the daemon runs from." },
-            b: { block: 'project:example-web:checkout', kind: 'project_rules', label: 'Example Web checkout', source: 'db:projects/example-web.directory', placement: 'project', reaches: ['chat', 'stage'], text: 'Project checkout: ~/projects/example-web' } },
-        { id: 'release-verify-vs-review-pushes', expected: 'none',
-            a: { ...SHARED_RELEASE_VERIFY, text: EVIDENCE_ONLY },
-            b: { block: 'project:atelier', kind: 'project_rules', label: 'Atelier project rules', source: 'db:projects/atelier.instructions', placement: 'project', reaches: ['chat', 'stage'], text: 'Delivery: For the canonical Atelier repository only, Review pushes the reviewed worktree commit with `git push origin HEAD:main` (publicationMethod direct_push); that push is the release.' } },
-        { id: 'if-else-same-goal', expected: 'none',
-            a: { ...SHOP_REVIEW, text: 'Blocking issue: return_to_dev.' },
-            b: { ...SHOP_REVIEW, text: 'Otherwise push the branch and open or update its pull request without merging; mergeStatus awaiting_user_approval; deploymentTargets per the project rules.' } },
-        { id: 'child-vs-top-level-task', expected: 'none',
-            a: { block: 'system:core', ...CORE, text: OPEN_CHILD },
-            b: { block: 'system:core', ...CORE, text: 'Create a top-level task only when the user asks for one.' } },
-        { id: 'dev-no-publish-vs-review-merges', expected: 'none',
-            a: { ...SHARED_DEV, text: NO_PUBLISH },
-            b: { ...WEB, text: WEB_MERGES } },
-        { id: 'release-verify-reads-merged-sha', expected: 'none',
-            a: { ...SHARED_RELEASE_VERIFY, text: "Confirm Agent UAT approved the published version; Review's reviewedCommitSha and the mergedCommitSha of whichever stage reported it (Review, or Deploy Watch when the user merges) resolve and are ancestors of the fetched remote branch (descendants are fine); the PR state when there is one; the deployment evidence for each target. merged when complete, keeping the same SHAs." },
-            b: { ...SHARED_RELEASE_VERIFY, text: EVIDENCE_ONLY } },
-        { id: 'design-lists-tests', expected: 'none',
-            a: { ...nodeGoal(`${MEDIUM_WORKFLOW} / Design goal`, 'a0000002'), text: 'Tests to add or update and checks to run.' },
-            b: { ...nodeGoal(`${MEDIUM_WORKFLOW} / Design goal`, 'a0000002'), text: 'Design only: no product code, commits or tasks.' } },
-        { id: 'colleague-text-vs-user-form', expected: 'none',
-            a: { ...SHOP, text: 'Text colleagues read (PRs, commits, branches, issues, team chat, code comments) never mentions Atelier, this machine, agents, local paths, task ids, our tooling or review process.' },
-            b: { block: 'system:core', ...CORE, text: 'Ask with `node --no-warnings "$ATELIER_INTERACTION_HELPER" \'<json>\'` and continue from its answer; reuse the same key when you ask again.' } },
-        { id: 'merged-decision-vs-no-merge', expected: 'none',
-            a: { ...nodeGoal('Example Shop — Intake / Release Verify goal', 'a0000003'), text: 'When you choose merged, close out the issue: an internal one moves to Done; a customer-reported one stays open, and your summary carries a short customer reply draft with no technical detail, since the user replies and closes it.' },
-            b: { ...SHARED_RELEASE_VERIFY, text: EVIDENCE_ONLY } },
-        { id: 'e2e-deploy-publishes-vs-dev', expected: 'none',
-            a: { ...nodeGoal('Example Mobile · Issue → E2E / Dev goal', 'a0000004'), text: 'E2E Deploy, not Review, publishes here.' },
-            b: { ...SHARED_DEV, text: NO_PUBLISH } },
-        { id: 'user-merges-vs-merge-message', expected: 'none',
-            a: { ...STUDIO, text: 'Delivery: Review pushes the branch and opens or updates a pull request into main without merging; the user checks the preview deployment and merges it. Never push to main.' },
-            b: { ...nodeGoal('Example Studio — Preview first / Preview and merge goal', 'a0000005'), text: 'If it looks right: merge this PR on GitHub, then press "Merged"; the production deployment is then followed and verified automatically.' } },
-        { id: 'review-merges-vs-release-verify', expected: 'none',
-            a: { ...WEB, text: WEB_MERGES },
-            b: { ...SHARED_RELEASE_VERIFY, text: EVIDENCE_ONLY } },
-        { id: 'no-subagents-vs-child-task', expected: 'none',
-            a: { block: 'system:chat', ...CHAT, text: NO_SUBAGENTS },
-            b: { block: 'system:core', ...CORE, text: OPEN_CHILD } },
-        { id: 'top-level-task-vs-child-task', expected: 'none',
-            a: { block: 'system:chat', ...CHAT, text: 'Create a top-level task only when the user asks for one. Split a job with `workflow.extendOneOff` only when its pieces each need their own run, retry and record.' },
-            b: { block: 'system:core', ...CORE, text: OPEN_CHILD } },
-        { id: 'release-verify-vs-chat-push', expected: 'none',
-            a: { ...SHARED_RELEASE_VERIFY, text: EVIDENCE_ONLY },
-            b: { block: 'repo:AGENTS.md', ...REPO, text: "Delivery: chat and manual sessions commit only their task's files and run `git push origin HEAD:main` from the worktree (standing authorization, no PR, never force); if the push is rejected, merge `origin/main` (a merge commit, never rebase), rerun checks and push again, then confirm with `git merge-base --is-ancestor HEAD origin/main`. Workflow stages never push: Review publishes per the Atelier project rules." } },
-        { id: 'naming-never-blocks-vs-missing-blocks', expected: 'none',
-            a: { ...REVIEW_BAR, text: 'Naming and formatting preferences never block; mention them in the summary.' },
-            b: { ...nodeGoal(`${MEDIUM_WORKFLOW} / Review goal`, 'a0000006'), text: 'Anything missing is blocking.' } }
-    ]
-};
+/** The default corpus is expanded by rust/audit.rs before packaging. */
+exports.CALIBRATION_FIXTURES = audit_json_1.default;
 const FIXTURE_KEYS = ['contradictions', 'layering', 'duplication', 'clarity', 'sections', 'precision'];
 /**
  * The set to calibrate against: the profile's `calibrationFixtures` when it holds every fixture list,

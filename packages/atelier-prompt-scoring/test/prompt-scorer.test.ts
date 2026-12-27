@@ -11,6 +11,11 @@ import {
 } from '../src/prompt-scorer'
 import type { Decide } from '../src/contracts'
 
+it('keeps every shipped v17 calibration case and derived question in order', () => {
+  expect(hashText(JSON.stringify(CALIBRATION_FIXTURES))).toBe('42c98a85ee4494557b53b934')
+  expect(hashText(JSON.stringify(calibrationExpectations()))).toBe('e89716a94c9ee1831fa58708')
+})
+
 const root = mkdtempSync(join(tmpdir(), 'prompt-scoring-repo-'))
 mkdirSync(join(root, 'docs'))
 for (const file of ['agent-instructions.md', 'experiments.md']) writeFileSync(join(root, 'docs', file), '# Fixture guide\n')
