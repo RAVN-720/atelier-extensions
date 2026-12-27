@@ -1,10 +1,25 @@
 // An in-memory daemon for blocks pages: canvas.list/get/markSeen/asset and the person's taskPage.* writes,
 // with revisions, conflicts and keyed retries as the core describes them. Used by the view tests and view/preview.
-import type { CanvasAnchor, CanvasAssetImage, CanvasList, CanvasThread } from '../../../../shared/contracts/canvas'
+import type { CanvasDetail, CanvasSummary, CanvasAnchor, CanvasAssetImage, CanvasList, CanvasThread } from '../../../../shared/contracts/canvas'
 import { mergeDrawio, normalizeDrawio } from '../../../../shared/drawio-xml'
-import { blockAtPath, drawingGraph, findBlock, setTextField, textFieldAt, type BlocksDoc, type TaskPageAnswerInput, type TaskPageCommentInput, type TaskPageEditInput, type TaskPageSendEditsInput } from '../../../../shared/page-blocks'
+import { blockAtPath, drawingGraph, findBlock, setTextField, textFieldAt, type DiagramBlock, type DrawioBlock, type BlocksDoc, type TaskPageAnswerInput, type TaskPageCommentInput, type TaskPageEditInput, type TaskPageSendEditsInput } from '../../../../shared/page-blocks'
 import type { WorkspaceClient } from '../../../transport'
-import { blocksDetail, blocksSummary } from './blocks-fixtures'
+import pages from '../../../../../preview/blocks-pages.json'
+
+// The preview and tests read the same six wire documents. The host contract
+// test checks them against the real block validator and the editable paths.
+export const FIXTURE_PAGES = pages as { key: string; title: string; doc: BlocksDoc }[]
+const example = (key: string) => (FIXTURE_PAGES.find(page => page.key === key)!.doc as Extract<BlocksDoc, { sections: unknown }>).sections[0].blocks[0]
+export const { nodes: DIAGRAM_NODES, edges: DIAGRAM_EDGES } = example('diagram') as DiagramBlock
+export const { xml: DRAWIO_XML } = example('drawio') as DrawioBlock
+
+function blocksSummary(id: string, title: string, rev = 3, over: Partial<CanvasSummary> = {}): CanvasSummary {
+  return { id, hostKind: 'task', hostId: 'task', key: id, title, kind: 'blocks', rev, version: rev, pageCount: 0, thumbs: [], decisionVisitId: null, updatedAt: Date.UTC(2026, 11, 5, 6, 20), createdAt: 1,
+    producer: { nodeId: 'n-spec', name: '規格' }, counts: { open: 0, sent: 0, done: 0, not_done: 0, verified: 0, reopened: 0, dropped: 0, unread: 0 }, ...over }
+}
+function blocksDetail(canvas: CanvasSummary, blocks: BlocksDoc): CanvasDetail {
+  return { canvas, doc: { pages: [], blocks }, revisions: [], threads: [], seen: { body: canvas.rev }, changedPages: [], revision: `r${canvas.rev}` }
+}
 
 export interface MockCall { path: string; input: any; key?: string }
 export function blocksDaemon(pages: { key: string; title: string; doc: BlocksDoc }[], options: { asset?: (sha256: string) => Pick<CanvasAssetImage, 'mimeType' | 'dataBase64'> } = {}) {

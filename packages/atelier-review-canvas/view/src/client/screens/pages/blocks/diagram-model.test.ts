@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { connector, placeNodes, type Placed } from './diagram-model'
-import { DIAGRAM_EDGES, DIAGRAM_NODES } from './blocks-fixtures'
+import { DIAGRAM_EDGES, DIAGRAM_NODES } from './blocks-mock'
 
 const content = () => placeNodes(DIAGRAM_NODES, DIAGRAM_EDGES)
 const at = (nodes: Placed[], id: string) => nodes.find(node => node.id === id)!

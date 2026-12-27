@@ -6,8 +6,7 @@ import { createRoot } from 'react-dom/client'
 import { useSyncExternalStore } from 'react'
 import { canvasStore } from '../src/client/canvas/canvas-store'
 import { TaskPage } from '../src/client/screens/pages/TaskPage'
-import { FIXTURE_PAGES } from '../src/client/screens/pages/blocks/blocks-fixtures'
-import { blocksDaemon } from '../src/client/screens/pages/blocks/blocks-mock'
+import { FIXTURE_PAGES, blocksDaemon } from '../src/client/screens/pages/blocks/blocks-mock'
 import { VIEW_THEME_KEYS } from './view-theme'
 
 const params = new URLSearchParams(location.search)
