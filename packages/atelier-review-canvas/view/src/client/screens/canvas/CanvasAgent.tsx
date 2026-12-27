@@ -3,9 +3,9 @@ import { compiledMessages, useLocale as useUiLocale } from '../../../../../../..
 const { msg, t: uiText } = compiledMessages(viewCatalog)
 import { Pressable } from '../../../../../../../view-ui/Controls'
 import { EmptyState, List, ListItem } from '../../../../../../../view-ui/Layout'
+import { AgentWorking } from '../AgentWorking'
 import { MobileMarkdown } from '../MobileConversation'
 import { canvasReferenceParts } from '../../owners/mention-pill'
-import { AgentWorking } from '../AgentWorking'
 import { CanvasEdits } from './CanvasEdits'
 import { Fragment, useRef, useState } from 'react'
 import { Pencil, Trash2 } from 'lucide-react'

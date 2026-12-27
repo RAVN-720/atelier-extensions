@@ -1,12 +1,9 @@
 import { useEffect, useMemo, useReducer } from 'react'
-import type { OwnerAvatar, OwnerMention, OwnerProfile, OwnerSummary } from '../../shared/contracts/owners'
+import type { OwnerAvatar, OwnerSummary } from '../../shared/contracts/owners'
 import { useConfirmedRead } from '../useConfirmedRead'
 import type { WorkspaceTransport } from '../transport'
 
-export { useConfirmedRead } from '../useConfirmedRead'
-
-/** Avatar image bytes by avatar id, per client. Summaries carry only id and status; the bytes of a ready
- * avatar are fetched once through owners.avatar and kept for the client's lifetime (an id never changes image). */
+/** The confirmed owner list is shared across readers. Keep only its current avatar ids. */
 interface AvatarCache { bytes: Map<string, string>; inflight: Map<string, AbortController>; queued: Set<string>; failures: Map<string, number>; retries: Map<string, ReturnType<typeof setTimeout>>; listeners: Set<() => void> }
 const avatarCaches = new WeakMap<WorkspaceTransport, AvatarCache>()
 function avatarCacheFor(client: WorkspaceTransport): AvatarCache {
@@ -67,12 +64,26 @@ function useAvatarBytes<T extends OwnerSummary>(client: WorkspaceTransport, owne
       cache.inflight.clear()
       for (const timer of cache.retries.values()) clearTimeout(timer)
       cache.retries.clear()
+      cache.failures.clear()
     }
   }, [cache])
-  // A transport that answers something other than a list (a test double, an old daemon) shows no bytes.
-  const list = Array.isArray(owners) ? owners : []
-  const missing = list.flatMap(o => o.avatar?.status === 'ready' && !o.avatar.dataUrl && !cache.bytes.has(o.avatar.id) ? [o.avatar.id] : []).join('\n')
-  useEffect(() => { for (const id of missing ? missing.split('\n') : []) loadAvatar(client, cache, id) }, [client, cache, missing])
+  useEffect(() => {
+    if (!Array.isArray(owners)) return
+    const wanted = new Set<string>()
+    for (const { avatar } of owners) if (avatar?.status === 'ready' && !avatar.dataUrl) wanted.add(avatar.id)
+    for (const id of cache.queued) if (!wanted.has(id)) cache.queued.delete(id)
+    for (const [id, controller] of cache.inflight) if (!wanted.has(id)) {
+      cache.inflight.delete(id)
+      controller.abort()
+    }
+    for (const [id, timer] of cache.retries) if (!wanted.has(id)) {
+      clearTimeout(timer)
+      cache.retries.delete(id)
+    }
+    for (const id of cache.failures.keys()) if (!wanted.has(id)) cache.failures.delete(id)
+    for (const id of cache.bytes.keys()) if (!wanted.has(id)) cache.bytes.delete(id)
+    for (const id of wanted) loadAvatar(client, cache, id)
+  }, [client, cache, owners])
   // `version` marks new bytes in the cache.
   return useMemo(() => !Array.isArray(owners) ? owners : owners.map(owner => {
     const avatar = owner.avatar
@@ -87,30 +98,4 @@ export function useOwners(client: WorkspaceTransport): { owners: OwnerSummary[] 
   const { value, error, reload } = useConfirmedRead<OwnerSummary[]>(client, 'owners', signal => client.call('owners.list', {}, undefined, signal))
   const owners = useAvatarBytes(client, value)
   return { owners: owners ?? null, error, reload }
-}
-
-const RESIDENT_POLL_MS = 60_000
-/** Every current and past resident conversation id, archived owners included, cached per client.
- * `known` turns true once a read answered (or failed): until then a conversation's residency is unknown. */
-export function useResidentConversations(client: WorkspaceTransport): { ids: ReadonlySet<string>; known: boolean } {
-  const { value, error } = useConfirmedRead<{ conversationIds: string[] } | null>(client, 'resident-conversations',
-    signal => client.call('owners.residentConversations', {}, undefined, signal), () => RESIDENT_POLL_MS)
-  const ids = useMemo(() => new Set(Array.isArray(value?.conversationIds) ? value.conversationIds : []), [value])
-  return { ids, known: value !== undefined || error !== null }
-}
-
-export function useOwnerProfile(client: WorkspaceTransport, ownerId: string | null): { profile: OwnerProfile | null; error: string | null; reload(): void } {
-  const { value, error, reload } = useConfirmedRead<OwnerProfile>(client, ownerId && `owner:${ownerId}`, signal => client.call('owners.get', { ownerId }, undefined, signal))
-  const profiles = useAvatarBytes(client, useMemo(() => value && [value], [value]))
-  return { profile: profiles?.[0] ?? null, error, reload }
-}
-
-const EMPTY: OwnerMention[] = []
-const pending = (m: OwnerMention) => m.status === 'queued' || m.status === 'thinking'
-/** @mentions made from one chat or work session; polls faster while one is still being answered. */
-export function useOwnerMentions(client: WorkspaceTransport, source: { kind: 'chat' | 'work_session'; id: string } | null): { mentions: OwnerMention[]; reload(): void } {
-  const key = source && `mentions:${source.kind}:${source.id}`
-  const { value, reload } = useConfirmedRead<OwnerMention[]>(client, key, signal => client.call('owners.mentions', { sourceKind: source!.kind, sourceId: source!.id }, undefined, signal),
-    list => Array.isArray(list) && list.some(pending) ? 2000 : 10_000)
-  return { mentions: value ?? EMPTY, reload }
 }

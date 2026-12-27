@@ -10,7 +10,7 @@
  * - What does not fit is returned with a plain reason.
  */
 import type { DayBlock, DayBlockKind, DayBlockStatus, FragmentItem, MovedItem, TimeboxNow } from './contracts/timebox'
-import { MORNING_END, schedule, type TimeboxSettings } from './timebox-rules'
+import { MORNING_END, schedule, statusIndex, type TimeboxSettings } from './timebox-rules'
 import { formatRange, instantAt, minuteOfDay } from './timebox-time'
 
 /** A stored block: the contract's DayBlock plus what the planner itself needs. */
@@ -30,14 +30,6 @@ export interface Interval { id: string; kind: DayBlockKind; start: number; end: 
 
 export const isWorkBlock = (kind: DayBlockKind) => kind === 'focus' || kind === 'fragment'
 
-/** Gap needed between a block of kind `before` and the next block of kind `after`. */
-export function requiredGap(after: DayBlockKind, bufferMinutes: number): number {
-  return isWorkBlock(after) ? bufferMinutes : 0
-}
-
-/** Gap needed after `before` for a block of `kind`: none after a 休息, which replaces the buffer. */
-export const gapAfter = (before: Pick<Interval, 'rest'>, kind: DayBlockKind, bufferMinutes: number) => before.rest ? 0 : requiredGap(kind, bufferMinutes)
-
 function intervals(data: Float64Array, offset: number, occupied: readonly Interval[]) {
   for (const row of occupied) {
     data[offset++] = row.start
@@ -47,31 +39,6 @@ function intervals(data: Float64Array, offset: number, occupied: readonly Interv
   }
   return offset
 }
-
-function query(method: number, occupied: readonly Interval[], header: number[]) {
-  return schedule(method, 6 + 4 * occupied.length, data => {
-    data.set(header)
-    intervals(data, 6, occupied)
-  })
-}
-
-export function fitsAt(occupied: readonly Interval[], kind: DayBlockKind, start: number, end: number, bufferMinutes: number, lower: number, upper: number): boolean {
-  return !!query(3, occupied, [Number(isWorkBlock(kind)), start, end, lower, upper, bufferMinutes])[0]
-}
-
-export function earliestStart(occupied: readonly Interval[], kind: DayBlockKind, minutes: number, bufferMinutes: number, lower: number, upper: number): number | null {
-  const start = query(4, occupied, [Number(isWorkBlock(kind)), minutes, 0, lower, upper, bufferMinutes])[0]
-  return Number.isNaN(start) ? null : start
-}
-
-export function freeGaps(occupied: readonly Interval[], bufferMinutes: number, from: number, workEnd: number) {
-  const out = query(5, occupied, [0, 0, 0, from, workEnd, bufferMinutes])
-  const gaps: Array<{ start: number; end: number }> = []
-  for (let i = 0; i + 1 < out.length; i += 2) gaps.push({ start: out[i], end: out[i + 1] })
-  return gaps
-}
-
-export const freeMinutesOf = (gaps: ReadonlyArray<{ start: number; end: number }>) => gaps.reduce((sum, gap) => sum + gap.end - gap.start, 0)
 
 /** The user's own item or a repeat occurrence: labels copied onto its blocks. */
 export type FocusLabels = Pick<PlanBlock, 'priority' | 'deadline' | 'complexity' | 'own' | 'seriesId' | 'repeat'>
@@ -166,12 +133,6 @@ export function placeDay(input: PlacementInput): PlacementResult {
   return { blocks: blocks.sort((a, b) => a.start - b.start || a.end - b.end), wontFit, freeMinutes }
 }
 
-/** The free gap a block's original slot sits in, for notes like 「13:40–14:00 只剩 20 分，放不下」. */
-export function gapNote(occupied: readonly Interval[], originalStart: number, minutes: number, workEnd: number): string | null {
-  const [from, to] = query(8, occupied, [0, originalStart, 0, 0, workEnd, 0])
-  return describeGap(from, to, minutes)
-}
-
 export function describeGap(before: number, after: number, minutes: number): string | null {
   if (before < 0) return null
   const room = after - before
@@ -199,11 +160,10 @@ export function activeBlock(blocks: readonly PlanBlock[], now: number): PlanBloc
   return blocks[clockState(blocks, now)[0]] ?? null
 }
 
+const statuses = ['done', 'current', 'past', 'upcoming'] as const
 export function blockStatus(block: PlanBlock, active: PlanBlock | null, now: number): DayBlockStatus {
-  if (block.finishedAt !== null) return 'done'
-  if (block.id === active?.id) return 'current'
-  if (block.closedAt !== null || block.end <= now) return 'past'
-  return 'upcoming'
+  const slot = statusIndex(block.finishedAt !== null, block.id === active?.id, block.closedAt !== null, block.end, now)
+  return statuses[slot]
 }
 
 /** The contract shape, without the planner's own fields. Labels appear only on blocks that carry them. */
@@ -264,7 +224,11 @@ export function computeTimeboxNow(input: NowInput): TimeboxNow {
     return { ...result, block: view(active), minutesLeft: left, overrunMinutes: Number.isNaN(over) ? null : over, heldFragmentCount }
   }
   if (active?.kind === 'fragment') {
-    const waiting = new Map(input.fragments.map(item => [item.id, item]))
+    // Keep only ids referenced by the current block. Last duplicate wins,
+    // and the response still follows the block's order including repeats.
+    const waiting = new Map<string, FragmentItem | undefined>()
+    for (const id of active.fragmentIds) waiting.set(id, undefined)
+    for (const item of input.fragments) if (waiting.has(item.id)) waiting.set(item.id, item)
     const fragments = active.fragmentIds.flatMap(id => waiting.get(id) ?? [])
     return { ...result, state: 'fragment', block: view(active), minutesLeft: left, fragments }
   }

@@ -1,7 +1,7 @@
 import viewCatalog from '../../../messages.compiled.json'
 import { compiledMessages } from '../../../../../view-ui/catalog'
 const { t: uiText } = compiledMessages(viewCatalog)
-import { CHAT_ATTACHMENT_CHUNK_BYTES, CHAT_ATTACHMENT_UPLOAD_EXPIRED_MESSAGE, type ChatAttachmentFile, type ChatAttachmentReadInput, type ChatAttachmentUploadInput } from './chat-attachments'
+import { CHAT_ATTACHMENT_CHUNK_BYTES, CHAT_ATTACHMENT_UPLOAD_EXPIRED_MESSAGE, type ChatAttachmentUploadInput } from './chat-attachments'
 
 /** Electron serializes daemon failures as plain errors with an IPC prefix. */
 function isTransferFailure(error: unknown, code: string, message: string): boolean {
@@ -80,30 +80,4 @@ export function readAttachmentSlice(file: Blob, signal?: AbortSignal): Promise<s
     signal?.addEventListener('abort', cancel, { once: true })
     try { reader.readAsDataURL(file) } catch (error) { done(); reject(error) }
   })
-}
-
-export interface LoadedAttachment { name: string; mimeType: string; url: string; downloadUrl: string; release: () => void }
-
-/** Read bounded responses. Large files use a Blob instead of a giant Base64 URL. */
-export async function readAttachmentChunks(read: (input: ChatAttachmentReadInput) => Promise<ChatAttachmentFile>, input: Omit<ChatAttachmentReadInput, 'offset'>,
-  signal?: AbortSignal): Promise<LoadedAttachment> {
-  const chunks: Uint8Array<ArrayBuffer>[] = []
-  let offset = 0, totalBytes: number | undefined, version: string | undefined, name = '', mimeType = ''
-  const check = () => { if (signal?.aborted) throw new DOMException('Read cancelled', 'AbortError') }
-  do {
-    check()
-    const file = await transferRequest(() => read({ ...input, offset }), signal)
-    check()
-    const bytes = Uint8Array.from(atob(file.dataBase64), ch => ch.charCodeAt(0))
-    const total = file.totalBytes ?? bytes.length
-    if (!Number.isSafeInteger(total) || total < 0 || (totalBytes !== undefined && total !== totalBytes) || offset + bytes.length > total || (!bytes.length && offset < total)) throw new Error(uiText('附件已變動，請重試'))
-    if (offset && (file.name !== name || file.mimeType !== mimeType || file.version !== version)) throw new Error(uiText('附件已變動，請重試'))
-    name = file.name; mimeType = file.mimeType; totalBytes = total; version = file.version
-    if (!offset && bytes.length === total) return { name, mimeType, url: `data:${mimeType};base64,${file.dataBase64}`, downloadUrl: `data:application/octet-stream;base64,${file.dataBase64}`, release() {} }
-    chunks.push(bytes); offset += bytes.length
-  } while (offset < totalBytes!)
-  check()
-  const blob = new Blob(chunks, { type: mimeType })
-  const url = URL.createObjectURL(blob), downloadUrl = URL.createObjectURL(blob.slice(0, blob.size, 'application/octet-stream'))
-  return { name, mimeType, url, downloadUrl, release() { URL.revokeObjectURL(url); URL.revokeObjectURL(downloadUrl) } }
 }
