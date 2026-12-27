@@ -16,7 +16,6 @@ export const SCORER_VERSION = 'prompt-scorer-v17'
 export const PROMPT_DIMENSIONS = ['duplication', 'contradiction', 'length', 'clarity', 'layering'] as const
 export type PromptDimension = (typeof PROMPT_DIMENSIONS)[number]
 export type PromptScores = Record<PromptDimension | 'score', number | null>
-const SEMANTIC: PromptDimension[] = ['duplication', 'contradiction', 'clarity', 'layering']
 
 export const PROMPT_SCORE_LIMITS = {
   /** Questions per Jev request, and the section text budget applied before questions are built. */
@@ -203,7 +202,6 @@ export interface SearchStats { pendingContradictionQuestions: number; unjudgeabl
 export interface ScoreResult { scores: PromptScores; findings: Finding[]; partial: boolean; requests: number; pending: number; rulesLost: number; held: RuleSnapshot[]; stats: SearchStats }
 
 const clip = (text: string, limit: number) => text.length > limit ? `${text.slice(0, limit)}…` : text
-const clamp = (value: number) => Math.max(0, Math.min(100, Math.round(value)))
 const first = (unit: CorpusUnit) => unit.sources[0]
 export const pairKey = (a: string, b: string) => hashText(a < b ? `${a}:${b}` : `${b}:${a}`)
 
@@ -377,7 +375,7 @@ export function repoPointerChecks(repoRoot: string | null, options: { home?: str
   }
 }
 
-function lengthFindings(corpus: Corpus): { score: number; findings: Finding[] } {
+function lengthFindings(corpus: Corpus): { penalty: number; findings: Finding[] } {
   const findings: Finding[] = []
   let penalty = 0
   const over = (label: string, source: string, size: number, budget: number) => {
@@ -394,12 +392,14 @@ function lengthFindings(corpus: Corpus): { score: number; findings: Finding[] } 
     const size = global + corpus.blocks.filter(block => kinds.includes(block.kind)).reduce((sum, block) => sum + block.text.length, 0)
     over(`${runKind} system prompt`, `${runKind} run`, size, RUN_BUDGETS[runKind])
   }
-  return { score: clamp(100 - penalty), findings }
+  return { penalty, findings }
 }
 
 // ─── Candidate pairs ─────────────────────────────────────────────────────────
 
 interface Kernel {
+  corpus_dimension(slot: number, measurement: number, complete: boolean, known: boolean, answered: boolean, previous: number): number
+  corpus_total(duplication: number, contradiction: number, length: number, clarity: number, layering: number): number
   dimension_weight(i: number): number
   length_penalty(size: number, budget: number): number
   clarity_penalty(emphasis: boolean, long: boolean, negative: boolean, vague: boolean, mixed: boolean): number
@@ -934,12 +934,7 @@ function contradictionSearch(input: ScoreInput, units: Map<string, CorpusUnit>, 
     dirty.clear()
     return questions
   }
-  const coveredPairs = () => {
-    let total = 0
-    for (const [u, set] of mates.entries()) for (const v of set) if (u < v && covered(u, v)) total++
-    return total
-  }
-  return { round, hitPairs, coveredPairs, unjudgeable: () => unjudgeable }
+  return { round, hitPairs, unjudgeable: () => unjudgeable }
 }
 
 // ─── Scoring ─────────────────────────────────────────────────────────────────
@@ -1000,14 +995,14 @@ export async function scoreCorpus(input: ScoreInput): Promise<ScoreResult> {
 
   const findings: Finding[] = []
   const complete: Record<PromptDimension, boolean> = { duplication: true, contradiction: pendingContradiction === 0 && pendingConfirm === 0, clarity: true, layering: true, length: true }
-  const known: Record<PromptDimension, number> = { duplication: 0, contradiction: search.coveredPairs(), clarity: 0, layering: 0, length: 0 }
-  const computed = {} as Record<PromptDimension, number>
+  const known: Partial<Record<PromptDimension, boolean>> = {}
+  const measurements = {} as Record<PromptDimension, number>
 
   let duplicates = 0
   for (const pair of pairs) {
     const verdict = input.cache.get('pair', pair.key)
     if (verdict === undefined) { complete.duplication = false; continue }
-    known.duplication++
+    known.duplication = true
     if (verdict === 'duplicate') {
       duplicates++
       findings.push({ dimension: 'duplication', source: first(pair.a), quote: clip(pair.a.text, 200), other: { source: first(pair.b), quote: clip(pair.b.text, 200) }, fix: 'Keep the rule once, in the narrowest layer that reaches every run needing it, and point to it from elsewhere.' })
@@ -1023,14 +1018,14 @@ export async function scoreCorpus(input: ScoreInput): Promise<ScoreResult> {
   }
   const exact = exactDuplicates(corpus.units, blocks)
   findings.push(...exact)
-  computed.contradiction = clamp(100 - 10 * confirmedContradictions)
-  computed.duplication = clamp(100 - 3 * (duplicates + exact.length))
+  measurements.contradiction = confirmedContradictions
+  measurements.duplication = duplicates + exact.length
 
   let layering = 0
   for (const unit of layerUnits) {
     const verdict = input.cache.get('layer', unit.hash)
     if (verdict === undefined) { complete.layering = false; continue }
-    known.layering++
+    known.layering = true
     if (verdict === 'on_demand_doc' && pointsToDoc(unit, input.pointers)) continue
     if ((NARROWER[unit.placement] as string[]).includes(verdict)) {
       layering++
@@ -1038,7 +1033,7 @@ export async function scoreCorpus(input: ScoreInput): Promise<ScoreResult> {
         fix: verdict === 'on_demand_doc' ? 'Move this to its own doc loaded when the situation comes up, behind a one-line pointer.' : `Move this to the ${verdict} layer.` })
     }
   }
-  computed.layering = clamp(100 - 4 * layering)
+  measurements.layering = layering
 
   let penalty = 0, broken = 0, clarityItems = 0
   const claritySeen = new Set<string>()
@@ -1072,27 +1067,23 @@ export async function scoreCorpus(input: ScoreInput): Promise<ScoreResult> {
       }
     }
   }
-  computed.clarity = clarity_score(penalty, clarityItems, broken)
+  measurements.clarity = clarity_score(penalty, clarityItems, broken)
 
   const length = lengthFindings(corpus)
-  computed.length = length.score
+  measurements.length = length.penalty
   findings.push(...length.findings)
 
-  // With Jev off or failing (nothing answered this run), an incomplete semantic dimension keeps its last value;
-  // while the cache fills it reflects the verdicts known so far, and with none known it has no value yet. Unsearched
-  // pairs can only add contradictions, so an incomplete contradiction score is never better than the last one, and
-  // without one it shows only the contradictions already confirmed: no value rather than a clean 100.
+  // Only numeric observations cross the boundary. NaN denotes a missing score.
   const scores = {} as PromptScores
-  for (const dimension of PROMPT_DIMENSIONS) {
+  for (const [slot, dimension] of PROMPT_DIMENSIONS.entries()) {
     const previous = input.previous?.scores[dimension]
-    if (!SEMANTIC.includes(dimension) || complete[dimension]) scores[dimension] = computed[dimension]
-    else if (answered === 0 && typeof previous === 'number') scores[dimension] = previous
-    else if (dimension === 'contradiction') scores[dimension] = typeof previous === 'number' ? Math.min(previous, computed[dimension]) : computed[dimension] < 100 ? computed[dimension] : null
-    else scores[dimension] = known[dimension] || dimension === 'clarity' ? computed[dimension] : null
+    const value = rules.corpus_dimension(slot, measurements[dimension], complete[dimension], !!known[dimension],
+      answered !== 0, typeof previous === 'number' ? previous : NaN)
+    scores[dimension] = Number.isNaN(value) ? null : value
   }
-  const weighted = PROMPT_DIMENSIONS.filter(dimension => scores[dimension] !== null)
-  const weight = weighted.reduce((sum, dimension) => sum + DIMENSION_WEIGHTS[dimension], 0)
-  scores.score = weight ? clamp(weighted.reduce((sum, dimension) => sum + DIMENSION_WEIGHTS[dimension] * (scores[dimension] as number), 0) / weight) : null
+  const total = rules.corpus_total(scores.duplication ?? NaN, scores.contradiction ?? NaN, scores.length ?? NaN,
+    scores.clarity ?? NaN, scores.layering ?? NaN)
+  scores.score = Number.isNaN(total) ? null : total
 
   const { held, compared } = heldRules(input.previous?.units ?? null, corpus.unavailable)
   const lost = rulesLost(compared, corpus.units)
