@@ -131,8 +131,9 @@ it('selects active and blocked labels ahead of stale schedule metadata', () => {
   } } as BudgetProvider
   expect(quotaSprintLabel(provider)).toBe('Example：手動衝刺中')
   const sprint = provider.sprint!
-  sprint.source = 'auto'
   sprint.until = 0
+  expect(quotaSprintLabel(provider)).toMatch(/^Example：手動衝刺中，到 .+ 重置$/)
+  sprint.source = 'auto'
   expect(quotaSprintLabel(provider)).toMatch(/^Example：自動衝刺中，到 .+ 重置$/)
   sprint.active = false
   expect(quotaSprintLabel(provider)).toBe('Example：讀不到額度，暫不衝刺')
@@ -141,7 +142,7 @@ it('selects active and blocked labels ahead of stale schedule metadata', () => {
   sprint.blocked = 'no_reset'
   expect(quotaSprintLabel(provider)).toBe('Example：重置時間未知，暫不衝刺')
   sprint.blocked = null
-  expect(quotaSprintLabel(provider)).toContain('每週額度重置前 4 小時')
+  expect(quotaSprintLabel(provider)).toMatch(/^Example：每週額度重置前 4 小時（.+）自動開啟衝刺$/)
   sprint.autoStartsAt = null
   expect(quotaSprintLabel(provider)).toBe('Example：未開啟衝刺，使用一般限制')
 })
