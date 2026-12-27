@@ -1,3 +1,4 @@
+import { on } from 'node:events'
 import { gunzipSync } from 'node:zlib'
 import dictation from './dictation-wasm.json'
 import wavBytes from './wav-wasm.json'
@@ -63,9 +64,9 @@ async function verifyProvisioned(directory: string) {
 // slice once. Fetch can send that immutable body without another typed array.
 const wire = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wavBytes, 'base64'))).exports as unknown as {
   memory: WebAssembly.Memory
-  response_capacity(size: number): number
+  response_limit(mode: number): number
   transcript_valid(units: number, trimmed: number): number
-  response_step(events: boolean, done: boolean, used: number, chunk: number): number
+  response_step(mode: number, done: boolean, used: number, pending: number, chunk: number): number
   wav_header(length: number): number
 }
 function wav(pcm: Buffer): Blob {
@@ -79,7 +80,39 @@ function wav(pcm: Buffer): Blob {
   return new Blob([header, samples], { type: 'audio/wav' })
 }
 
-type Owner = { child: ChildProcessWithoutNullStreams; controller: AbortController; url: string; token: string }
+// Keep only the incomplete line between reads. Resizing retains a single
+// bounded backing store even when the transport supplies one byte at a time.
+const BODY = 0, EVENTS = 1, READY = 2
+function frames(mode: number) {
+  const buffer = new ArrayBuffer(0, { maxByteLength: wire.response_limit(mode) })
+  const bytes = new Uint8Array(buffer)
+  let total = 0, size = 0
+  return (chunk?: Uint8Array): string | undefined => {
+    const capacity = wire.response_step(mode, !chunk, total, size, chunk?.byteLength ?? 0)
+    if (!capacity) throw failure()
+    if (!chunk) return Buffer.from(buffer, 0, size).toString()
+    total += chunk.byteLength
+    const end = size + chunk.byteLength
+    if (capacity > bytes.length) buffer.resize(capacity)
+    bytes.set(chunk, size)
+    if (mode === BODY) { size = end; return }
+    const data = Buffer.from(buffer, 0, end)
+    let start = 0
+    for (let i = data.indexOf(10, size); i >= 0; i = data.indexOf(10, start)) {
+      if (mode === READY) return data.toString('utf8', 0, i)
+      const line = data.toString('utf8', start, i).trim()
+      start = i + 1
+      if (!line.startsWith('data:')) continue
+      const event = JSON.parse(line.slice(5).trim())
+      if (event.type === 'error') throw failure()
+      if (event.type === 'ok') return ''
+    }
+    if (start) bytes.copyWithin(0, start, end)
+    size = end - start
+  }
+}
+function ignoreLateError() {}
+type Owner = { end: () => void; child: ChildProcessWithoutNullStreams; controller: AbortController; url: string; token: string }
 type Dependencies = {
   directory: () => string
   spawn: typeof spawn
@@ -106,16 +139,18 @@ export function createHexVoiceRuntime(overrides: Partial<Dependencies> = {}) {
     const previous = owner
     owner = null
     if (!previous) return
+    previous.child.on('error', ignoreLateError).off('error', previous.end).off('close', previous.end)
     previous.controller.abort(failure())
     previous.token = ''
     previous.child.stdin.end()
-    if (previous.child.exitCode === null && previous.child.signalCode === null) {
-      previous.child.kill('SIGTERM')
+    const child = previous.child
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill('SIGTERM')
       const kill = setTimeout(() => {
-        if (previous.child.exitCode === null && previous.child.signalCode === null) previous.child.kill('SIGKILL')
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
       }, 1000)
       kill.unref?.()
-      previous.child.once('close', () => clearTimeout(kill))
+      child.once('close', () => clearTimeout(kill))
     }
   }
   function scheduleIdle() {
@@ -126,22 +161,13 @@ export function createHexVoiceRuntime(overrides: Partial<Dependencies> = {}) {
   }
   async function bounded<T>(operation: (signal: AbortSignal) => Promise<T>, parent?: AbortSignal): Promise<T> {
     const controller = new AbortController()
-    const abort = () => controller.abort(failure())
+    const { promise, reject } = Promise.withResolvers<never>()
+    const abort = () => { controller.abort(failure()); reject(failure()) }
     parent?.addEventListener('abort', abort, { once: true })
     if (parent?.aborted) abort()
     const timeout = setTimeout(abort, deps.timeoutMs)
-    let rejectAbort: (() => void) | undefined
-    const aborted = new Promise<never>((_, reject) => {
-      rejectAbort = () => reject(failure())
-      controller.signal.addEventListener('abort', rejectAbort, { once: true })
-      if (controller.signal.aborted) rejectAbort()
-    })
-    try { return await Promise.race([operation(controller.signal), aborted]) }
-    finally {
-      clearTimeout(timeout)
-      parent?.removeEventListener('abort', abort)
-      if (rejectAbort) controller.signal.removeEventListener('abort', rejectAbort)
-    }
+    try { return await Promise.race([operation(controller.signal), promise]) }
+    finally { clearTimeout(timeout); parent?.removeEventListener('abort', abort) }
   }
   async function request(current: Owner, path: string, signal: AbortSignal, body?: Blob | string) {
     const response = await deps.fetch(current.url + path, {
@@ -150,80 +176,44 @@ export function createHexVoiceRuntime(overrides: Partial<Dependencies> = {}) {
       body,
     })
     if (!response.ok || response.redirected) { await response.body?.cancel(); throw failure() }
-    return response
-  }
-  async function text(response: Response, events = false): Promise<string> {
     const reader = response.body?.getReader()
     if (!reader) throw failure()
-    // Copy only the exposed bytes. A one-byte view may otherwise retain a
-    // whole transport buffer until the final read. No helper data enters Wasm.
-    let bytes = Buffer.alloc(0)
-    let size = 0, start = 0
+    const read = frames(typeof body === 'string' ? EVENTS : BODY)
+    const cancel = () => { void reader.cancel().catch(ignoreLateError) }
+    signal.addEventListener('abort', cancel, { once: true })
     try {
-      while (true) {
-        const { done, value } = await reader.read()
-        const action = wire.response_step(events, done, size, value?.byteLength ?? 0)
-        if (!action) throw failure()
-        if (action === 1) return bytes.toString('utf8', 0, size)
-        const offset = size
-        const required = size + value!.byteLength
-        if (required > bytes.length) {
-          const grown = Buffer.alloc(wire.response_capacity(required))
-          bytes.copy(grown, 0, 0, size)
-          bytes = grown
-        }
-        bytes.set(value!, offset)
-        size += value!.byteLength
-        if (action !== 3) continue
-        for (let i = offset; i < size; i++) {
-          if (bytes[i] !== 10) continue
-          const line = bytes.toString('utf8', start, i).trim()
-          start = i + 1
-          if (!line.startsWith('data:')) continue
-          const event = JSON.parse(line.slice(5).trim())
-          if (event.type === 'error') throw failure()
-          if (event.type === 'ok') return ''
-        }
+      while (!signal.aborted) {
+        const { value } = await reader.read()
+        const result = read(value)
+        if (result !== undefined && !signal.aborted) return result
       }
-    } finally { await reader.cancel().catch(() => {}); reader.releaseLock() }
+      throw failure()
+    } finally {
+      signal.removeEventListener('abort', cancel)
+      cancel()
+      reader.releaseLock()
+    }
   }
   async function prepareModel(current: Owner, signal: AbortSignal) {
-    const models: unknown = JSON.parse(await text(await request(current, '/models?language=zh', signal)))
+    const models: unknown = JSON.parse(await request(current, '/models?language=zh', signal))
     if (!Array.isArray(models) || !models.some(m => m?.id === MODEL && m.installed === true && m.verified === true)) throw unavailable()
     // Never call preparation for an absent/unverified model: that endpoint can download.
-    await text(await request(current, `/models/${MODEL}/prepare?language=zh`, signal, '{}'), true)
+    await request(current, `/models/${MODEL}/prepare?language=zh`, signal, '{}')
   }
-  function ready(current: Owner, signal: AbortSignal): Promise<void> {
-    return new Promise((resolve, reject) => {
-      let line = ''
-      const end = () => finish(failure())
-      const finish = (error?: Error) => {
-        current.child.stdout.removeListener('data', data)
-        current.child.removeListener('error', end)
-        current.child.removeListener('close', end)
-        signal.removeEventListener('abort', end)
-        if (error) reject(error); else resolve()
-      }
-      const data = (chunk: Buffer) => {
-        line += chunk.toString('utf8')
-        if (Buffer.byteLength(line) > 8192) { finish(failure()); return }
-        const newline = line.indexOf('\n')
-        if (newline < 0) return
-        try {
-          const value = JSON.parse(line.slice(0, newline))
-          const url = new URL(value.url)
-          if (value.type !== 'ready' || value.apiVersion !== '2' || url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !url.port || url.username || url.password || url.pathname !== '/' || url.search || url.hash || typeof value.token !== 'string' || value.token.length < 16 || value.token.length > 1024 || /[\r\n]/.test(value.token)) throw failure()
-          current.url = url.origin; current.token = value.token
-          finish()
-          current.child.stdout.resume()
-        } catch { finish(failure()) }
-      }
-      current.child.stdout.on('data', data)
-      current.child.once('error', end)
-      current.child.once('close', end)
-      signal.addEventListener('abort', end, { once: true })
-      if (signal.aborted) end()
-    })
+  async function ready(current: Owner, signal: AbortSignal) {
+    const read = frames(READY), output = current.child.stdout
+    for await (const [chunk] of on(output, 'data', { signal, highWaterMark: 1, close: ['end', 'close'] })) {
+      signal.throwIfAborted()
+      const line = read(chunk)
+      if (line === undefined) continue
+      const value = JSON.parse(line)
+      const url = new URL(value.url)
+      if (value.type !== 'ready' || value.apiVersion !== '2' || url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !url.port || url.username || url.password || url.pathname !== '/' || url.search || url.hash || typeof value.token !== 'string' || value.token.length < 16 || value.token.length > 1024 || /[\r\n]/.test(value.token)) throw failure()
+      current.url = url.origin; current.token = value.token
+      output.resume()
+      return
+    }
+    throw failure()
   }
   function prepare(): Promise<{ ready: true }> {
     if (prepared) { scheduleIdle(); return prepared }
@@ -236,12 +226,12 @@ export function createHexVoiceRuntime(overrides: Partial<Dependencies> = {}) {
       // The local helper needs platform paths and locale, not daemon/account credentials.
       for (const key of ['HOME', 'PATH', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE', 'USER', 'LOGNAME']) if (process.env[key]) env[key] = process.env[key]
       const child = deps.spawn(binary(directory), ['service', '--embedded'], { env, stdio: ['pipe', 'pipe', 'pipe'] }) as ChildProcessWithoutNullStreams
-      const current: Owner = { child, controller: new AbortController(), url: '', token: '' }
+      const end = () => { if (owner === current) dispose() }
+      const current: Owner = { child, controller: new AbortController(), url: '', token: '', end }
       owner = current
-      child.stdin.on('error', () => {})
-      child.stderr.resume() // Never retain helper diagnostics containing audio or credentials.
-      child.on('error', () => { if (owner === current) dispose() })
-      child.on('close', () => { if (owner === current) dispose() })
+      child.stdin.on('error', ignoreLateError)
+      child.stderr.resume()
+      child.on('error', end).on('close', end)
       const lifecycleSignal = AbortSignal.any([signal, current.controller.signal])
       await ready(current, lifecycleSignal)
       await prepareModel(current, lifecycleSignal)
@@ -259,7 +249,7 @@ export function createHexVoiceRuntime(overrides: Partial<Dependencies> = {}) {
   // and its potentially larger backing buffer while the helper works.
   function submit(active: Owner, body: Blob) {
     return bounded(async signal => {
-      const result = JSON.parse(await text(await request(active, `/transcriptions?model=${MODEL}&language=zh`, signal, body)))
+      const result = JSON.parse(await request(active, `/transcriptions?model=${MODEL}&language=zh`, signal, body))
       if (typeof result?.transcript !== 'string') throw failure()
       const trimmed = result.transcript.trim()
       if (!wire.transcript_valid(result.transcript.length, trimmed.length)) throw failure()

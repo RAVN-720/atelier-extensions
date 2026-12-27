@@ -65,44 +65,65 @@ mod tests {
     }
 }
 
-// Response chunks stay in a bounded per-request host buffer. Every byte,
-// including framing and trailing data after a ready event, counts.
-const MAX_REPLY: usize = 64 * 1024;
+// No response contents enter this shared module. Count complete transport
+// chunks, including bytes after a terminal event. The host compacts only
+// completed lines and never resets the cumulative byte budget.
+const JSON: u32 = 0;
+const EVENTS: u32 = 1;
+const READY: u32 = 2;
 #[no_mangle]
-pub extern "C" fn response_limit() -> usize {
-    MAX_REPLY
-}
-#[no_mangle]
-pub extern "C" fn response_step(events: bool, done: bool, used: f64, chunk: f64) -> u32 {
-    if done {
-        return if events { 0 } else { 1 };
-    }
-    if !(used >= 0. && chunk >= 0. && used + chunk <= MAX_REPLY as f64) {
-        return 0;
-    }
-    if events {
-        3
-    } else {
-        2
-    }
-}
-#[test]
-fn bounded_replies_and_explicit_stream_completion() {
-    assert_eq!(response_step(false, false, 65535., 1.), 2);
-    assert_eq!(response_step(true, false, 65536., 0.), 3);
-    assert_eq!(response_step(false, true, 65536., 0.), 1);
-    assert_eq!(response_step(true, true, 22., 0.), 0);
-    for size in [65537., 4294967297., -1., f64::NAN] {
-        assert_eq!(response_step(true, false, 0., size), 0);
-        assert_eq!(response_step(false, false, 0., size), 0);
+pub extern "C" fn response_limit(mode: u32) -> usize {
+    match mode {
+        READY => 8192,
+        JSON | EVENTS => 65536,
+        _ => 0,
     }
 }
 
-// Grow geometrically for fragmented helper replies. The total framing
-// budget is checked separately by response_step before any allocation.
 #[no_mangle]
-pub extern "C" fn response_capacity(size: usize) -> usize {
-    size.clamp(256, MAX_REPLY).next_power_of_two()
+pub extern "C" fn response_step(
+    mode: u32,
+    done: bool,
+    used: f64,
+    pending: f64,
+    chunk: f64,
+) -> usize {
+    let limit = response_limit(mode);
+    if limit == 0
+        || !(pending >= 0. && pending <= used && chunk >= 0. && used + chunk <= limit as f64)
+        || (mode != EVENTS && pending != used)
+    {
+        return 0;
+    }
+    // A complete JSON body ends at EOF. The ready handshake and the
+    // preparation stream require explicit terminal lines.
+    if done {
+        return (mode == JSON) as usize;
+    }
+    // Only event streams discard completed lines. Size the backing store
+    // for the pending prefix plus this chunk, not cumulative traffic.
+    ((pending + chunk) as usize).max(256).next_power_of_two()
+}
+
+#[test]
+fn bounded_replies_and_explicit_stream_completion() {
+    for mode in [JSON, EVENTS, READY] {
+        let limit = response_limit(mode) as f64;
+        assert_eq!(
+            response_step(mode, false, limit - 1., limit - 1., 1.),
+            limit as usize
+        );
+        assert_eq!(response_step(mode, false, limit, limit, 0.), limit as usize);
+        assert_eq!(response_step(mode, false, limit, limit, 1.), 0);
+        assert_eq!(
+            response_step(mode, true, limit, limit, 0.),
+            (mode == JSON) as usize
+        );
+        for size in [limit + 1., 4294967297., -1., f64::NAN] {
+            assert_eq!(response_step(mode, false, 0., 0., size), 0);
+        }
+    }
+    assert_eq!(response_step(3, false, 0., 0., 0.), 0);
 }
 
 #[no_mangle]
@@ -112,10 +133,12 @@ pub extern "C" fn transcript_valid(units: usize, trimmed_units: usize) -> bool {
 
 #[test]
 fn bounds_response_buffers_and_transcripts() {
-    assert_eq!(response_capacity(0), 256);
-    assert_eq!(response_capacity(256), 256);
-    assert_eq!(response_capacity(257), 512);
-    assert_eq!(response_capacity(65535), MAX_REPLY);
+    assert_eq!(response_step(EVENTS, false, 65535., 0., 1.), 256);
+    assert_eq!(response_step(EVENTS, false, 65535., 256., 1.), 512);
+    assert_eq!(response_step(EVENTS, false, 65535., 0., 2.), 0);
+    assert_eq!(response_step(READY, false, 100., 0., 1.), 0);
+    assert_eq!(response_step(JSON, false, 100., 0., 1.), 0);
+    assert_eq!(response_step(EVENTS, false, 100., 101., 1.), 0);
     assert!(transcript_valid(20000, 1));
     assert!(!transcript_valid(20001, 1));
     assert!(!transcript_valid(2, 0));

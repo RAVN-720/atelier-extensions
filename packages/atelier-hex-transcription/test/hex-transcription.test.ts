@@ -264,3 +264,57 @@ it('preserves a long transcript split across response capacity boundaries', asyn
     } })) })
   expect((await h.runtime.transcribe(Buffer.from([1, 2]))).text).toBe(transcript)
 })
+
+it('cancels and releases an unresponsive response reader on timeout', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const cancel = vi.fn()
+  const stream = new ReadableStream<Uint8Array>({ cancel })
+  const h = harness({ response: async path => path === '/models' ? models() : new Response(stream) })
+  const rejected = expect(h.runtime.prepare()).rejects.toThrow('Hex')
+  await vi.advanceTimersByTimeAsync(1000)
+  await rejected
+  expect(cancel).toHaveBeenCalledOnce()
+  expect(stream.locked).toBe(false)
+})
+
+it('drops process listeners that retain a disposed runtime', async () => {
+  const h = harness()
+  await h.runtime.prepare()
+  const child = h.children[0]
+  const listeners = child.listeners('error')
+  h.runtime.dispose()
+  await Promise.resolve()
+  for (const listener of listeners) expect(child.listeners('error')).not.toContain(listener)
+  expect(child.listenerCount('close')).toBe(0)
+  expect(() => child.emit('error', new Error('late'))).not.toThrow()
+})
+
+it.each([8192, 8193])('counts fragmented handshake bytes before sending requests (%i)', async length => {
+  const h = harness({ silent: true })
+  const pending = h.runtime.prepare()
+  await new Promise(resolve => setImmediate(resolve))
+  const child = h.children[0]
+  const hello = Buffer.from(JSON.stringify({ type: 'ready', apiVersion: '2', url: 'http://127.0.0.1:41379', token: 'test-helper-token', note: '語音' }))
+  const split = hello.indexOf('語') + 1
+  child.stdout.emit('data', hello.subarray(0, split))
+  child.stdout.emit('data', Buffer.concat([hello.subarray(split), Buffer.alloc(length - hello.length - 1, 32), Buffer.from('\n')]))
+  if (length === 8192) await expect(pending).resolves.toEqual({ ready: true })
+  else {
+    await expect(pending).rejects.toThrow('Hex')
+    expect(h.fetch).not.toHaveBeenCalled()
+  }
+  expect(child.stdout.listenerCount('data')).toBe(0)
+})
+
+it('counts consumed event lines against the total even after releasing them', async () => {
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (let i = 0; i < 64; i++) controller.enqueue(Buffer.from(':'.padEnd(1023) + '\n'))
+      controller.enqueue(Buffer.from('data: {"type":"ok"}\n'))
+      controller.close()
+    }
+  })
+  const h = harness({ response: async path => path === '/models' ? models() : new Response(stream) })
+  await expect(h.runtime.prepare()).rejects.toThrow('Hex')
+  expect(stream.locked).toBe(false)
+})
