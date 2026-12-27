@@ -60,13 +60,16 @@ fn edit(source: &str, target: &str, find: Option<&str>, replace: Option<&str>) -
     (true, exact)
 }
 fn grade(case: &Value, data: &[u8]) -> Option<Value> {
-    let input: Value = serde_json::from_slice(data).ok()?;
-    let bounded = input[0].as_u64()? <= LIMIT as u64;
-    let raw = input[1].as_str()?;
-    let valid = bounded && raw.starts_with('{');
+    // JSON.stringify escapes every newline inside a value. Borrow the
+    // normalized answer directly instead of decoding a JSON string of JSON.
+    let split = data.iter().position(|&byte| byte == b'\n')?;
+    let header: Value = serde_json::from_slice(&data[..split]).ok()?;
+    let raw = &data[split + 1..];
+    let bounded = header[0].as_u64()? <= LIMIT as u64;
+    let valid = bounded && raw.starts_with(b"{");
     // The host normalizes JSON numbers, duplicate keys and UTF-16. Extra
     // fields (including those too deep to be an answer) can never pass.
-    let exact = valid && serde_json::from_str::<Value>(raw).is_ok_and(|v| v == case["expected"]);
+    let exact = valid && serde_json::from_slice::<Value>(raw).is_ok_and(|v| v == case["expected"]);
     let mut checks = vec![];
     let mut passed = true;
     let mut check = |name: &str, ok: bool| {
@@ -80,13 +83,13 @@ fn grade(case: &Value, data: &[u8]) -> Option<Value> {
         let (applicable, correct) = edit(
             source,
             case["expectedSource"].as_str()?,
-            input[2].as_str(),
-            input[3].as_str(),
+            header[2].as_str(),
+            header[3].as_str(),
         );
         check("literal_edit_applies_once", valid && applicable);
         check("exact_resulting_source", valid && correct);
     }
-    check("no_observed_model_mismatch", input[4].as_bool()?);
+    check("no_observed_model_mismatch", header[1].as_bool()?);
     Some(json!({"checks":checks,"passed":passed}))
 }
 fn finish(cases: usize, data: &[u8]) -> Option<Value> {
@@ -142,14 +145,8 @@ mod tests {
             for (j, c) in p["cases"].as_array().unwrap().iter().enumerate() {
                 let expected = &c["expected"];
                 let edit = &expected["edits"][0];
-                let body = json!([
-                    25,
-                    expected.to_string(),
-                    edit["find"],
-                    edit["replace"],
-                    true
-                ])
-                .to_string();
+                let header = json!([25, true, edit["find"], edit["replace"]]);
+                let body = format!("{header}\n{expected}");
                 assert_eq!(run(1, i, j, body.as_bytes()).unwrap()["passed"], true);
                 assert!(catalog["items"][i]["cases"][j].get("expected").is_none());
             }
