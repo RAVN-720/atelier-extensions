@@ -1,6 +1,6 @@
 import type { PromptChoice, PromptDecision, PromptDestination, PromptIssue, PromptMoveTarget, PromptProposal } from '../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
 import { lastJsonValue } from '../dist/shared/model-json.js'
-import { composeParts, fitsWindow, sentenceCount, automaticRewrite, findingLinks, marked, columns, sameLinks, planGuide, exposesHiddenText, matches, instructionGroups, diffText, draftSentences, draftCells, layoutKernel, readPositions, sentenceTexts, supersededByOverlap, applyEdits, hiddenLines, hiddenRegions, orderEdits, promptLines, promptSentences, removalRange, type PromptLine, type PromptSentence } from '../rust/prompt.cjs'
+import { fitMoves, fitEdits, composeParts, fitsWindow, sentenceCount, automaticRewrite, findingLinks, marked, columns, sameLinks, planGuide, exposesHiddenText, matches, instructionGroups, diffText, draftSentences, draftCells, layoutKernel, readPositions, sentenceTexts, supersededByOverlap, applyEdits, hiddenLines, hiddenRegions, orderEdits, promptLines, promptSentences, removalRange, type PromptLine, type PromptSentence } from '../rust/prompt.cjs'
 
 /**
  * 優化, without its model: start from the draft, carry out the decisions, handle
@@ -275,6 +275,8 @@ export class PromptPlan {
   /** What was written on a change does not outlive it. */
   private drop(op: string): void {
     this.off.add(op)
+    // exactOps never admits an automatic edit as a prerequisite.
+    if (op.startsWith('auto:')) return
     for (const { whole } of this.cells) if (whole?.needs?.includes(op)) this.back(whole.op, '同一句的另一個決定沒有做到，再優化一次就會處理')
   }
 
@@ -626,23 +628,9 @@ export class PromptPlan {
     Object.assign(cell, { issueId: null, movedTo: null })
   }
 
-  /** Moves to one place go together, the person's first: what it cannot take any more stays where it is. */
-  private places(): void {
-    const byPlace = new Map<string, typeof this.moves>()
-    for (const move of this.moves) if (!this.off.has(move.op)) { const key = JSON.stringify(move.target); byPlace.set(key, [...byPlace.get(key) ?? [], move]) }
-    for (const moves of byPlace.values()) {
-      moves.sort((a, b) => Number(a.op.startsWith('auto:')) - Number(b.op.startsWith('auto:')))
-      const problem = (count: number) => this.input.refuses(moves[0].target, moves.slice(0, count).map(move => move.quote))
-      let reason = problem(moves.length)
-      if (!reason) continue
-      let fit = 0, over = moves.length
-      while (over - fit > 1) { const middle = (fit + over) >> 1, why = problem(middle); if (why) { over = middle; reason = why } else fit = middle }
-      for (const move of moves.slice(fit)) this.back(move.op, `不能移過去：${reason}`)
-    }
-  }
-
   /** What leaves by itself is checked once more against the finished text: a sentence it relied on may have left or changed too. */
   private recheck(): void {
+    if (!this.leaving.length) return
     for (let again = true; again;) {
       again = false
       const kept = this.keptTexts()
@@ -657,14 +645,14 @@ export class PromptPlan {
     }
   }
 
-  /** A new heading that was not carried leaves a blank line only where its neighbours would run together without one. */
-  private tidy(): void {
-    const lost = this.lines.filter(line => line.base === null && this.off.has(line.op))
-    for (const line of this.lines) line.blank = false
-    const apart = lost.length ? this.missing() : 0
-    if (!apart) return
-    for (const line of lost) line.blank = true
-    if (this.missing() >= apart) for (const line of lost) line.blank = false
+  private blank(on: boolean): boolean {
+    let lost = false
+    for (const line of this.lines) {
+      const missing = line.base === null && this.off.has(line.op)
+      line.blank = missing && on
+      lost ||= missing
+    }
+    return lost
   }
   /** Sentences that do not read in the finished text as they have to. */
   private missing(): number {
@@ -672,33 +660,25 @@ export class PromptPlan {
   }
   /** Every edit fits on its own; together they still have to leave each untouched sentence as it was. */
   private together(): void {
-    const ops = [...new Set([...this.leaving.map(row => row.op), ...this.items.map(item => this.opOf(item))])].filter(op => !this.off.has(op))
-    const hidden = (count: number): number => {
-      const taken = ops.slice(count)
-      for (const op of taken) this.off.add(op)
-      this.tidy()
-      const missing = this.missing()
-      for (const op of taken) this.off.delete(op)
-      return missing
-    }
-    const allowed = hidden(0)
-    for (let left = ops.length; left && hidden(left) > allowed;) {
-      let good = 0, bad = left
-      while (bad - good > 1) { const middle = (good + bad) >> 1; if (hidden(middle) > allowed) bad = middle; else good = middle }
-      const [op] = ops.splice(bad - 1, 1)
-      this.back(op, TOGETHER)
-      left = ops.length
-    }
+    const ops = new Set<string>()
+    for (const row of this.leaving) ops.add(row.op)
+    for (const item of this.items) ops.add(this.opOf(item))
+    const validate = () => { this.stillThere(); this.recheck() }
+    if (!ops.size && !this.lines.length) return validate()
+    fitEdits([...ops].filter(op => !this.off.has(op)), this.off, on => this.blank(on), () => this.missing(), op => this.back(op, TOGETHER), validate)
   }
 
   /** Words that are still in the sentence did not move; words that are not there any more cannot be handed over from it. */
   private stillThere(): void {
-    for (const move of [...this.moves]) {
-      if (this.off.has(move.op)) continue
-      const text = this.compose(move.cell)
-      if (text !== null && count(text, move.quote) > count(this.exact(move.cell) ?? '', move.quote)) this.back(move.op, '要移走的字還在這一句裡')
+    for (const move of this.moves) {
+      // Without a whole rewrite, compose and exact are identical.
+      const whole = this.cells[move.cell].whole
+      if (this.off.has(move.op) || !whole || this.off.has(whole.op)) continue
+      if (whole.text !== null && count(whole.text, move.quote) > count(this.exact(move.cell) ?? '', move.quote)) this.back(move.op, '要移走的字還在這一句裡')
     }
+    if (!this.handovers.length) return
     this.cells.forEach((cell, index) => {
+      if (!cell.handed) return
       for (const row of this.handovers) if (cell.handed?.has(row.op) && !this.off.has(row.op) && count(this.compose(index) ?? '', row.quote) < 1) this.back(row.op, '要交出去的字已經不在這一句裡')
     })
   }
@@ -742,15 +722,14 @@ export class PromptPlan {
   }
 
   result(): PlanResult {
-    this.places()
+    fitMoves(this.moves, this.off, (target, quotes) => this.input.refuses(target, quotes), (op, reason) => this.back(op, `不能移過去：${reason}`))
     this.recheck()
     this.together()
-    this.stillThere()
-    this.recheck()
-    this.tidy()
-    for (const { op } of [...this.leaving].reverse()) {
-      if (!this.input.needsText || this.finished().text.trim()) break
-      if (op.startsWith('auto:')) this.back(op, '拿走之後這份提示詞就沒有內容了')
+    for (let i = this.leaving.length - 1; this.input.needsText && i >= 0; i--) {
+      const { op } = this.leaving[i]
+      if (!op.startsWith('auto:') || this.off.has(op)) continue
+      if (this.finished().text.trim()) break
+      this.back(op, '拿走之後這份提示詞就沒有內容了')
     }
     // Without a heading that was not carried, what is under it would read as something else.
     if (this.lines.some(line => this.off.has(line.op)) && this.missing()) throw new PlanError('有一個標題或表頭沒有寫回原文，少了它別的句子會變樣，草稿還留著；請再優化一次')

@@ -375,3 +375,30 @@ it('keeps browser pairing aligned with Rust across aliases, ties and the compari
     }
   }
 })
+
+it('preserves destination and manual priority across a nested capacity check', () => {
+  const moves = ['auto:0', 'd:ignored', 'd:1', 'auto:2', 'd:3', 'd:4'].map((op, i) => ({
+    op, quote: op, target: i === 4 ? { ...REVIEW, id: 'other' } : REVIEW
+  }))
+  const refused: string[] = [], probes: string[][] = []
+  serverReader.fitMoves(moves, new Set(['d:ignored']), (_, quotes) => {
+    probes.push([...quotes])
+    if (probes.length === 1) {
+      serverReader.fitMoves(moves.slice(0, 1), new Set(), () => 'nested', (_, why) => refused.push(why))
+    }
+    return quotes.length > 1 ? String(quotes.length) : null
+  }, (op, why) => refused.push(op + '/' + why))
+  expect(probes).toEqual([['d:1', 'd:4', 'auto:0', 'auto:2'], ['d:1', 'd:4'], ['d:1'], ['d:3']])
+  expect(refused).toEqual(['nested', 'd:4/2', 'auto:0/2', 'auto:2/2'])
+})
+
+it('checks a displaced heading once per layout and rolls back against the original baseline', () => {
+  const off = new Set(['kept']), rejected: string[] = []
+  let spaced = false, reads = 0, validated = false
+  serverReader.fitEdits(['a', 'b'], off, on => { spaced = on; return true }, () => {
+    reads++
+    return Number(!spaced) + Number(!off.has('b'))
+  }, id => { rejected.push(id); off.add(id) }, () => { validated = true })
+  expect({ rejected, spaced, reads, validated }).toEqual({ rejected: ['b'], spaced: true, reads: 10, validated: true })
+  expect([...off]).toEqual(['kept', 'b'])
+})
