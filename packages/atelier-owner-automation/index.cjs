@@ -621,6 +621,7 @@ function createAtelierOwnerSchedule(host) {
     timer = setTimeout(() => void loop(), OWNER_TIMING.firstSweepMs);
     timer.unref();
     return () => {
+      if (stopped) return;
       stopped = true;
       clearTimeout(timer);
       started = false;

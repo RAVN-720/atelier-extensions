@@ -613,7 +613,12 @@ export function createAtelierOwnerSchedule(host: OwnerAutomationHost['atelier'])
       }
     }
     timer = setTimeout(() => void loop(), OWNER_TIMING.firstSweepMs); timer.unref()
-    return () => { stopped = true; clearTimeout(timer); started = false }
+    return () => {
+      if (stopped) return
+      stopped = true
+      clearTimeout(timer)
+      started = false
+    }
   }
 
   return { collectAtelierDue, sweepAtelierOwner: ownerSweep, startAtelierOwner }

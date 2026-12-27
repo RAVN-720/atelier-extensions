@@ -1,6 +1,8 @@
 //! Synchronous, reentrant translation policy. Storage objects, model I/O and
 //! JS string escaping stay on the host. No guest borrow crosses an await.
-use super::{attempts, batch, locales, recent, retry};
+use super::{attempts, batch, recent};
+#[cfg(target_arch = "wasm32")]
+use super::{locales, retry};
 
 #[cfg(target_arch = "wasm32")]
 #[link(wasm_import_module = "queue")]
