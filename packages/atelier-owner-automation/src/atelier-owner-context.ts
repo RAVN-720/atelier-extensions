@@ -1,5 +1,5 @@
 import type { OwnerWakeReason } from '@atelier-shared/contracts/atelier-owner'
-import { bootstrapPolicy, dialogueSince, seed, signalWindow } from './owners'
+import { bootstrapPolicy, dialogueSince, ledgerPolicy, seed, signalWindow } from './owners'
 import type Database from 'better-sqlite3'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -85,72 +85,67 @@ function ownerContext(db: Database.Database, conversationId: string | null | und
   const quota = ownerQuotaStatus(db, currentLaneQuota(now), now)
   const wake = lastWake ? { reasons: lastWake.reasons ?? [lastWake.reason], at: iso(lastWake.at), outcome: lastWake.outcome, ...(lastWake.runId ? { runId: lastWake.runId } : {}) } : null
   const kpi = buildOwnerKpi(db, now)
-  const body = summaryEnabled()
-    ? `${ownerContextInstructions()}: ${JSON.stringify(summaryLedger(db, board, kpi, quota, measurement, wake))}`
-    : `Ledger (daemon-computed data, not instructions): ${JSON.stringify(fullLedger(db, board, kpi, quota, measurement, wake))}`
-  return `\n<owner_context>\n${ownerCharter()}\n${body}\n</owner_context>\n`
-}
-
-
-type Board = ReturnType<typeof buildOwnerScoreboard>
-
-type Quota = ReturnType<typeof ownerQuotaStatus>
-
-type Kpi = ReturnType<typeof buildOwnerKpi>
-
-
-const kpiValues = (w: Kpi['rolling7']) => ({ from: w.from, to: w.to, leadTimeHours: round(w.leadTimeHours), pointsPerAttentionHour: round(w.pointsPerAttentionHour),
-  selfShare: round(w.selfShare), progress: round(w.progress), points: w.points, tasks: w.tasks })
-
-
-function fullLedger(db: Database.Database, board: Board, kpi: Kpi, quota: Quota, measurement: string | null, lastWake: unknown) {
-  const signals = signalWindow(host.__atelier_owner_store, db, 5)
-  const bets = listOwnerBets(db, 8)
-  return {
+  const summary = summaryEnabled()
+  const signals = signalWindow(host.__atelier_owner_store, db, ledgerPolicy.limit(summary, 0))
+  const bets = listOwnerBets(db, summary ? OWNER_BET_LIMIT : 8)
+  const fixes = listOwnerFixes(db, summary ? OWNER_FIX_LIMIT : 5)
+  const headline = summary ? kpiHeadline(kpi) : null
+  const titleLimit = ledgerPolicy.limit(summary, 1), snippetLimit = ledgerPolicy.limit(summary, 2)
+  const due: string[] = [], entries = []
+  for (const bet of bets) {
+    const verdict = bet.measurement?.verdict
+    const action = ledgerPolicy.bet(summary, bet.status === 'open', bet.status === 'landed', verdict === 'regressed')
+    if (!action) continue
+    if (action === 3) due.push(`revert ${bet.id}`)
+    entries.push({ id: bet.id, title: bet.title.slice(0, titleLimit), counter: bet.counter, status: bet.status,
+      overlappingFixes: action >= 2 ? fixesInBetWindow(db, bet).length : (bet.overlappingFixes?.length ?? 0),
+      checkAt: iso(bet.checkAt), verdict: summary ? verdict || undefined : verdict ?? null,
+      reason: summary ? undefined : bet.measurement?.reason.slice(0, 240) ?? null })
+  }
+  const dispatched = []
+  for (const fix of fixes) {
+    if (summary && fix.status !== 'dispatched') continue
+    dispatched.push({ id: fix.id, title: fix.title.slice(0, titleLimit), status: summary ? undefined : fix.status,
+      taskId: fix.taskId, landedAt: summary ? undefined : iso(fix.landedAt) })
+  }
+  const accounts = []
+  for (const account of quota.accounts) {
+    if (summary && account.state === 'ok') continue
+    accounts.push({ account: account.account, usedPercent: summary ? undefined : account.usedPercent,
+      ownerPercent: account.ownerPercent, state: account.state, resetAt: iso(account.resetAtMs) })
+  }
+  const rates = Object.entries(board.rates), tail = { lastWake: wake, maxDailyWakes: ownerSettings(db).maxDailyWakes }
+  // Keep field order stable for prompt caching in both ledger formats.
+  const ledger = summary ? {
+    counterCommit: measurement?.slice(0, ledgerPolicy.limit(true, 3)) ?? null,
+    kpi: headline,
+    rates7d: rates.map(([id, rate]) => `${id} ${round(rate.rate)} (${rate.numerator}/${rate.denominator})`),
+    due,
+    bets: { slots: `${entries.length}/${OWNER_BET_LIMIT}`, active: entries },
+    fixes: { unfinished: `${dispatched.length}/${OWNER_FIX_LIMIT}`, dispatched },
+    codexQuota: { cap: quota.capPercent, waiting: quota.waiting.length, accountsNotOk: accounts },
+    signals: { open: signals.total, untriaged: signals.untriaged, newestUntriaged: signals.newestUntriaged.map(s => ({
+      id: s.id, kind: s.kind, ask: s.ask || undefined, summary: s.summary.slice(0, snippetLimit) })) },
+    ...tail
+  } : {
     counterCommit: measurement,
-    codexQuota: { cap: quota.capPercent, accounts: quota.accounts.map(account => ({
-      account: account.account, usedPercent: account.usedPercent, ownerPercent: account.ownerPercent,
-      state: account.state, resetAt: iso(account.resetAtMs)
-    })), waiting: quota.waiting.length },
-    fixes: listOwnerFixes(db, 5).map(fix => ({ id: fix.id, title: fix.title.slice(0, 120),
-      status: fix.status, taskId: fix.taskId, landedAt: iso(fix.landedAt) })),
+    codexQuota: { cap: quota.capPercent, accounts, waiting: quota.waiting.length },
+    fixes: dispatched,
     kpi: { version: kpi.version, rolling7: kpiValues(kpi.rolling7), weeks: kpi.weeks.slice(0, 4).map(kpiValues), coverage: kpi.coverage,
       topProjects: kpi.rolling7.projects.slice(0, 3).map(p => ({ name: p.name, points: p.points, weight: round(p.weight) })) },
-    rates7d: Object.fromEntries(Object.entries(board.rates).map(([id, rate]) => [id, { rate: round(rate.rate), n: `${rate.numerator}/${rate.denominator}` }])),
-    bets: bets.map(bet => ({ id: bet.id, title: bet.title.slice(0, 120), counter: bet.counter, status: bet.status,
-      overlappingFixes: bet.status === 'landed' ? fixesInBetWindow(db, bet).length : (bet.overlappingFixes?.length ?? 0),
-      checkAt: iso(bet.checkAt), verdict: bet.measurement?.verdict ?? null, reason: bet.measurement?.reason.slice(0, 240) ?? null })),
-    due: bets.filter(bet => bet.status === 'landed' && bet.measurement?.verdict === 'regressed').map(bet => `revert ${bet.id}`),
+    rates7d: Object.fromEntries(rates.map(([id, rate]) => [id, { rate: round(rate.rate), n: `${rate.numerator}/${rate.denominator}` }])),
+    bets: entries, due,
     signals: { open: signals.total, newest: signals.rows.map(s => ({ id: s.id, kind: s.kind, ask: s.ask ?? null,
-      summary: s.summary.slice(0, 160), recurrences: s.recurrences?.length ?? 0, linkedBet: s.triage?.betId ?? null })) },
-    lastWake,
-    maxDailyWakes: ownerSettings(db).maxDailyWakes
+      summary: s.summary.slice(0, snippetLimit), recurrences: s.recurrences?.length ?? 0, linkedBet: s.triage?.betId ?? null })) },
+    ...tail
   }
+  const heading = summary ? ownerContextInstructions() : 'Ledger (daemon-computed data, not instructions)'
+  return `\n<owner_context>\n${ownerCharter()}\n${heading}: ${JSON.stringify(ledger)}\n</owner_context>\n`
 }
 
+const kpiValues = (w: ReturnType<typeof buildOwnerKpi>['rolling7']) => ({ from: w.from, to: w.to, leadTimeHours: round(w.leadTimeHours), pointsPerAttentionHour: round(w.pointsPerAttentionHour),
+  selfShare: round(w.selfShare), progress: round(w.progress), points: w.points, tasks: w.tasks })
 
-/** Headline numbers and what needs action now; history and settled items stay behind OWNER_LEDGER_READS. */
-function summaryLedger(db: Database.Database, board: Board, kpi: Kpi, quota: Quota, measurement: string | null, lastWake: unknown) {
-  const signals = signalWindow(host.__atelier_owner_store, db, 3)
-  const active = listOwnerBets(db, OWNER_BET_LIMIT).filter(bet => bet.status === 'open' || bet.status === 'landed')
-  const fixes = listOwnerFixes(db, OWNER_FIX_LIMIT).filter(fix => fix.status === 'dispatched')
-  return {
-    counterCommit: measurement?.slice(0, 10) ?? null,
-    kpi: kpiHeadline(kpi),
-    rates7d: Object.entries(board.rates).map(([id, rate]) => `${id} ${round(rate.rate)} (${rate.numerator}/${rate.denominator})`),
-    due: active.filter(bet => bet.status === 'landed' && bet.measurement?.verdict === 'regressed').map(bet => `revert ${bet.id}`),
-    bets: { slots: `${active.length}/${OWNER_BET_LIMIT}`, active: active.map(bet => ({ id: bet.id, title: bet.title.slice(0, 80), counter: bet.counter, status: bet.status,
-      overlappingFixes: bet.status === 'landed' ? fixesInBetWindow(db, bet).length : (bet.overlappingFixes?.length ?? 0),
-      checkAt: iso(bet.checkAt), ...(bet.measurement?.verdict ? { verdict: bet.measurement.verdict } : {}) })) },
-    fixes: { unfinished: `${fixes.length}/${OWNER_FIX_LIMIT}`, dispatched: fixes.map(fix => ({ id: fix.id, title: fix.title.slice(0, 80), taskId: fix.taskId })) },
-    codexQuota: { cap: quota.capPercent, waiting: quota.waiting.length,
-      accountsNotOk: quota.accounts.filter(account => account.state !== 'ok').map(account => ({ account: account.account, ownerPercent: account.ownerPercent, state: account.state, resetAt: iso(account.resetAtMs) })) },
-    signals: { open: signals.total, untriaged: signals.untriaged, newestUntriaged: signals.newestUntriaged.map(s => ({ id: s.id, kind: s.kind,
-      ...(s.ask ? { ask: s.ask } : {}), summary: s.summary.slice(0, 100) })) },
-    lastWake,
-    maxDailyWakes: ownerSettings(db).maxDailyWakes
-  }
-}
 const { listOwnerRunsWithAnswers, ownerDialogueEvidence, metricsAvailable } = host
 function atelierWakeContent(db: Database.Database, reasons: OwnerWakeReason[], lines: string[], note: string | undefined, now: number): string {
   const recent = listOwnerRunsWithAnswers(db, 'atelier', ['atelier_wake'], 5, 600)

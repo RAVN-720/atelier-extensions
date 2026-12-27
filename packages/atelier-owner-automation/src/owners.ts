@@ -17,6 +17,8 @@ import { wasm } from './wake-wasm.json'
 
 type WakeKernel = {
   memory: WebAssembly.Memory
+  ledger_bet(summary: boolean, open: boolean, landed: boolean, regressed: boolean): number
+  ledger_limit(summary: boolean, field: number): number
   seed_ptr(): number
   seed_len(): number
   install_metrics(points: boolean, retired: boolean): number
@@ -58,6 +60,7 @@ const compiled = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
 const wakeKernel = () => new WebAssembly.Instance(compiled).exports as unknown as WakeKernel
 const policy = wakeKernel()
 export const bootstrapPolicy: Pick<WakeKernel, 'owner_limit' | 'project_match' | 'install_metrics' | 'monitor_timeout'> = policy
+export const ledgerPolicy = { bet: policy.ledger_bet, limit: policy.ledger_limit }
 export const dialogueSince = (now: number) => policy.dialogue_since(now)
 function statements(ptr: number, len: number) {
   const pairs = Buffer.from(policy.memory.buffer, ptr, len).toString().split('\0')
@@ -68,16 +71,10 @@ function statements(ptr: number, len: number) {
 const sweep = statements(policy.sweep_ptr(), policy.sweep_len())
 export const seed = statements(policy.seed_ptr(), policy.seed_len())
 
-type OpenSignals = OwnerAutomationHost['atelier']['openOwnerSignals']
-type Signals = ReturnType<OpenSignals>
-type SignalWindow = {
-  total: number; updated: number; latest: number | null; rows: Signals
-  untriaged: number; newestUntriaged: Signals
-}
-type SignalStore = {
-  openOwnerSignals: OpenSignals
-  ownerSignalWindow?(db: Database.Database, limit: number, after?: number): SignalWindow
-}
+type Atelier = OwnerAutomationHost['atelier']
+type Signals = ReturnType<Atelier['openOwnerSignals']>
+type SignalWindow = ReturnType<Atelier['ownerSignalWindow']>
+type SignalStore = Pick<Atelier, 'openOwnerSignals'> & Partial<Pick<Atelier, 'ownerSignalWindow'>>
 
 /** Hosts with the bounded reader return only the records needed by a ledger
  * or wake. Preserve their ordering on older hosts, without sorting again. */
@@ -158,15 +155,10 @@ export const OWNER_MAX_DAILY_WAKES = policy.owner_limit(2)
 export const PROMPTS_OWNER_ON_FILE = 'prompts-owner-on'
 export const OWNER_ROTATE_AFTER_MESSAGES = policy.owner_limit(3)
 
-type OwnerWakeReason = 'daily_review' | 'task_update' | 'user_waiting' | 'user_mood' | 'quota_pace' | 'prompt_score' | 'task_recovery' | 'project_progress'
+type OwnerWakeReason = DueCommit['reason']
 const NOTABLE: TaskState[] = ['done', 'canceled', 'failed', 'waiting', 'missing']
-
-
-type LoopHost = Omit<OwnerAutomationHost['loop'], 'latestPromptScoreAfter' | 'openTaskRecoveryIds' | 'moodSnippets'> & {
-  moodSnippets?(db: Database.Database, from: number, to: number): Iterable<Snippet>
-  latestPromptScoreAfter?(db: Database.Database, after: number): PromptScoreRun | null
-  openTaskRecoveryIds?(db: Database.Database, taskIds: readonly string[]): Iterable<string>
-}
+type OptionalReads = 'latestPromptScoreAfter' | 'openTaskRecoveryIds' | 'moodSnippets'
+type LoopHost = Omit<OwnerAutomationHost['loop'], OptionalReads> & Partial<Pick<OwnerAutomationHost['loop'], OptionalReads>>
 
 // Snapshot the small ordered classification rows before opening any text
 // cursor. Both optional and legacy reads are consumed synchronously.
@@ -211,13 +203,13 @@ function rotateIdle(host: Pick<LoopHost, 'archiveOwnerChat' | 'createOwnerChat'>
 export function createOwnerLoop(host: LoopHost) {
   const {
     client, dataDir, ensureOpenOwnerChat, listOwnerChats, residentBusy,
-    notifyOwner, ownerDateOf, OWNER_TIME_ZONE, readOwnerState, writeOwnerState, upgradeDispatchMetrics,
-    seedDispatchOwner, listOwnerRows, getOwnerRow, seedAtelierOwner, isQuietHour, openUserWaits,
+    ownerDateOf, OWNER_TIME_ZONE, readOwnerState, writeOwnerState, upgradeDispatchMetrics,
+    seedDispatchOwner, getOwnerRow, seedAtelierOwner, isQuietHour, openUserWaits,
     userScoreRules, metricsAvailable, classifyUserMoods, sampleOwnerMetrics, admitOwnerRun, OwnerRunLimited,
-    ownerQuotaUntil, AUTOMATIC_WAKE_KINDS, noteOwnerWakeFailure, OWNER_WAKE_FAILURE_BACKOFF_MS, hasRunningOwnerRun,
+    ownerQuotaUntil, AUTOMATIC_WAKE_KINDS, OWNER_WAKE_FAILURE_BACKOFF_MS, hasRunningOwnerRun,
     OWNER_RUN_TITLES, startOwnerRun, DISPATCH_HANDLE, currentLaneQuota, activePaceAlarms, paceCauseSnapshot,
     PROMPTS_HANDLE, seedPromptsOwner, isProjectOwner, seedProjectOwners, latestPromptScoreRun, promptScoreEnabled,
-    dueTaskRecoveries, noteTaskRecoveryAttempt, recoveryBrief, isChatBusyError,
+    dueTaskRecoveries, recoveryBrief, isChatBusyError,
     ownerTaskState, ownerWakeFacts, serializeOwnerWake, logOwnerWake, sweepOwnerMaintenance, settleOwnerWake, pendingWakeKey
   } = host
 
@@ -349,17 +341,14 @@ export function createOwnerLoop(host: LoopHost) {
       const waitKey = `owners-user-waits:${owner.id}`
       const cursor = readOwnerState<{ keys: Record<string, number>; lastWake: number }>(db, waitKey) ?? { keys: {}, lastWake: 0 }
       const open = openUserWaits(db, now)
-      // Only open items are inspected below. Membership in the original
-      // cursor is sufficient, even if closed items need pruning.
-      const known = Object.keys(cursor.keys)
-      if (known.length) {
-        const openKeys = new Set<string>()
-        for (const item of open) openKeys.add(item.key)
-        if (known.some(key => !openKeys.has(key))) {
-          const keys = Object.fromEntries(Object.entries(cursor.keys).filter(([key]) => openKeys.has(key)))
-          writeOwnerState(db, waitKey, { ...cursor, keys })
-        }
+      // Prune only closed keys and check reminders against the original snapshot.
+      let openKeys: Set<string> | undefined, keys: Record<string, number> | undefined
+      for (const key in cursor.keys) {
+        if (!Object.hasOwn(cursor.keys, key)) continue
+        if (!openKeys) { openKeys = new Set(); for (const item of open) openKeys.add(item.key) }
+        if (!openKeys.has(key)) delete (keys ??= { ...cursor.keys })[key]
       }
+      if (keys) writeOwnerState(db, waitKey, { ...cursor, keys })
       const waiting: typeof open = []
       for (const item of open) {
         if (policy.remind(item.activeWaitMs, userScoreRules().remindAfterMs, item.key in cursor.keys)) waiting.push(item)
@@ -388,6 +377,20 @@ export function createOwnerLoop(host: LoopHost) {
     return (db.prepare(`SELECT count(*) AS n FROM (SELECT DISTINCT at FROM owner_wake_log
       WHERE owner_id=? AND date=? AND at IS NOT NULL AND reason NOT IN ('manual','skipped_limit') LIMIT ?)`)
       .get(ownerId, date, OWNER_MAX_DAILY_WAKES) as { n: number }).n
+  }
+
+  // A run may retain both callbacks while waiting for the lane or CLI.
+  // Keep its settlement independent of the owner row and the collected
+  // evidence. The durable receipt takes ownership of commits on creation.
+  function receipt(db: Database.Database, id: string, at: number, reasons: OwnerWakeReason[], commits: DueCommit[]) {
+    return (run: { id: string }) => {
+      if (!commits.length) return
+      writeOwnerState(db, pendingWakeKey(id), { runId: run.id, at, reasons, commits } satisfies PendingWake)
+      commits = []
+    }
+  }
+  function settlement(db: Database.Database, id: string, runId: string) {
+    return () => settleOwnerWake(db, id, Date.now(), runId)
   }
 
   /** An automatic wake owns its due cursors until its persisted run settles. */
@@ -448,10 +451,9 @@ export function createOwnerLoop(host: LoopHost) {
       const content = [`[owner wake · ${reasons.join(', ')}]`, ...due.map(item => item.detail), ...ownerWakeFacts(db, owner, now)].join('\n')
       let run: ReturnType<typeof startOwnerRun> | undefined
       try {
-        run = startOwnerRun({ owner, kind: reasons[0], title: reasons.map(reason => OWNER_RUN_TITLES[reason]).join('、'), content, lane: admission.lane,
-          onCreated: created => writeOwnerState(db, pendingWakeKey(owner.id), { runId: created.id, at: now, reasons, commits: due.map(item => item.commit) } satisfies PendingWake) })
-        const runId = run.id
-        const settle = () => settleOwnerWake(db, owner.id, Date.now(), runId)
+        run = startOwnerRun({ owner: { id: owner.id, name: owner.name }, kind: reasons[0], title: reasons.map(reason => OWNER_RUN_TITLES[reason]).join('、'), content, lane: admission.lane,
+          onCreated: receipt(db, owner.id, now, reasons, due.map(item => item.commit)) })
+        const settle = settlement(db, owner.id, run.id)
         run.finished.then(settle, settle).catch(error => console.error('[owners] wake settlement failed; retained for sweep:', error))
         await run.accepted
       } catch (error) {

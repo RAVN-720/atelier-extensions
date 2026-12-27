@@ -96,3 +96,40 @@ fn pace_sprint_and_restarts() {
     assert_eq!(pace_action(false, true, true), 1);
     assert_eq!(pace_action(false, true, false), 2);
 }
+
+// Ledger rows stay on the host. The summary keeps only open or landed bets,
+// but the full ledger includes the history. Only landed bets can require a
+// new overlap query or a revert, even if a stale verdict remains elsewhere.
+#[no_mangle]
+pub extern "C" fn ledger_bet(summary: bool, open: bool, landed: bool, regressed: bool) -> u32 {
+    match (landed, regressed) {
+        (true, true) => 3,
+        (true, false) => 2,
+        _ if !summary || open => 1,
+        _ => 0,
+    }
+}
+
+// Signal count, title units, signal units, measurement units. The full
+// ledger keeps the original measurement even if the summary truncates it.
+#[no_mangle]
+pub extern "C" fn ledger_limit(summary: bool, field: usize) -> u32 {
+    let limits = if summary {
+        [3, 80, 100, 10]
+    } else {
+        [5, 120, 160, i32::MAX as u32]
+    };
+    limits.get(field).copied().unwrap_or_default()
+}
+
+#[test]
+fn only_landed_bets_need_a_live_overlap_count_and_revert() {
+    for summary in [false, true] {
+        assert_eq!(ledger_bet(summary, false, true, true), 3);
+        assert_eq!(ledger_bet(summary, false, true, false), 2);
+        assert_eq!(ledger_bet(summary, true, false, true), 1);
+        assert_eq!(ledger_bet(summary, false, false, true), (!summary) as u32);
+    }
+    assert_eq!(ledger_limit(true, 0), 3);
+    assert_eq!(ledger_limit(false, 0), 5);
+}
