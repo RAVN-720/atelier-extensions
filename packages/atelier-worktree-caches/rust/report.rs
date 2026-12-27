@@ -270,3 +270,54 @@ fn refresh_bounds() {
     assert!(!refresh_allowed(1., 599_999., 599_999., 0.));
     assert!(!refresh_allowed(0., 600_000., 900_000., 1.));
 }
+
+// Match only the next authorized line. The host skips unrelated tails
+// with indexOf and keeps only a matched byte count between chunks.
+const PREFIX: &[u8] = b"ATELIER_REFRESH_OWNERS_";
+const SKIP: i32 = -1;
+const REJECT: i32 = -2;
+const EOF: u32 = 65536;
+
+#[no_mangle]
+pub extern "C" fn control_step(
+    state: usize,
+    unit: u32,
+    completion: bool,
+    requested: u32,
+    sent: u32,
+) -> i32 {
+    let reserved = state >= PREFIX.len();
+    let suffix: &[u8] = match (completion, requested) {
+        (false, 0) => b"V1",
+        (true, 0) => b"V2 1",
+        (true, 1) => b"V2 2",
+        _ => b"",
+    };
+    if unit == 10 || unit == EOF {
+        if !reserved {
+            return 0;
+        }
+        return if unit == 10
+            && sent == requested
+            && !suffix.is_empty()
+            && state == PREFIX.len() + suffix.len()
+        {
+            // -3 and -4 mean issue request 1 and 2 respectively.
+            -3 - requested as i32
+        } else {
+            REJECT
+        };
+    }
+    let expected = if reserved {
+        suffix.get(state - PREFIX.len())
+    } else {
+        PREFIX.get(state)
+    };
+    if expected.is_some_and(|&byte| byte as u32 == unit) {
+        state as i32 + 1
+    } else if reserved {
+        REJECT
+    } else {
+        SKIP
+    }
+}
