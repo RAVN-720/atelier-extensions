@@ -12,6 +12,8 @@ import type { EfficiencyDays, EfficiencyDimension, EfficiencyGroup, EfficiencyRe
 
 interface Engine {
   report_days(days: number): EfficiencyDays
+  record_detail(slot: number, rework: number, retry: number, unknown: number, cost: number): boolean
+  details(): number
   report_ratios(headline: number, tasks: number, points: number, v2: number, v2Headline: number, rework: number,
     retry: number, unclassified: number, overhead: number, window: number): number
   run_weight(model: number, input: number, cache: number, output: number): number
@@ -408,19 +410,25 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
     .replaceAll('__TASK__', () => TASK_KIND)
     .replaceAll('__REWORK__', () => rework), extra)
   const calibration = calibrate(forecast<Sample>(sampleSql, { history: to - 90 * DAY, oldest: to - 60 * DAY }), from, to, delivered.tasks)
-  const selected = new Map([...calibration.rows, ...calibration.active].map(r => [r.taskId, r]))
-  if (selected.size) {
+  const rows = [...calibration.rows, ...calibration.active]
+  if (rows.length) {
+    const selected = new Map<string, number>()
+    rows.forEach((row, i) => selected.set(row.taskId, i))
     type Breakdown = { id: string; title: string; step: string | null; cost: number; rework: number; retry: number; unknown: number }
     for (const part of forecast<Breakdown>(breakdownSql, { ids: JSON.stringify([...selected.keys()]) })) {
-      const row = selected.get(part.id)!
+      const slot = selected.get(part.id)
+      if (slot === undefined) throw new Error('Unexpected calibration task')
+      const row = rows[slot]
       row.title = part.title
-      row.rework += part.rework
-      row.retry += part.retry
-      row.unclassified += part.unknown
-      if (part.step && part.cost > row.stepTokens) {
-        row.step = part.step
-        row.stepTokens = part.cost
-      }
+      if (projection.record_detail(slot, part.rework, part.retry, part.unknown, part.step ? part.cost : 0)) row.step = part.step
+    }
+    const values = new Float64Array(projection.memory.buffer, projection.details(), 4 * rows.length)
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i]
+      row.rework = values[4*i]
+      row.retry = values[4*i + 1]
+      row.unclassified = values[4*i + 2]
+      row.stepTokens = values[4*i + 3]
     }
   }
   calibration.trend = deliveryTrend(forecast<LiveDelivery>(deliveriesSql, { version: host.workPointsVersion, start: from - 6 * DAY }), days, to)

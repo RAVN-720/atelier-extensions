@@ -220,7 +220,11 @@ test('streams samples, overrun details and deliveries, preserving locale ties an
           for (const id of names) yield { ...sample, id, created: now-day, assessed: now-10, lastAt: now-5, credited: now, actual: 8 }
         } else if (sql.includes('detail AS MATERIALIZED')) {
           assert.deepEqual(JSON.parse(args[0].ids), [...names].sort((a,b) => a.localeCompare(b)))
-          for (const id of names) yield { id, title: id, step: 'check', cost: 8, rework: 1, retry: 2, unknown: 3 }
+          for (const id of names) {
+            yield { id, title: id, step: 'check', cost: 8, rework: 1, retry: 2, unknown: 3 }
+            yield { id, title: id, step: 'tie', cost: 8, rework: 2, retry: 3, unknown: 4 }
+            yield { id, title: id, step: null, cost: 99, rework: 0, retry: 1, unknown: 1 }
+          }
         } else {
           assert.equal(args[0].start, now - 13 * day)
           for (let i = 0; i < 5; i++) yield { at: now, points: 1, tokens: 2 }
@@ -235,7 +239,10 @@ test('streams samples, overrun details and deliveries, preserving locale ties an
     const result = report(host).calibration
     assert.equal(closed, 3)
     assert.equal(result.trend.at(-1).perPoint, 2)
-    assert.equal(result.rows[0].stepTokens, 8)
+    assert.equal(result.rows.length, names.length)
+    for (const row of result.rows) {
+      assert.deepEqual([row.step, row.stepTokens, row.rework, row.retry, row.unclassified], ['check', 8, 3, 6, 8])
+    }
     return result
   }
   assert.deepEqual(run(true),run(false))
