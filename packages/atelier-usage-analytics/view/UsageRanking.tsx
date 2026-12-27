@@ -9,7 +9,8 @@ import { LoadingSkeleton } from '../../../view-ui/LoadingSkeleton'
 import { AccountName, AccountSelect, accountChoices, accountLabel, accountStyle, type AccountLabel } from './accounts'
 import type { ViewBridge } from '../../../view-ui/bridge'
 import type { ProviderAccountList, UsageAccount, UsageRankEntry, UsageRanking as Ranking, UsageRankKind } from './contracts'
-import { useSustainedText, useViewResource } from './useViewResource'
+import { useSustainedText } from '../../../view-ui/useSustainedText'
+import { useViewResource } from './useViewResource'
 import './usage-ranking.css'
 
 const WINDOWS = [{ days: 1, get label() { return uiText('24 小時') } }, { days: 7, get label() { return uiText('7 天') } }, { days: 14, get label() { return uiText('14 天') } }] as const
