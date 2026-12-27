@@ -1,6 +1,7 @@
+use super::horizons::{DAY, ELIGIBLE, PEERS, ROLLING};
 use serde::Serialize;
 use std::cell::RefCell;
-const DAY: f64 = 86_400_000.;
+
 const K: usize = 8;
 const COMPLETED: usize = 20;
 const ACTIVE: usize = 10;
@@ -127,7 +128,7 @@ impl<'a> History<'a> {
         }
         let lo = self
             .rows
-            .partition_point(|r| r.credited < t.created - 30. * DAY);
+            .partition_point(|r| r.credited < t.created - PEERS);
         let hi = self.rows.partition_point(|r| r.credited < t.created);
         self.rates.clear();
         let mut peers = Vec::with_capacity(K + 1);
@@ -193,7 +194,7 @@ fn calibrate(samples: &[Sample], from: f64, to: f64) -> Report {
     let mut history = History::new(samples);
     let (mut error, mut baseline) = (0., 0.);
     for s in samples {
-        if s.created < to - 60. * DAY
+        if s.created < to - ELIGIBLE
             || s.credited < from
             || s.credited > to
             || s.actual <= 0.
@@ -332,7 +333,7 @@ pub extern "C" fn delivery_day(at: f64, points: f64, tokens: f64) {
         let begin = windows.partition_point(|d| d.at < at);
         for d in windows[begin..]
             .iter_mut()
-            .take_while(|d| at > d.at - 7. * DAY)
+            .take_while(|d| at > d.at - ROLLING)
         {
             d.tokens += tokens;
             d.points += points;

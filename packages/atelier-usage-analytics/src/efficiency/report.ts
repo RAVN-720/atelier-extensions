@@ -1,8 +1,5 @@
-/// <reference types="vite/client" />
 /** Exact request tokens vs. delivered work. Prices and quota are never inputs. */
-import sampleSql from './samples.sql?raw'
-import breakdownSql from './breakdown.sql?raw'
-import deliveriesSql from './deliveries.sql?raw'
+import { columns, cte, queries, horizon } from '../report-plan.json'
 import { wasm } from '../policy-wasm.json'
 
 import type { Calibration, CalibrationRow, DeliveryDay } from '../../view/efficiency/contracts'
@@ -128,11 +125,14 @@ export function deliveryTrend(live: Iterable<LiveDelivery>, days: number, to: nu
   })
 }
 
-export const DAY = 86_400_000
+export const DAY = horizon.day
 const LABELS: Record<UsageKind, string> = { stage: '階段', subagent: '子代理', task_chat: '任務對話', user_chat: '對話', helper: '輔助呼叫', schedule: '排程', owner: 'Owner' }
 const LANES: Record<string, string> = { claude: 'Claude', codex1: 'Codex 1', codex2: 'Codex 2' }
 const TIERS: Record<WorkflowTier | 'other', string> = { small: '小型', medium: '中型', large: '大型／前端', other: '其他 workflow' }
-const COUNTS = ['requests', 'uncachedInput', 'cacheWrite', 'cachedInput', 'output', 'reasoning', 'headline'] as const
+// Materialize each displayed group once, without per-field entry arrays.
+function counts([requests, uncachedInput, cacheWrite, cachedInput, output, reasoning, headline]: number[]): TokenCounts {
+  return { requests, uncachedInput, cacheWrite, cachedInput, output, reasoning, headline }
+}
 function tokens(row: Partial<TokenCounts>): TokenCounts {
   return {
     requests: Number(row.requests ?? 0), uncachedInput: Number(row.uncachedInput ?? 0),
@@ -150,7 +150,6 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
   const projection = createGuest()
   const days = projection.report_days(typeof input.days === 'number' ? input.days : NaN)
   const from = now - days * DAY, to = now
-  const [columns, cte, TASK_KIND, TOKEN_SUM] = result<[string[], string, string, string]>(projection, 9)
   // SQLite parses this JSON in every statement: send only the columns the ledger reads.
   // Keep every eligible request for task joins, even outside the coverage
   // interval. Encode bounded tuples in the same order as the SQL projection
@@ -179,21 +178,15 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
   // consumer runs, so different source arrays never have to overlap.
   function* entries<T>(sql: string, extra?: Record<string, unknown>): Generator<T> {
     const source: { iterate?<R>(query: string, args: unknown[]): Iterable<R> } & typeof read = read
-    const query = extra ? cte + sql : `${cte} ${sql}`
+    const query = cte + (sql.startsWith(',') ? '' : ' ') + sql
     const args = [extra ? { ...params, ...extra } : params]
     yield* source.iterate ? source.iterate<T>(query, args) : read.all<T>(query, args)
   }
-  const one = <T>(sql: string): T => read.one<T>(`${cte} ${sql}`, [params])!
   const assessments = new Map<string, string>()
-  const tasks = entries<{ id: string; assessment: string | null; points: number; projectId: string | null; projectName: string | null; workflowName: string | null; forkedFromName: string | null }>(`SELECT d.task_id AS id, t.complexity AS assessment, COALESCE(w.credited_points,0) AS points,
-    t.project_id AS projectId,p.name AS projectName,wf.name AS workflowName,f.name AS forkedFromName
-    FROM delivered d JOIN work_units w ON w.task_id=d.task_id LEFT JOIN tasks t ON t.id=d.task_id
-    LEFT JOIN projects p ON p.id=t.project_id LEFT JOIN workflows wf ON wf.id=t.workflow_id LEFT JOIN workflows f ON f.id=wf.forked_from_workflow_id`)
+  const tasks = entries<{ id: string; assessment: string | null; points: number; projectId: string | null; projectName: string | null; workflowName: string | null; forkedFromName: string | null }>(queries.tasks)
   // Aggregate requests in SQLite; JS only receives task/model/step groups, never individual requests.
   type Part = TokenCounts & { taskId: string; lane: string; runtime: string; model: string; effort: string | null }
-  const parts = entries<Part>(`SELECT task_id AS taskId, CASE WHEN lane IN ('codex1','codex2','claude') OR lane GLOB 'codex-*' OR lane GLOB 'claude-*' THEN lane ELSE 'unknown' END AS lane,
-    COALESCE(runtime,'unknown') AS runtime,COALESCE(model,'unknown') AS model,reasoning_effort AS effort,${TOKEN_SUM}
-    FROM task_ledger GROUP BY task_id,lane,runtime,model,reasoning_effort`)
+  const parts = entries<Part>(queries.parts)
   const labels = { ...LANES, ...host.accountLabels() }
   const modelLabels = new Map<number, Omit<ModelTokens, 'tokens'>>()
   const metadata: Array<Pick<EfficiencyGroup, 'dimension' | 'key' | 'label'>> = []
@@ -233,45 +226,23 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
       }
     }
   })
-  const counts = (values: number[]) => Object.fromEntries(COUNTS.map((key, i) => [key, values[i]])) as unknown as TokenCounts
   const taskModels = Array.from(modelLabels, ([id, model]) => ({ ...model, tokens: counts(delivered.models[id]) }))
   const totals = counts(delivered.totals), creditedPoints = delivered.points
   const groups: EfficiencyGroup[] = delivered.groups.map(([id, tasks, points, values, headlinePerTask, pointsPerMTok, thin]) =>
     ({ ...metadata[id], tasks, points, tokens: counts(values), headlinePerTask, pointsPerMTok, thin }))
   // A missing historical visit is unknown, never evidence that the work was a
   // first pass. New requests retain the live classification before deletion.
-  const rework = `COALESCE(l.is_rework,(SELECT CASE WHEN ${host.reworkVisitSql} THEN 1 ELSE 0 END FROM task_node_visits v WHERE v.id=l.visit_id),
-    CASE WHEN l.visit_id IS NULL AND (l.kind='task_chat' OR (l.kind='subagent' AND l.parent_kind='task_chat')) THEN 0 END)`
-  const shares = one<{ rework: number; retry: number; unclassified: number }>(`SELECT COALESCE(SUM(CASE WHEN (${rework})=1 THEN MAX(0,input_tokens-cached_input_tokens)+output_tokens ELSE 0 END),0) AS rework,
-    COALESCE(SUM(CASE WHEN attempt>1 AND (${rework})=0 THEN MAX(0,input_tokens-cached_input_tokens)+output_tokens ELSE 0 END),0) AS retry,
-    COALESCE(SUM(CASE WHEN (${rework}) IS NULL THEN MAX(0,input_tokens-cached_input_tokens)+output_tokens ELSE 0 END),0) AS unclassified FROM task_ledger l`)
+  // The host owns the rework and guarded-emission predicates. Callback
+  // substitution keeps dollar signs literal and does not reparse the predicate.
+  const visit = host.reworkVisitSql
+  const withVisit = (query: string) => query.replaceAll('__VISIT__', () => visit)
+  const shares = read.one<{ rework: number; retry: number; unclassified: number }>(cte + ' ' + withVisit(queries.shares), [params])!
   type RecordRow = { taskId: string; id: string; nodeId: string; visitKey: string; rework: number | null; workflowId: string; workflowName: string; nodeName: string; runtime: string; retained: number }
-  const records = entries<RecordRow>(`SELECT r.task_id AS taskId,r.id,r.node_id AS nodeId,COALESCE(r.visit_id,r.id) AS visitKey,
-    COALESCE((SELECT MAX(l.is_rework) FROM task_ledger l WHERE l.stage_record_id=r.id),
-      CASE WHEN v.id IS NOT NULL THEN CASE WHEN ${host.reworkVisitSql} THEN 1 ELSE 0 END END) AS rework,
-    COALESCE(n.workflow_id,t.workflow_id,'') AS workflowId,COALESCE(w.name,'') AS workflowName,
-    COALESCE(n.name,r.node_id) AS nodeName,COALESCE(n.assignee_type,'') AS runtime,0 AS retained
-    FROM task_stage_records r JOIN delivered d ON d.task_id=r.task_id LEFT JOIN tasks t ON t.id=r.task_id
-    LEFT JOIN task_node_visits v ON v.id=r.visit_id LEFT JOIN workflow_nodes n ON n.id=r.node_id LEFT JOIN workflows w ON w.id=COALESCE(n.workflow_id,t.workflow_id)
-    UNION ALL
-    SELECT l.task_id AS taskId,l.stage_record_id AS id,l.node_id AS nodeId,COALESCE(l.visit_id,l.stage_record_id) AS visitKey,MAX(l.is_rework) AS rework,
-      COALESCE(n.workflow_id,'') AS workflowId,COALESCE(w.name,'') AS workflowName,COALESCE(n.name,l.node_id) AS nodeName,
-      COALESCE(n.assignee_type,MAX(CASE WHEN l.kind<>'subagent' THEN l.runtime END),MAX(l.runtime),'') AS runtime,1 AS retained
-    FROM task_ledger l LEFT JOIN tasks t ON t.id=l.task_id LEFT JOIN workflow_nodes n ON n.id=l.node_id LEFT JOIN workflows w ON w.id=n.workflow_id
-    WHERE l.stage_record_id IS NOT NULL AND l.node_id IS NOT NULL
-      AND NOT EXISTS (SELECT 1 FROM task_stage_records r WHERE r.id=l.stage_record_id)
-    GROUP BY l.stage_record_id,l.node_id,COALESCE(l.visit_id,l.stage_record_id)`)
-  const recordUsage = entries<Part & { stageRecordId: string; subagent: number; retry: number }>(`SELECT stage_record_id AS stageRecordId,COALESCE(runtime,'unknown') AS runtime,
-    COALESCE(model,'unknown') AS model,reasoning_effort AS effort,${TOKEN_SUM},
-    SUM(CASE WHEN kind='subagent' THEN MAX(0,input_tokens-cached_input_tokens)+output_tokens ELSE 0 END) AS subagent,
-    SUM(CASE WHEN attempt>1 THEN MAX(0,input_tokens-cached_input_tokens)+output_tokens ELSE 0 END) AS retry
-    FROM task_ledger WHERE stage_record_id IS NOT NULL GROUP BY stage_record_id,runtime,model,reasoning_effort`)
+  const records = entries<RecordRow>(withVisit(queries.records))
+  const recordUsage = entries<Part & { stageRecordId: string; subagent: number; retry: number }>(queries.usage)
   const emissions = new Map<string, number>()
-  for (const row of entries<{ nodeId: string; rejections: number }>(`SELECT s.node_id AS nodeId,SUM(CASE WHEN EXISTS
-    (SELECT 1 FROM task_node_visits p WHERE p.task_id=k.task_id AND p.node_id=k.to_node_id AND p.created_at<k.created_at) THEN 1 ELSE 0 END) AS rejections
-    FROM workflow_tokens k JOIN workflow_edges g ON g.id=k.edge_id JOIN task_node_visits s ON s.id=k.source_visit_id
-    WHERE k.task_id IN (SELECT task_id FROM delivered) AND ${host.guardedEmissionSql}
-      AND k.source_visit_id IN (SELECT visit_id FROM task_stage_records WHERE task_id IN (SELECT task_id FROM delivered)) GROUP BY s.node_id`)) emissions.set(row.nodeId, row.rejections)
+  const guarded = queries.emissions.replace('__EMISSION__', () => host.guardedEmissionSql)
+  for (const row of entries<{ nodeId: string; rejections: number }>(guarded)) emissions.set(row.nodeId, row.rejections)
   // A cursor may recycle its row and the classifier can reuse its result.
   // Only copy the labels the numeric report will reference.
   const identity = ({ workflowId, workflowName, nodeId, nodeName }: RecordRow) => ({ workflowId, workflowName, nodeId, nodeName })
@@ -302,13 +273,10 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
       if (id === values.length) values.push(cell)
       return id + 1
     }
-    for (const a of entries<{ taskId: string; nodeId: string; recordId: string; visitId: string; cell: string }>(`SELECT task_id AS taskId,node_id AS nodeId,
-      record_id AS recordId,visit_id AS visitId,cell_json AS cell FROM model_routing_assignments
-      WHERE task_id IN (SELECT task_id FROM delivered) ORDER BY created_at,id`)) {
+    for (const a of entries<{ taskId: string; nodeId: string; recordId: string; visitId: string; cell: string }>(queries.assignments)) {
       engine.assignment(atom(a.taskId), atom(a.nodeId), atom(a.recordId), atom(a.visitId), vectorId(a.cell))
     }
-    for (const p of entries<{ taskId: string; nodeId: string; cell: string }>(`SELECT task_id AS taskId,node_id AS nodeId,cell_json AS cell
-      FROM model_task_profiles WHERE task_id IN (SELECT task_id FROM delivered)`))
+    for (const p of entries<{ taskId: string; nodeId: string; cell: string }>(queries.profiles))
       engine.profile(atom(p.taskId), atom(p.nodeId), vectorId(p.cell))
     // The ordinal table has frozen the assignment lookup. Retain text
     // only until the first classification of each saved vector.
@@ -350,9 +318,7 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
   const stepCellCoverage = summary.coverage
   const overheadRows: EfficiencyReport['overhead'] = []
   const [windowHeadline, buckets, overheadHeadline, order] = stream<WindowSummary>(8, engine => {
-    for (const r of entries<TokenCounts & { kind: UsageKind; task: number; label: string }>(`SELECT kind,CASE WHEN ${TASK_KIND} THEN 1 ELSE 0 END AS task,
-    CASE WHEN kind='helper' THEN COALESCE(NULLIF(helper_purpose,''),'輔助呼叫') ELSE kind END AS label,${TOKEN_SUM}
-    FROM ledger WHERE at>=@from AND at<=@to AND kind NOT IN ('outside','unknown') GROUP BY kind,task,label`)) {
+    for (const r of entries<TokenCounts & { kind: UsageKind; task: number; label: string }>(queries.window)) {
       engine.window_usage(windowKinds.indexOf(r.kind), !!r.task, r.requests ?? 0, r.uncachedInput ?? 0,
         r.cacheWrite ?? 0, r.cachedInput ?? 0, r.output ?? 0, r.reasoning ?? 0, r.headline ?? 0)
       if (!r.task) overheadRows.push({ kind: r.kind, label: r.kind === 'helper' ? r.label : LABELS[r.kind], tokens: tokens(r), share: 0 })
@@ -368,35 +334,26 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
     return row
   })
   const models: EfficiencyReport['models'] = []
-  for (const r of entries<Part>(`SELECT COALESCE(runtime,'unknown') AS runtime,COALESCE(model,'unknown') AS model,reasoning_effort AS effort,${TOKEN_SUM}
-    FROM ledger WHERE at>=@from AND at<=@to AND kind NOT IN ('unknown','outside') GROUP BY runtime,model,reasoning_effort`)) {
+  for (const r of entries<Part>(queries.models)) {
     models.push({ runtime: r.runtime, model: r.model, effort: r.effort, tokens: tokens(r) })
   }
-  const coverage=host.ledgerCoverage(from,to)
+  const coverage = host.ledgerCoverage(from, to)
   coverage.runTotalTokens = runTotalTokens
-  const scored=read.one<{n:number;scored:number}>(`SELECT COUNT(*) AS n,COUNT(w.points) AS scored FROM tasks t LEFT JOIN work_units w ON w.task_id=t.id
-    WHERE t.status='done' AND t.completed_at>=? AND t.completed_at<=?`, [from, to])!
-  coverage.deliveredTasks=scored.n; coverage.deliveredTasksScored=scored.scored
+  const scored = read.one<{ n: number; scored: number }>(queries.scored, [from, to])!
+  coverage.deliveredTasks = scored.n
+  coverage.deliveredTasksScored = scored.scored
   // v2 points: tasks that went live in the window at the current judge version, at their net credit
   // (a parent less what its children are credited). A covered duplicate spent tokens on work another
   // task is credited for, so its tokens count and its points are 0.
-  const v2=read.one<{points:number;headline:number}>(`${cte}, live AS (SELECT task_id,credited_points,state FROM work_points_v2 WHERE version=@v2 AND state IN ('credited','covered') AND live_at>=@from AND live_at<=@to)
-    SELECT (SELECT COALESCE(SUM(credited_points),0) FROM live WHERE state='credited') AS points,
-    (SELECT COALESCE(SUM(MAX(0,input_tokens-cached_input_tokens)+output_tokens),0) FROM ledger WHERE task_id IN (SELECT task_id FROM live) AND ${TASK_KIND}) AS headline`,
-    [{...params,v2:host.workPointsVersion}])!
-  // Keep SQL and account labels on the host. Only inject fixed report
-  // expressions into the templates. Values remain bound parameters.
-  const forecast = <T>(query: string, extra: Record<string, unknown>) => entries<T>(query
-    .replaceAll('__HEADLINE__', '(MAX(0,l.input_tokens-l.cached_input_tokens)+l.output_tokens)')
-    .replaceAll('__TASK__', () => TASK_KIND)
-    .replaceAll('__REWORK__', () => rework), extra)
-  const calibration = calibrate(forecast<Sample>(sampleSql, { history: to - 90 * DAY, oldest: to - 60 * DAY }), from, to, delivered.tasks)
+  const v2 = read.one<{ points: number; headline: number }>(cte + queries.v2,
+    [{ ...params, v2: host.workPointsVersion }])!
+  const calibration = calibrate(entries<Sample>(queries.samples, { history: to - horizon.history, oldest: to - horizon.oldest }), from, to, delivered.tasks)
   const rows = [...calibration.rows, ...calibration.active]
   if (rows.length) {
     const selected = new Map<string, number>()
     rows.forEach((row, i) => selected.set(row.taskId, i))
     type Breakdown = { id: string; title: string; step: string | null; cost: number; rework: number; retry: number; unknown: number }
-    for (const part of forecast<Breakdown>(breakdownSql, { ids: JSON.stringify([...selected.keys()]) })) {
+    for (const part of entries<Breakdown>(withVisit(queries.breakdown), { ids: JSON.stringify([...selected.keys()]) })) {
       const slot = selected.get(part.id)
       if (slot === undefined) throw new Error('Unexpected calibration task')
       const row = rows[slot]
@@ -412,7 +369,7 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
       row.stepTokens = values[4*i + 3]
     }
   }
-  calibration.trend = deliveryTrend(forecast<LiveDelivery>(deliveriesSql, { version: host.workPointsVersion, start: from - 6 * DAY }), days, to)
+  calibration.trend = deliveryTrend(entries<LiveDelivery>(queries.deliveries, { version: host.workPointsVersion, start: from - horizon.lead }), days, to)
   const address = projection.report_ratios(totals.headline, delivered.tasks, creditedPoints, v2.points, v2.headline,
     shares.rework, shares.retry, shares.unclassified, overheadHeadline, windowHeadline)
   const rates = new Float64Array(projection.memory.buffer, address, 8)

@@ -1,7 +1,7 @@
 mod calibration;
 mod delivery;
+mod horizons;
 mod identity;
-mod ledger;
 mod routes;
 mod steps;
 mod window;
@@ -374,7 +374,6 @@ fn run(method: u32, data: &[u8]) -> Option<Vec<u8>> {
         6 if data.is_empty() => delivery::run(),
         7 => steps::run(data),
         8 if data.is_empty() => window::run(),
-        9 if data.is_empty() => ledger::projection(),
         _ => None,
     }
 }
