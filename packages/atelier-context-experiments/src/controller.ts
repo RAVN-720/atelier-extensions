@@ -15,7 +15,7 @@ const noStop = () => {}
 const NO_PROFILE: ControllerOptions = { profile: () => ({}) }
 export function createController(host: ContextExperimentHost, options: ControllerOptions = NO_PROFILE) {
 const { listContextExperiments, enqueueContextExperiment, registerContextExperiment, save, record, revert, switchState, overlaps, defaultDeps, startQueuedExperiment, recoverExperimentSwitches } = host
-const { EXPERIMENT_RULES, lastChange, watchExpired, describe, evaluateGuardrails, evaluatePrimary } = createVerdict(host.verdict)
+const { minEvents, watchMaxDays, lastChange, watchExpired, describe, evaluateGuardrails, evaluatePrimary } = createVerdict(host.verdict)
 const EXPERIMENT_TIMING = { firstSweepMs: 2 * 60_000, sweepMs: 3_600_000 } as const
 /** The last overlapping switch change before `at` (another experiment's start, or its revert):
  * the baseline begins there. Null when none, so the baseline cap applies. */
@@ -50,7 +50,7 @@ function settlePrimary(db: Database.Database, exp: ContextExperiment, now: numbe
   if (evaluation.decision === 'keep') {
     next = { ...next, status: 'kept_watching', keptAt: now, watchFrom: next.watchFrom ?? next.startedAt }
     deps.log('kept', { id: exp.id })
-    return record(db, next, 'kept', `${evaluation.reason} Guardrails are watched until each has ${EXPERIMENT_RULES.minEvents} events per side.`, now, now)
+    return record(db, next, 'kept', `${evaluation.reason} Guardrails are watched until each has ${minEvents} events per side.`, now, now)
   }
   return revert(db, next, `${evaluation.decision}: ${evaluation.reason}`, now, deps, `實驗「${exp.title}」已自動回復，開關改回實驗前的狀態。\n${evaluation.reason}\n（experiment.get ${exp.id}）`)
 }
@@ -133,7 +133,7 @@ function watchGuardrails(db: Database.Database, now: number, deps: ExperimentDep
     if (evaluation.allSufficient) next = note({ ...next, status: 'kept', settledAt: now }, `${iso(now)} watch complete: every guardrail has enough events${evaluation.softRegressed.length ? `; soft regressions: ${evaluation.softRegressed.join('; ')}` : ''}.`)
     else if (watchExpired(exp.keptAt ?? exp.startedAt!, now)) {
       const short = evaluation.guardrails.filter(g => !g.sufficient).map(g => g.key).join(', ')
-      next = note({ ...next, status: 'kept', settledAt: now }, `${iso(now)} watch ended after ${EXPERIMENT_RULES.watchMaxDays} days; insufficient guardrails: ${short}.`)
+      next = note({ ...next, status: 'kept', settledAt: now }, `${iso(now)} watch ended after ${watchMaxDays} days; insufficient guardrails: ${short}.`)
     }
     save(db, next, now)
   }

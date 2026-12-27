@@ -8,7 +8,7 @@ import { installOwnerMetrics } from './install'
 import { experimentVerdictHost } from '@atelier-main/context-experiment-feature'
 import type { ContextExperiment } from '@atelier-shared/contracts/context-experiments'
 type ExperimentSubject = Pick<ContextExperiment, 'scope' | 'filter' | 'primaryMetric' | 'expectedDirection' | 'minRelativeChange' | 'guardrails' | 'startedAt'>
-const { evaluateGuardrails, evaluatePrimary, inputMoments, primaryResult } = createVerdict(experimentVerdictHost)
+const { evaluateGuardrails, evaluatePrimary, requests, primaryResult } = createVerdict(experimentVerdictHost)
 
 const HOUR = 3_600_000, MIN = 60_000
 const START_DATE = '2026-11-16'
@@ -47,11 +47,11 @@ describe('input metrics', () => {
     request('stage', 'claude', START + 2 * MIN, 99_000, 'sub', { depth: 1 })
     const early = run('stage', 'claude', START - 10, 1_000)
     request('stage', 'claude', START + 3 * MIN, 77_000, early)
-    const stage = inputMoments(db, 'stage', null, 'first_request_input', START, START + HOUR)
+    const stage = requests(db, 'stage', null, 'first_request_input').moments(START, START + HOUR)
     expect(Object.fromEntries([...stage].map(([k, m]) => [k, m.sum / m.n]))).toEqual({ 'claude/stage': 30_000, 'codex/stage': 18_000 })
-    expect([...inputMoments(db, 'all', null, 'first_request_input', START, START + HOUR).keys()].sort()).toEqual(['claude/stage', 'codex/stage', 'codex/user_chat'])
+    expect([...requests(db, 'all', null, 'first_request_input').moments(START, START + HOUR).keys()].sort()).toEqual(['claude/stage', 'codex/stage', 'codex/user_chat'])
     // Per request: both claude run requests, the early run's second request and its 77K follow-up (depth 1 excluded).
-    expect(inputMoments(db, 'stage', null, 'input_per_request', START, START + HOUR).get('claude/stage')).toMatchObject({ n: 4 })
+    expect(requests(db, 'stage', null, 'input_per_request').moments(START, START + HOUR).get('claude/stage')).toMatchObject({ n: 4 })
   })
 
   it('standardizes groups so a runtime mix shift is not an effect, and finds a real drop', () => {
@@ -149,9 +149,9 @@ describe('guardrail cursors', () => {
             busy = true
             try {
               const date = start + HOUR
-              if (sql.includes('work_units')) yield { credited_at: date, rework_rounds: 2 }
-              else if (sql.includes('agent_interactions')) yield { created_at: date }
-              else { yield { at: date }; yield { at: date } }
+              if (sql.includes('work_units')) yield { at: date, n: 2, d: 1 }
+              else if (sql.includes('agent_interactions')) yield { at: date, n: 1, d: 0 }
+              else { yield { at: date, n: 0, d: 1 }; yield { at: date, n: 0, d: 1 } }
               consumed++
             } finally { busy = false }
           }
