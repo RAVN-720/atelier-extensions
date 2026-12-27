@@ -271,6 +271,27 @@ describe('waits and daily score', () => {
     expect(userDayReport(db,D,at(10)).mood).toBeNull()
     expect(userDayReport(db,D,at(15))).toEqual(report)
   })
+  it('samples scalar metrics without reading report labels or unrelated histories', () => {
+    owner(); conversation('sample')
+    for (let i = 0; i < 8; i++) {
+      mood(message('sample', at(10), 'fixture'), i % 2 ? 'annoyed' : 'upset')
+      form(at(8, '2026-10-30'), i % 2 ? at(9) : null)
+    }
+    const report = userDayReport(db, D, dayEnd(D))
+    const prepare = vi.spyOn(db, 'prepare')
+    try {
+      expect(computeUserMetric(db, 'user_score', D)).toBe(report.score)
+      expect(computeUserMetric(db, 'user_mood', D)).toBe(report.mood)
+      expect(prepare.mock.calls.some(([sql]) => sql.includes('substr(m.content'))).toBe(false)
+      prepare.mockClear()
+      expect(computeUserMetric(db, 'user_response_hours', D)).toBe(report.responseHours)
+      expect(prepare.mock.calls.some(([sql]) => sql.includes('user_message_moods'))).toBe(false)
+      prepare.mockClear()
+      expect(computeUserMetric(db, 'user_actions', D)).toBe(report.actions)
+      expect(prepare.mock.calls.some(([sql]) => sql.includes('user_presence'))).toBe(false)
+      expect(computeUserMetric(db, 'user_sessions', D)).toBe(report.sessions)
+    } finally { prepare.mockRestore() }
+  })
   it('returns the five metrics, with null mood and response time on an empty day', () => {
     expect(computeUserMetric(db,'user_score',D)).toBe(50)
     expect(computeUserMetric(db,'user_sessions',D)).toBe(0); expect(computeUserMetric(db,'user_actions',D)).toBe(0)

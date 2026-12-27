@@ -13,15 +13,20 @@ const H = 3_600_000
 const PRIMARY_ADMIN_MEMBER_ID = 'member_admin'
 
 const moodTags = { positive: 0, neutral: 1, annoyed: 2, upset: 3, not_user: 4, pending: 5, invalid: 6 } as const
-const moodRule = moodPolicy().mood_rule
+const { mood_rule: moodRule, score_rule: rule } = moodPolicy()
+function goal(index: number) {
+  const target = rule(index), pointsPerMissing = rule(index + 1)
+  return { target, pointsPerMissing, cap: target * pointsPerMissing }
+}
 const USER_SCORE_RULES = {
   version: 1,
   quietHours: { startHour: 23, endHour: 8 },
   sessionGapMs: 30 * 60_000,
-  frequency: { target: 3, pointsPerMissing: 10, cap: 30 },
-  effort: { target: 10, pointsPerMissing: 2, cap: 20 },
-  timeliness: { slowMs: 4 * H, slowPoints: 3, verySlowMs: 15 * H, verySlowPoints: 6, staleMs: 15 * H, stalePoints: 5, staleMaxItems: 5, cap: 30 },
-  mood: { annoyed: moodRule(moodTags.annoyed, true), upset: moodRule(moodTags.upset, true), cap: 30, value: {
+  frequency: goal(0),
+  effort: goal(2),
+  timeliness: { slowMs: rule(4), slowPoints: rule(5), verySlowMs: rule(6), verySlowPoints: rule(7),
+    staleMs: rule(8), stalePoints: rule(9), staleMaxItems: rule(10), cap: rule(11) },
+  mood: { annoyed: moodRule(moodTags.annoyed, true), upset: moodRule(moodTags.upset, true), cap: rule(12), value: {
     positive: moodRule(moodTags.positive, false), neutral: moodRule(moodTags.neutral, false),
     annoyed: moodRule(moodTags.annoyed, false), upset: moodRule(moodTags.upset, false)
   } },
@@ -260,7 +265,7 @@ function asWait(row: WaitRow, until: number, elapsed = activeWaitMs(row.start, u
 
 function userWaits(db: Database.Database, date: string) { return waitsForScope(db, date, ownScope(db)) }
 function waitsForScope(db: Database.Database, date: string, self: OwnerScope,
-  report?: { day: ReturnType<typeof createDay>; now: number }) {
+  report?: { day: ReturnType<typeof createDay>; now: number; sample?: 'score' | 'median' }) {
   const from = dayStart(date), to = dayEnd(date)
   const { staleMaxItems, staleMs } = USER_SCORE_RULES.timeliness
   const resolved: (UserWait & { penalty?: number })[] = [], stale: UserWait[] = []
@@ -268,17 +273,21 @@ function waitsForScope(db: Database.Database, date: string, self: OwnerScope,
   for (const row of waitRows(db, to, from, self)) {
     const action = policy.wait_action(false, !!row.interactionId, statuses.indexOf(row.status), false,
       row.end ?? NaN, row.stoppedAt ?? 0, from, to)
+    if (report?.sample === 'score') {
+      if (action === 1 || action === 2) report.day.sample_wait(action === 2, activeWaitMs(row.start, action === 2 ? to : row.end!))
+      continue
+    }
     if (action === 1) {
       if (!report) resolved.push(asWait(row, row.end!))
       else {
         const elapsed = activeWaitMs(row.start, row.end!)
         const rules = USER_SCORE_RULES.timeliness
         const level = report.day.day_response(row.end!, report.now, elapsed, rules.slowMs, rules.verySlowMs)
-        if (level) resolved.push({ ...asWait(row, row.end!, elapsed), penalty: level === 2 ? rules.verySlowPoints : rules.slowPoints })
+        if (level && !report.sample) resolved.push({ ...asWait(row, row.end!, elapsed), penalty: level === 2 ? rules.verySlowPoints : rules.slowPoints })
       }
       continue
     }
-    if (action !== 2) continue
+    if (action !== 2 || report?.sample) continue
     // Keep the oldest qualifying waits. A locale tie favors the earlier
     // cursor entry, as in the original stable sort.
     if (stale.length === staleMaxItems && orderWait(row, stale[stale.length - 1]) >= 0) continue
@@ -309,8 +318,8 @@ function userDayReport(db: Database.Database, date: string, now: number): UserDa
   const add = (row: UserDeduction, cap: number) => {
     deductions.push({ ...row, points: day.deduct(buckets[row.kind], row.points, cap) })
   }
-  if (sessions < USER_SCORE_RULES.frequency.target) add({ kind: 'frequency', points: (USER_SCORE_RULES.frequency.target - sessions) * USER_SCORE_RULES.frequency.pointsPerMissing, label: `${final ? '今天' : '目前'}只用了 ${sessions} 次（目標 3 次）`, at: null }, USER_SCORE_RULES.frequency.cap)
-  if (actions < USER_SCORE_RULES.effort.target) add({ kind: 'effort', points: (USER_SCORE_RULES.effort.target - actions) * USER_SCORE_RULES.effort.pointsPerMissing, label: `${final ? '今天' : '目前'}投入 ${actions} 次（目標 10 次）`, at: null }, USER_SCORE_RULES.effort.cap)
+  if (sessions < USER_SCORE_RULES.frequency.target) add({ kind: 'frequency', points: day.missing_points(0, sessions), label: `${final ? '今天' : '目前'}只用了 ${sessions} 次（目標 3 次）`, at: null }, USER_SCORE_RULES.frequency.cap)
+  if (actions < USER_SCORE_RULES.effort.target) add({ kind: 'effort', points: day.missing_points(1, actions), label: `${final ? '今天' : '目前'}投入 ${actions} 次（目標 10 次）`, at: null }, USER_SCORE_RULES.effort.cap)
   const waitRef = (row: UserWait) => ({ ...references(row.taskId ?? null, row.conversationId ?? null), ...(row.interactionId ? { interactionId: row.interactionId } : {}), ...(row.visitId ? { visitId: row.visitId } : {}) })
   for (const row of waits.resolved) {
     const points = row.penalty
@@ -325,7 +334,7 @@ function userDayReport(db: Database.Database, date: string, now: number): UserDa
     .iterate(start, end) as Iterable<Mood>
   // Only deductions need the original row. Keep a numeric tag for every other ID.
   for (const row of rows) {
-    const tag = row.mood === null ? moodTags.pending : row.mood ? moodTags[row.mood] ?? moodTags.invalid : moodTags.not_user
+    const tag = moodTag(row.mood)
     const entry = day.mood_entry(tag, row.attempts)
     moods.set(`${row.source}:${row.source_id}`, entry < 0 ? row : entry)
   }
@@ -351,9 +360,60 @@ function userDayReport(db: Database.Database, date: string, now: number): UserDa
     moodPending: day.day_pending(), deductions, rulesVersion: USER_SCORE_RULES.version }
 }
 
+function moodTag(mood: UserMood | null) {
+  return mood === null ? moodTags.pending : mood ? moodTags[mood] ?? moodTags.invalid : moodTags.not_user
+}
+
+// A scalar only needs numeric tags. The probe cursor checks that a message or
+// non-secret form still exists without loading message bodies or chat context.
+function sampleMoods(db: Database.Database, date: string, day: ReturnType<typeof createDay>, score: boolean) {
+  const from = dayStart(date), to = dayEnd(date)
+  const tags = new Map<string, number>()
+  const rows = db.prepare('SELECT source,source_id,mood FROM user_message_moods WHERE occurred_at>=? AND occurred_at<?')
+    .iterate(from, to) as Iterable<{ source: string; source_id: string; mood: UserMood | null }>
+  for (const row of rows) {
+    const tag = moodTag(row.mood)
+    if (score ? tag === moodTags.annoyed || tag === moodTags.upset : tag !== moodTags.not_user && tag !== moodTags.pending) {
+      tags.set(`${row.source}:${row.source_id}`, tag)
+    }
+  }
+  if (!tags.size) return
+  for (const text of textStream(db, from, to, 'probe')) {
+    const tag = tags.get(`${text.source}:${text.sourceId}`)
+    if (tag === undefined) continue
+    if (score) day.sample_loss(tag)
+    else day.day_mood(tag, false)
+  }
+}
+
 function computeUserMetric(db: Database.Database, key: UserBuiltinMetric, date: string): number | null {
-  const report = userDayReport(db, date, dayEnd(date))
-  return { user_score: report.score, user_sessions: report.sessions, user_actions: report.actions, user_response_hours: report.responseHours, user_mood: report.mood }[key]
+  switch (key) {
+    case 'user_actions': {
+      let count = 0
+      for (const _ of actionStream(db, date, 'others')) count++
+      return count
+    }
+    case 'user_sessions': return userSessions(db, date)
+    case 'user_response_hours': {
+      const day = createDay()
+      waitsForScope(db, date, ownScope(db), { day, now: dayEnd(date), sample: 'median' })
+      const median = day.response_median()
+      return Number.isNaN(median) ? null : Math.round(median * 100) / 100
+    }
+    case 'user_mood': {
+      const day = createDay()
+      sampleMoods(db, date, day, false)
+      const mean = day.mood_mean()
+      return mean < 0 ? null : mean
+    }
+    case 'user_score': {
+      const self = ownScope(db)
+      const { day, actions } = activity(db, date, 'others', false, self)
+      waitsForScope(db, date, self, { day, now: dayEnd(date), sample: 'score' })
+      sampleMoods(db, date, day, true)
+      return day.sample_score(actions)
+    }
+  }
 }
 
 const { decideWithJev } = host["__jev_router"]
