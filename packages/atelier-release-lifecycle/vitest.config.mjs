@@ -15,7 +15,7 @@ export default {
       ...['release-evidence', 'release-lifecycle', 'release-runtime'].map(name => {
         const legacy = resolve(coreRoot, 'src/main/db/' + name + '.ts')
         return { find: '@atelier-main/db/' + name,
-          replacement: existsSync(legacy) ? legacy : resolve(coreRoot, 'src/main/db/rust-schema.ts') }
+          replacement: existsSync(legacy) ? legacy : resolve(extensionRoot, 'test/schema.ts') }
       }),
       { find: '@atelier-main', replacement: resolve(coreRoot, 'src/main') },
       { find: '@atelier-shared', replacement: resolve(coreRoot, 'src/shared') },

@@ -70,6 +70,8 @@ export const releaseHostBound = (): boolean => !!bound
 // fixed scratch space. No retained input strings or per-task Wasm instances.
 const policy = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, 'base64'))).exports as unknown as {
   memory: WebAssembly.Memory
+  round_begin(status: number, checks: number, replay: boolean): number
+  round_check(state: number, status: number, references: number): number
   history_begin(now: number): void
   history_sample(at: number): number
   history_finish(): number
@@ -127,6 +129,7 @@ function recoveryStatements() {
   return Object.freeze(queries)
 }
 export const recoverySql = recoveryStatements()
+export const roundPolicy = { begin: policy.round_begin, check: policy.round_check }
 export const requestAllowed = policy.request_allowed
 // Finish both reads before invoking any host callback. A callback can
 // re-enter SQLite, throw, or mutate the next runner's lease.
