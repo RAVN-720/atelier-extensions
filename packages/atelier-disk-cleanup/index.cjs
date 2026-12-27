@@ -100,13 +100,28 @@ var gb = (bytes) => (bytes / 1e9).toFixed(1);
 var time = (at) => new Date(at).toLocaleString("zh-TW", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
 var titleFor = (sample) => `\u78C1\u789F\u6E05\u7406\uFF1A\u4F7F\u7528\u7387 ${Math.round(sample.usedPercent)}%`;
 var reading = (s) => `\u6700\u65B0\u91CF\u6E2C\uFF1A${time(s.at)} \u4F7F\u7528\u7387 ${Math.round(s.usedPercent)}%\uFF0C\u53EF\u7528 ${gb(s.availableBytes)} GB\u3002`;
-function notesFor(s, line, pruned) {
+function notesFor(s, line, pruned, platform = process.platform) {
+  const measurement = `Atelier \u5075\u6E2C\u5230\u9019\u53F0\u4E3B\u6A5F\u7684\u8CC7\u6599\u78C1\u789F\u4F7F\u7528\u7387\u9054 ${Math.round(s.usedPercent)}%\uFF08${line == null ? "\u9580\u6ABB 90%" : `\u53EF\u7528\u7A7A\u9593\u4F4E\u65BC\u8B66\u6212\u7DDA ${gb(line)} GB`}\uFF09${s.simulated ? "\uFF08\u6A21\u64EC\u91CF\u6E2C\uFF0C\u7528\u65BC\u9A57\u8B49\uFF09" : ""}\u3002
+\u91CF\u6E2C\u6642\u9593 ${time(s.at)}\uFF1AAtelier \u8CC7\u6599\u593E\u6240\u5728\u78C1\u789F\uFF08${s.path}\uFF09\u7E3D\u5BB9\u91CF ${gb(s.totalBytes)} GB\uFF0C\u53EF\u7528 ${gb(s.availableBytes)} GB\u3002`;
+  if (platform === "win32") {
+    const retention2 = s.simulated ? "\u6A21\u64EC\u91CF\u6E2C\u672A\u57F7\u884C\u81EA\u52D5\u6E05\u7406\u3002" : pruned ? `\u672C\u8F2A\u81EA\u52D5\u6E05\u7406\u56DE\u5831\u91CB\u51FA ${(pruned.freedBytes / 1024 ** 3).toFixed(1)} GiB\u3002` : "";
+    return `${measurement}
+
+\u9019\u662F Windows \u4E3B\u6A5F\uFF0C\u8ACB\u4F9D\u5E8F\u8655\u7406\u3002
+1. \u5148\u82B1\u6700\u591A 15 \u5206\u9418\u505A\u552F\u8B80\u76E4\u9EDE\u3002\u91CF\u5404\u78C1\u789F\u6839\u76EE\u9304\u8207\u4F7F\u7528\u8005\u8CC7\u6599\u593E\u7B2C\u4E00\u5C64\u3001Atelier \u5DE5\u4F5C\u8CC7\u6599\u593E\u7684 jobs\u3001host\u3001host-data\u3001subscription-lanes \u8207\u8A18\u9304\u6A94\u3001\u684C\u9762 App \u7684 updates\u3001pagefile.sys\u3001hiberfil.sys\u3001Windows Update \u8207 WinSxS \u7684\u5927\u5C0F\u3002\u5217\u51FA\u6700\u8FD1 7 \u5929\u589E\u52A0\u6700\u591A\u7684\u985E\u5225\uFF0C\u5C0D\u7167\u8A18\u61B6\u9AD4\u8B66\u544A\u6642\u6BB5\u8207\u5206\u9801\u6A94\u5927\u5C0F\u3002\u67E5\u4E0D\u5230\u7684\u8CC7\u6599\u8ACB\u8AAA\u660E\u539F\u56E0\u3002
+2. \u4F7F\u7528\u8005\u958B\u555F\u81EA\u52D5\u6E05\u7406\u6642\u5DF2\u6388\u6B0A\u76F4\u63A5\u6E05\u7406\u78BA\u8A8D\u53EF\u91CD\u5EFA\u4E14\u6C92\u6709\u7A0B\u5F0F\u5728\u4F7F\u7528\u7684\u8CC7\u6599\u3002\u4E0D\u78BA\u5B9A\u5C31\u8DF3\u904E\u3002\u4E0D\u8981\u7D50\u675F\u5225\u4EBA\u7684\u7A0B\u5E8F\uFF0C\u4E5F\u4E0D\u8981\u6539\u5206\u9801\u6A94\u3001\u4F11\u7720\u6216\u7CFB\u7D71\u8A2D\u5B9A\u3002
+3. \u539F\u59CB\u78BC\u3001\u672A\u63D0\u4EA4\u7684\u5DE5\u4F5C\u3001\u5C0D\u8A71\u8207\u5E33\u865F\u8CC7\u6599\u3001\u6191\u8B49\u3001\u700F\u89BD\u5668\u8A2D\u5B9A\u6A94\u3001Simulator \u8CC7\u6599\u548C\u5099\u4EFD\u4E00\u5F8B\u4E0D\u52D5\u3002\u5DE5\u4F5C\u76EE\u9304\u3001jobs \u8207 host \u7248\u672C\u53EA\u91CF\u5927\u5C0F\uFF0C\u9019\u4E9B\u7531 Atelier \u81EA\u5DF1\u7BA1\u7406\uFF0C\u8ACB\u4E0D\u8981\u624B\u52D5\u522A\u9664\u3002
+4. \u8ACB\u7528\u7E41\u9AD4\u4E2D\u6587\u5411\u4F7F\u7528\u8005\u56DE\u5831\u6E05\u7406\u524D\u5F8C\u7684\u53EF\u7528 GiB\u3001\u91CB\u51FA GiB\u3001\u5404\u985E\u5225\u5927\u5C0F\u8207\u6210\u9577\u4F86\u6E90\u3001\u6E05\u6389\u7684\u985E\u5225\u3001\u5404\u672A\u6E05\u9805\u76EE\u8207\u539F\u56E0\u3002\u9700\u8981\u4F7F\u7528\u8005\u6C7A\u5B9A\u7684\u9805\u76EE\u8ACB\u7DE8\u865F\u5217\u51FA\u3002\u53EA\u5217\u985E\u5225\u8207\u5927\u5C0F\uFF0C\u4E0D\u5217\u79C1\u4EBA\u6A94\u540D\u3002
+
+${retention2}\u5C0D\u8A71\u7D50\u675F 10 \u5206\u9418\u5F8C\uFF0CAtelier \u6703\u81EA\u5DF1\u91CF\u6E2C\u7D50\u679C\u4E26\u95DC\u9589\u9019\u500B\u4EFB\u52D9\u3002
+
+${reading(s)}`;
+  }
   const skippedExtensions = [["artifact-retention", "\u5EFA\u7F6E\u7522\u7269\u6E05\u7406"], ["worktree-caches", "\u5DE5\u4F5C\u76EE\u9304\u5FEB\u53D6\u6E05\u7406"], ["agent-outputs", "\u4EE3\u7406\u8F38\u51FA\u5C01\u5B58"]].filter(([key]) => pruned?.skipped[key] === "extension-unavailable").map(([, label]) => label);
   let retention = "";
   if (s.simulated) retention = "\u6A21\u64EC\u91CF\u6E2C\u672A\u57F7\u884C\u81EA\u52D5\u6E05\u7406\u3002";
   else if (pruned) retention = skippedExtensions.length ? `\u672C\u8F2A\u81EA\u52D5\u4FDD\u7559\u4F5C\u696D\u56DE\u5831\u91CB\u51FA ${gb(pruned.freedBytes)} GB\u3002${skippedExtensions.join("\u3001")}\u64F4\u5145\u672A\u555F\u7528\uFF0C\u5DF2\u7565\u904E\u3002` : `Atelier \u5DF2\u5148\u81EA\u52D5\u6E05\u7406\u820A\u7684 daemon \u767C\u5E03\u7248\u672C\u3001TestFlight \u5EFA\u7F6E\u3001CI \u5DE5\u4F5C\u76EE\u9304\uFF0C\u5DF2\u7D50\u675F\u4EFB\u52D9\u5DE5\u4F5C\u76EE\u9304\u88E1\u53EF\u91CD\u5EFA\u7684\u4F9D\u8CF4\u8207\u5FEB\u53D6\uFF0C\u5DF2\u7D50\u675F\u3001\u9592\u7F6E\u4E14\u5DF2\u5B8C\u6574\u63A8\u9001\u7684\u6574\u500B\u5DE5\u4F5C\u76EE\u9304${pruned.failures?.["agent-outputs"] ? "" : "\uFF0C\u4EE5\u53CA\u5DF2\u7D50\u675F\u4E14\u8D85\u904E 14 \u5929\u7684\u4EE3\u7406\u8F38\u51FA\u6A94\uFF08\u5148\u5C01\u5B58\u5230 B2\uFF09"}\uFF0C\u91CB\u51FA ${gb(pruned.freedBytes)} GB\u3002`;
-  return `Atelier \u5075\u6E2C\u5230\u9019\u53F0\u4E3B\u6A5F\u7684\u8CC7\u6599\u78C1\u789F\u4F7F\u7528\u7387\u9054 ${Math.round(s.usedPercent)}%\uFF08${line == null ? "\u9580\u6ABB 90%" : `\u53EF\u7528\u7A7A\u9593\u4F4E\u65BC\u8B66\u6212\u7DDA ${gb(line)} GB`}\uFF09${s.simulated ? "\uFF08\u6A21\u64EC\u91CF\u6E2C\uFF0C\u7528\u65BC\u9A57\u8B49\uFF09" : ""}\u3002
-\u91CF\u6E2C\u6642\u9593 ${time(s.at)}\uFF1AAtelier \u8CC7\u6599\u593E\u6240\u5728\u78C1\u789F\uFF08${s.path}\uFF09\u7E3D\u5BB9\u91CF ${gb(s.totalBytes)} GB\uFF0C\u53EF\u7528 ${gb(s.availableBytes)} GB\u3002
+  return `${measurement}
 
 \u8ACB\u4F9D ${SKILL_PATH} \u8655\u7406\uFF1A\u5148\u624B\u52D5\u57F7\u884C\u65E2\u6709\u7684 task-cache-recycler\uFF0C\u770B\u5B83\u7684\u5831\u544A\uFF1B\u4ECD\u4E0D\u8DB3\u518D\u505A\u6709\u7BC4\u570D\u7684\u8A3A\u65B7\uFF0C\u53EA\u6E05\u78BA\u8A8D\u53EF\u91CD\u5EFA\u3001\u800C\u4E14\u6C92\u6709\u5728\u4F7F\u7528\u7684\u8CC7\u6599\u3002
 
@@ -284,10 +299,10 @@ function pressureThrottle(host, deps) {
     }
   };
 }
-function createDiskCleanupService(host) {
-  return createService(host);
+function createDiskCleanupService(host, platform = process.platform) {
+  return createService(host, void 0, platform);
 }
-function createService(host, installation) {
+function createService(host, installation, platform = process.platform) {
   const sql = host.db;
   const taskLine = (sample) => host.taskFreeBytes?.(sample.totalBytes);
   const belowTaskLine = (sample) => {
@@ -320,6 +335,9 @@ function createService(host, installation) {
   async function pruneArtifactRoots() {
     try {
       const repo = host.sourceRepository();
+      if (platform === "win32" && !repo) {
+        return { freedBytes: 0, deleted: 0, skipped: { "artifact-retention": "data-path-missing" } };
+      }
       if (!repo || !(0, import_node_fs.existsSync)((0, import_node_path.join)(repo, "scripts/artifact-retention.mjs"))) throw new Error("Artifact retention script unavailable");
       const liveCommit = host.bundleCommit();
       const { stdout } = await (host.runChild ?? runChild)(process.execPath, [
@@ -375,6 +393,7 @@ function createService(host, installation) {
     const s = state();
     const rows = sql().prepare("SELECT * FROM disk_cleanup_runs ORDER BY rowid DESC LIMIT 20").all();
     return {
+      ...platform === "win32" ? { available: true } : {},
       enabled: !!s.enabled,
       thresholdPercent: DISK_CLEANUP_THRESHOLD_PERCENT,
       lastSample: s.last_sample_at == null ? null : { at: s.last_sample_at, path: s.last_path, totalBytes: s.last_total_bytes, availableBytes: s.last_available_bytes, usedPercent: s.last_used_percent, ...s.last_simulated ? { simulated: true } : {} },
@@ -643,7 +662,7 @@ function createService(host, installation) {
               }
               return;
             }
-            const taskId = deps.createTask({ title: titleFor(sample), notes: notesFor(sample, taskLine(sample), pruned) });
+            const taskId = deps.createTask({ title: titleFor(sample), notes: notesFor(sample, taskLine(sample), pruned, platform) });
             created = insertRun("task", taskId, sample, null);
           }).immediate();
         } catch (error) {
