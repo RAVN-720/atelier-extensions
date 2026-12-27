@@ -82,19 +82,12 @@ src/shared/contracts/chat.ts
 src/shared/contracts/interactions.ts
 src/shared/contracts/model-settings.ts
 src/shared/contracts/owners.ts
-src/shared/contracts/projects.ts
 src/shared/contracts/provider-accounts.ts
-src/shared/contracts/stage-follow-up.ts
-src/shared/contracts/task-plan.ts
 src/shared/contracts/task-recovery.ts
 src/shared/contracts/tasks.ts
 src/shared/contracts/transcripts.ts
 src/shared/contracts/visual.ts
-src/shared/contracts/workflow-execution.ts
-src/shared/contracts/workflows.ts
 src/shared/drawio-xml.ts
-src/shared/environment-incidents.ts
-src/shared/execution-activity.ts
 src/shared/localized-text.ts
 src/shared/owner-mentions.ts
 src/shared/page-blocks.ts
@@ -104,4 +97,3 @@ src/shared/stage-decision.ts
 src/shared/stage-review-content.ts (report types only)
 src/shared/task-appearance.ts
 src/shared/validation.ts
-src/shared/workflow-canvas.ts
