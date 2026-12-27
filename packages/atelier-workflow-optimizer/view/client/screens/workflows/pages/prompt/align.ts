@@ -1,6 +1,6 @@
 import alignment from '../../../../../alignment.json'
 import type { PromptIssue, PromptSpan, PromptView } from '../../../../../../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
-import { spanMatches } from '../../../../../shared/prompt-spans'
+import { matchWindow, spanMatches } from '../../../../../shared/prompt-spans'
 import { issuesOf, original, sentenceText } from './document'
 
 /**
@@ -11,13 +11,12 @@ import { issuesOf, original, sentenceText } from './document'
 export type Spot = number | 'gone' | 'unsure'
 
 /** Beyond this many pairs only what differs is compared. */
-const { cells: CELLS, four, one } = alignment
+const { cells: CELLS, four, reverse } = alignment
 /**
  * Which sentence of the longest common reading each one is. There may be several
  * such readings: a sentence that is not the same one in all of them is unsure.
  */
 function common(a: readonly string[], b: readonly string[]): Spot[] {
-  const ids = new Map<string, number>(), id = (text: string) => { if (!ids.has(text)) ids.set(text, ids.size); return ids.get(text)! }
   let head = 0, tail = 0
   if (a.length * b.length > CELLS) {
     while (head < a.length && head < b.length && a[head] === b[head]) head++
@@ -26,10 +25,8 @@ function common(a: readonly string[], b: readonly string[]): Spot[] {
   const n = a.length - head - tail, m = b.length - head - tail
   const out: Spot[] = a.map((_, index) => index < head ? index : index >= a.length - tail ? index - a.length + b.length : 'unsure')
   if (!n || n * m > CELLS) return out
-  if (!m) return out.fill('gone', head, head + n)
-  const left = new Int32Array(n), right = new Int32Array(m)
-  for (let i = 0; i < n; i++) left[i] = id(a[head + i])
-  for (let j = 0; j < m; j++) right[j] = id(b[head + j])
+  const equal = m && matchWindow(a, b, head, n, m)
+  if (!equal) return out.fill('gone', head, head + n)
 
   // Each row keeps its horizontal differences (one bit per cell) and the
   // rise at the right edge. Rust resolves four cells from adjacent edges.
@@ -37,14 +34,14 @@ function common(a: readonly string[], b: readonly string[]): Spot[] {
   const rises = new Uint8Array(n)
   let most = 0
   for (let i = 0; i < n; i++) {
-    const row = i * stride, value = left[i]
+    const row = i * stride
     let carry = 0
     for (let j = 0; j < m; j += 4) {
       const byte = row + (j >> 3), shift = j & 4
       const top = (rows[byte] >> shift) & 15
       // Missing cells in the final four cannot match a numeric id.
-      const matches = Number(value === right[j]) | (Number(value === right[j + 1]) << 1) |
-        (Number(value === right[j + 2]) << 2) | (Number(value === right[j + 3]) << 3)
+      const matches = Number(equal(i, j)) | (Number(equal(i, j + 1)) << 1) |
+        (Number(equal(i, j + 2)) << 2) | (Number(equal(i, j + 3)) << 3)
       const edges = four[top | (carry << 4) | (matches << 5)]
       rows[byte + stride] |= (edges & 15) << shift
       carry = edges >> 4
@@ -62,13 +59,13 @@ function common(a: readonly string[], b: readonly string[]): Spot[] {
     let prefix = last, suffix = 0, carry = 0, at = -1, unsure = prefix === most
     for (let j = m - 1; j >= 0; j--) {
       prefix -= (rows[i * stride + (j >> 3)] >> (j & 7)) & 1
-      const same = left[i] === right[j]
+      const same = equal(i, j)
       if (same && prefix + 1 + suffix === most) { unsure ||= at >= 0; at = j }
-      const edges = one[below[j] | (carry << 1) | (Number(same) << 2)]
+      const step = reverse[below[j] | (carry << 1) | (Number(same) << 2)]
       suffix += below[j]
       unsure ||= prefix + suffix === most
-      below[j] = edges & 1
-      carry = edges >> 1
+      below[j] = step.rise
+      carry = step.side
     }
     if (!unsure && at >= 0) out[head + i] = head + at
   }

@@ -195,6 +195,12 @@ export class PromptStore {
     if (!('applied' in patch) && this.state.applied && !same) patch.applied = false
     if (!('undoable' in patch) && this.state.undoable !== null && this.state.undoable !== view.rev) patch.undoable = null
     const held = this.ops.flatMap(({ id, op, state, why, rev }): Held[] => state === 'held' && op.kind === 'decide' && op.choice ? [{ id, choice: op.choice, quote: op.quote, why: why ?? 'refused', spots: why === 'unsure' ? candidates(op.place, this.textsOf(rev) ?? [], view) : [] }] : [])
+    // Keep old revisions only while a field or write can still refer to them,
+    // even when device storage failed. Rebase first, then release the rest.
+    if (this.texts.size > 1) {
+      const live = new Set([view.rev, ...this.ops.map(op => op.rev), ...unsent.map(field => field.rev)])
+      for (const rev of this.texts.keys()) if (!live.has(rev)) this.texts.delete(rev)
+    }
     this.set({ ...patch, unsent, held, clash: this.parked(), view: this.over(view) })
   }
   /** Two windows decided the same place in the same moment: the one that was replaced unseen is the person's to settle. */

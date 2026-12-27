@@ -75,11 +75,29 @@ fn transitions(line: Line) -> String {
         .collect::<Vec<_>>()
         .join(",")
 }
+// Reverse scan of the suffix table, for both disambiguation and draft
+// traceback. A mismatch tied in length drops the original sentence first.
+fn reverse(bits: u8) -> (u8, u8, bool) {
+    let below = bits & 1;
+    let right = bits >> 1 & 1;
+    let equal = bits >> 2;
+    let edges = tile(below, right, equal, 1);
+    (edges & 1, edges >> 1, equal == 0 && below >= right)
+}
+fn reverse_table() -> String {
+    (0..8)
+        .map(|bits| {
+            let (rise, side, down) = reverse(bits);
+            format!(r#"{{"rise":{rise},"side":{side},"down":{down}}}"#)
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
 fn main() {
     println!(
-        r#"{{"cells":{CELLS},"four":{:?},"one":{:?},"lines":{{"fence":[{}],"blank":[{}],"skip":[{}],"table":[{}],"content":[{}]}}}}"#,
+        r#"{{"cells":{CELLS},"four":{:?},"reverse":[{}],"lines":{{"fence":[{}],"blank":[{}],"skip":[{}],"table":[{}],"content":[{}]}}}}"#,
         table(4),
-        table(1),
+        reverse_table(),
         transitions(Line::Fence),
         transitions(Line::Blank),
         transitions(Line::Skip),
@@ -90,6 +108,17 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reverse_trace_follows_suffix_lengths_and_breaks_ties_downward() {
+        for bits in 0..8 {
+            let (rise, side, down) = reverse(bits);
+            let bottom = bits & 1;
+            let right = (bits >> 1) & 1;
+            let score = if bits >= 4 { 1 } else { bottom.max(right) };
+            assert_eq!((rise + right, side + bottom), (score, score));
+            assert_eq!(down, bits < 4 && bottom >= right);
+        }
+    }
     #[test]
     fn only_visible_blank_lines_reset_table_headers() {
         for state in [0, HEADER] {
