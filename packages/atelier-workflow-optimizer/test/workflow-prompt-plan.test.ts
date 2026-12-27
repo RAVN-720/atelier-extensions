@@ -346,3 +346,16 @@ it('checks later word boundaries and cancels only matching normalized visible ro
   expect(check('a word\nb word', 'A WORD')).toBe(true)
   expect(check('a word\nb word', 'A WORD', 'B-WORD!')).toBe(false)
 })
+
+it('orders active edits by UTF-16 offset and keeps replacement whitespace for adjacent removals', () => {
+  const parts = [
+    { from: 5, to: 6, text: '', op: 'remove' },
+    { from: 2, to: 2, text: '甲　', op: 'insert' },
+    { from: 2, to: 4, text: '', op: 'remove' },
+    { from: 0, to: 2, text: 'skip', op: 'off' }
+  ]
+  const source = '😀ab\ufeffc 乙'
+  expect(serverReader.composeParts(source, parts, new Set(['off']))).toBe('😀甲　乙')
+  expect(serverReader.composeParts(' !! ', parts, new Set(parts.map(p => p.op)))).toBe(' !! ')
+  expect(serverReader.composeParts('😀ab', [parts[2]], new Set())).toBeNull()
+})

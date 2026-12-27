@@ -248,6 +248,9 @@ pub extern "C" fn evaluate(mode: u32) -> usize {
         if matches!(mode, 0 | 2 | 5) && index::prepare(v,mode == 2).is_none() {
             return 0;
         }
+        if mode == 7 {
+            return if words::compose(v) { v.len() } else { 0 };
+        }
         *v = run(v, mode).unwrap_or_default();
         v.len()
     })
