@@ -6,9 +6,8 @@ import { join } from 'node:path'
 import { initDb, getDb } from '@atelier-main/db'
 import { projects, tasks, conversations, chatTurns, taskStageRecords } from '@atelier-main/db/schema'
 import { insertTaskRow } from '@atelier-main/task-persistence'
-import { deleteTaskWithChats } from '@atelier-main/work-deletion'
-import { configureWorkflowIncidents, tripWorkflowCircuit, workflowSafety } from '@atelier-main/workflow-incident-policy'
-import { circuitTrips, isIncidentSession, readAssessment, recordCircuitTrip, saveIncidentState } from '@atelier-main/workflow-incident-store'
+import { tripWorkflowCircuit } from '@atelier-main/workflow-incident-policy'
+import { isIncidentSession, readAssessment } from '@atelier-main/workflow-incident-store'
 import { reconcileCircuitTasks } from '@atelier-main/workflow-incident-recovery'
 import { discoverAtelierIncidentEnds } from './detector'
 import { eq } from 'drizzle-orm'
@@ -26,7 +25,6 @@ afterAll(async () => {
   if (prior === undefined) delete process.env.ATELIER_DATA; else process.env.ATELIER_DATA = prior
   rmSync(root, { recursive: true, force: true })
 })
-const task = (id: string) => getDb().select().from(tasks).where(eq(tasks.id, id)).get()!
 
 it('excludes recovery task chats and stages, including failures without a CLI session', () => {
   const db = getDb().$client

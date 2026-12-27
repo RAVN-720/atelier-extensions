@@ -57,3 +57,10 @@ Version 1.2.6 streams chat evidence newest first. Rust distinguishes earlier
 messages from current execution, identifies automated prompts, and limits the
 retained history to 8,000 and 24,000 UTF-16 units respectively. The host still
 redacts the chronological tails before handing them to the assessor.
+
+Version 1.2.10 compiles fixed question costs and discovery queries at build
+time. Rust accounts for each candidate and identity once, including the
+different rounding rules for candidate selection and the final request.
+The host keeps its JSON escaping, evidence redaction and transaction fences.
+Run `sh rust/build.sh` with Cargo and the Wasm target after editing the
+templates or Rust sources. Ordinary package builds use checked artifacts.
