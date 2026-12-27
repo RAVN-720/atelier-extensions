@@ -1,120 +1,28 @@
 import { defaults, ranges, switches } from './settings.json'
+import type {
+  BudgetProvider as HostProvider, BudgetSnapshot as HostSnapshot, QuotaNotice as HostNotice,
+  QuotaSettings, QuotaSprintMode as HostMode, QuotaSprintProvider
+} from '@atelier-shared/contracts/system'
+import type { QuotaSettingsUpdate } from '@atelier-shared/quota'
 
-type QuotaAccountId = string
-type ProviderAccountColor = 'blue' | 'teal' | 'green' | 'lime' | 'violet' | 'pink' | 'grey' | 'brown'
+export type {
+  BudgetLimit, BudgetDailyCap, BudgetProviderSprint, QuotaSprintSource
+} from '@atelier-shared/contracts/system'
+export type { QuotaSettings, QuotaSettingsUpdate, QuotaSprintProvider }
 
-export interface BudgetLimit {
-  name: string
-  usedPercent: number
-  resetsAt: string | null
-  resetAtMs?: number | null
-}
-
-/** Codex daily automation cap: points of the weekly quota spent since the current day started. */
-export interface BudgetDailyCap {
-  capPercent: number
-  /** Null when the day baseline cannot be read; the cap then holds nothing. */
-  spentPercent: number | null
-  dayStartMs: number | null
-  nextBoundaryMs: number | null
-  error: string | null
-}
-
-export type QuotaSprintProvider = 'codex' | 'claude'
-export type QuotaSprintMode = 'auto' | 'on' | 'off'
-export type QuotaSprintSource = 'auto' | 'manual'
-export interface BudgetProviderSprint {
-  active: boolean
-  source: QuotaSprintSource | null
-  until: number | null
-  autoStartsAt: number | null
-  blocked: 'unreadable' | 'exhausted' | 'no_reset' | null
-}
-
-export interface BudgetProvider {
-  sprint?: BudgetProviderSprint
-  activeForExecution?: boolean
-  availableResets?: { count: number; expiresAt: number[] } | null
-  source?: string
-  accountKey?: string
-  /** The login behind the quota: two seats of one workspace share the account key, not this. */
-  pool?: string
-  /** Being removed: read for the sessions still on it, with no points, notices or place in client views. */
-  closing?: true
-  /** An added Claude account whose quota no read has shown yet: it takes no automatic work until one does. */
-  neverRead?: true
-  /** The CLI said this account has no login; it takes no work while that holds. */
-  signedOut?: true
-  checkedAt?: number
-  id: QuotaAccountId
-  name: string
-  /** The account's colour; only in `BudgetSnapshot.accounts`. */
-  color?: ProviderAccountColor
-  connected: boolean
-  /** Provider-specific automation ceiling; absent in older daemon snapshots. */
-  automationCapPercent?: number
-  status: 'healthy' | 'warning' | 'stopped' | 'unavailable'
-  /** Governing account quota: 7-day when present, otherwise longest window; name carries its duration. */
-  weekly: BudgetLimit | null
-  session: BudgetLimit | null
-  extraLimits: BudgetLimit[]
-  schedulablePoints: number
-  error: string | null
-  /** Codex accounts only; absent in older daemon snapshots. */
-  daily?: BudgetDailyCap
-  /** The account has no daily cap: `daily` informs, nothing waits on it. */
-  dailyUncapped?: boolean
-}
-
-export interface QuotaSettings {
-  /** Legacy all-provider preference, retained for older clients. */
-  sprintAutoEnabled: boolean
-  sprintAutoCodexEnabled: boolean
-  sprintAutoClaudeEnabled: boolean
-  /** Codex home of Account 1 (the codex1 stage lane) on the daemon host. */
-  primaryHome: string
-  /** Codex home of Account 2 (the codex2 stage lane) on the daemon host. */
-  secondaryHome: string
-  lowUsageEnabled: boolean
-  lowUsagePercent: number
-  lowRemainingEnabled: boolean
-  lowRemainingPercent: number
-  surplusEnabled: boolean
-  surplusPercent: number
-  leadHours: number
-}
-
-export interface QuotaNotice {
-  key: string
-  accountName: string
-  rule: 'lowUsage' | 'lowRemaining' | 'surplus' | 'unreadable' | 'poolLow' | 'pace'
-  usedPercent: number | null
-  remainingPercent: number | null
-  resetAtMs: number | null
-  message?: string
-  exhaustAtMs?: number | null
-}
-
-export interface BudgetSnapshot {
-  sprintModes?: Record<QuotaSprintProvider, QuotaSprintMode>
-  /** Legacy aggregate; Auto when provider choices differ. */
-  sprintMode?: QuotaSprintMode
-  /** Legacy default; provider automationCapPercent overrides this ceiling. */
-  automationCapPercent: 90
-  /** Legacy default reserve; each provider reserves 100 minus its cap. */
-  reservedPercent: 10
-  /** The seeded accounts, which every client knows. */
+// The extension still accepts legacy account IDs and only exposes its original controls.
+export type QuotaSprintMode = Extract<HostMode, 'auto' | 'on' | 'off'>
+export type QuotaNotice = Omit<HostNotice, 'rule'> & { rule: Exclude<HostNotice['rule'], 'login'> }
+export type BudgetProvider = Omit<HostProvider, 'id'> & { id: string }
+export type BudgetSnapshot = Omit<HostSnapshot, 'providers' | 'accounts' | 'sprintModes' | 'sprintMode'> & {
   providers: BudgetProvider[]
-  /** Every account that takes work, named and coloured as the user set it. Absent in older daemon snapshots. */
   accounts?: BudgetProvider[]
-  schedulablePoints: number
-  checkedAt: number
+  sprintModes?: Record<QuotaSprintProvider, QuotaSprintMode>
+  sprintMode?: QuotaSprintMode
 }
 
 export const quotaSprintProvider = (id: BudgetProvider['id']): QuotaSprintProvider => id.startsWith('claude') ? 'claude' : 'codex'
 export const QUOTA_SPRINT_AUTO_KEYS = ['sprintAutoCodexEnabled', 'sprintAutoClaudeEnabled'] as const
-
-export type QuotaSettingsUpdate = Partial<QuotaSettings> & { patchKeys?: readonly (keyof QuotaSettings)[] }
 
 /** Keep a full snapshot for legacy desktop RPC compatibility. Patch-aware
  * writers merge only edited fields. Older mobile allowlists can reject this

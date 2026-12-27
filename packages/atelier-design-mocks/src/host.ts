@@ -1,4 +1,6 @@
-import type { DesignMockMime, DesignMockStatus, ResponseValues, StageAttemptCapability } from './contracts'
+import type { DesignMockMime, DesignMockStatus } from '@atelier-shared/contracts/design-mocks'
+import type { AskUserResponseValues as ResponseValues } from '@atelier-shared/contracts/interactions'
+import type { StageAttemptCapability } from '@atelier-shared/contracts/stage-capability'
 
 /** A stored row of `task_design_mocks`; the host owns the table and the files. */
 export interface MockRow {

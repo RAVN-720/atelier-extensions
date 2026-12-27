@@ -1,6 +1,7 @@
 import { describe,expect,it } from 'vitest'
 import { evaluationScore, skillScore, workflowGrowth } from '../rust/host.mjs'
-import type { GrowthInput, SkillEvaluation } from '../view/types'
+import type { GrowthInput } from '@atelier-main/workflow-growth-feature'
+import type { SkillEvaluation } from '@atelier-shared/workflow-growth'
 
 describe('workflow scoring', () => {
   it('averages the latest 20 scored evaluations and ignores unscored ones', () => {

@@ -2,7 +2,7 @@
 import '@testing-library/jest-dom/vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { DesignMockImage, DesignMockList, DesignMockView } from '../src/contracts'
+import type { DesignMockImage, DesignMockList, DesignMockView } from '@atelier-shared/contracts/design-mocks'
 import type { ViewBridge, ViewState } from './bridge'
 import { DesignMocksPanel } from './DesignMocks'
 import { useList, usePreview } from './reads'

@@ -6,7 +6,7 @@ import { LoadingSkeleton } from '../../../view-ui/LoadingSkeleton'
 import { List, ListItem } from '../../../view-ui/Layout'
 import { useEffect, useRef, useState } from 'react'
 import { ImageOff } from 'lucide-react'
-import type { DesignMockList, DesignMockView } from '../src/contracts'
+import type { DesignMockList, DesignMockView } from '@atelier-shared/contracts/design-mocks'
 import type { ViewBridge, ViewMediaRequest, ViewState } from './bridge'
 import { useList, usePreview } from './reads'
 

@@ -5,7 +5,7 @@ import { EmptyState } from '../../../view-ui/Layout'
 import { Pressable } from '../../../view-ui/Controls'
 import { PropertyBar, PropertyNumber } from '../../../view-ui/Properties'
 import { Gauge, WandSparkles } from 'lucide-react'
-import type { WorkflowGrowthDetail } from './types'
+import type { WorkflowGrowthDetail } from '@atelier-shared/workflow-growth'
 import { useWorkflowEnvironment } from './context'
 import { useAsyncAction } from './useAsyncAction'
 

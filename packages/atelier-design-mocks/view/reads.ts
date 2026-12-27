@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { createRefreshChannel } from '../../../view-ui/reads'
-import type { DesignMockImage, DesignMockList, DesignMockView } from '../src/contracts'
+import type { DesignMockImage, DesignMockList, DesignMockView } from '@atelier-shared/contracts/design-mocks'
 import type { ViewBridge } from './bridge'
 import limits from './limits.json'
 

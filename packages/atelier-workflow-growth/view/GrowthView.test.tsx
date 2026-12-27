@@ -4,7 +4,7 @@ import { act,cleanup,fireEvent,render,screen,waitFor } from '@testing-library/re
 import { afterEach,expect,it,vi } from 'vitest'
 import { GrowthView,pendingIntent } from './GrowthView'
 import type { GrowthBridge,ViewState } from './context'
-import type { WorkflowGrowthDetail } from './types'
+import type { WorkflowGrowthDetail } from '@atelier-shared/workflow-growth'
 afterEach(cleanup)
 const prefix='atelier.workflow-optimization.pending.v1/connection/'
 function deferred<T>(){let resolve!:(value:T)=>void;return {promise:new Promise<T>(r=>{resolve=r}),resolve}}

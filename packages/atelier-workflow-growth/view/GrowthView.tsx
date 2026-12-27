@@ -9,7 +9,8 @@ import { Environment,environment,type GrowthBridge,type ViewState } from './cont
 import { StageSkillPanel,scoreLabel } from './StageSkillPanel'
 import { PerformanceTab } from './PerformanceTab'
 import { OptimizationDialog } from './OptimizationDialog'
-import type { OptimizationIntent,WorkflowGrowthDetail,WorkflowSkillSummaries,Target } from './types'
+import type { OptimizationIntent,WorkflowGrowthDetail } from '@atelier-shared/workflow-growth'
+import type { Target, WorkflowSkillSummaries } from './context'
 
 export function pendingIntent(drafts:Record<string,string>,prefix:string):OptimizationIntent|null {
  const key=Object.keys(drafts).filter(key=>key.startsWith(prefix)).sort()[0]
