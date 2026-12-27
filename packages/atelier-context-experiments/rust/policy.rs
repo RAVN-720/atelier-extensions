@@ -1,6 +1,7 @@
 //! Stratified experiment comparison. Keep only pooled means and variance,
 //! no host data, strings, or database handles cross the Wasm boundary.
 mod rates;
+mod requests;
 use std::cell::Cell;
 const ERRORS: f64 = 2.;
 const EVENTS: f64 = 20.;

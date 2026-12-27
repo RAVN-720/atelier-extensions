@@ -53,3 +53,8 @@ from the source tree with `vitest.integration.config.mts` and `ATELIER_CHECKOUT`
 The Rust evaluator pools guardrail observations in 30 baseline date slots
 and one watch total per metric. Host calendar helpers assign the dates.
 Each report owns its counters and discards them on return.
+
+Version 1.1.7 generates request and guardrail queries in Rust. The host
+binds owner IDs and window parameters, streams the grouped summaries and
+reuses at most two prepared statements per primary metric within a single
+evaluation. Only fixed query fragments enter the 1 KiB Wasm scratch buffer.
