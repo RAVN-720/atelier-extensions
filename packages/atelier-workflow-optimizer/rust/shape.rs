@@ -178,3 +178,71 @@ pub extern "C" fn guide_ptr() -> *const u8 {
 pub extern "C" fn guide_len() -> usize {
     GUIDE.len()
 }
+
+// The header separator may include blank lines, spaces or escaped Unicode
+// whitespace. Match the longest valid separator and leave the first data
+// row intact. Read the suffix through host offsets, never a copied string.
+fn line_end(n: usize, start: usize, header: bool, blank: bool, at: impl Fn(usize) -> u32) -> usize {
+    let mut stop = start;
+    if header && start < n && at(start) == 10 {
+        let mut cursor = start + 1;
+        while cursor < n && space(at(cursor)) {
+            cursor += 1;
+        }
+        if cursor < n && at(cursor) == 124 {
+            let first = cursor;
+            cursor += 1;
+            let mut closing = false;
+            while cursor < n {
+                let c = at(cursor);
+                if !space(c) {
+                    if !matches!(c, 58 | 45 | 124) {
+                        break;
+                    }
+                    closing = c == 124 && cursor > first + 1;
+                } else if c == 10 && closing {
+                    stop = cursor;
+                    closing = false;
+                }
+                cursor += 1;
+            }
+            if closing && cursor == n {
+                stop = cursor;
+            }
+        }
+    }
+    if blank {
+        stop
+    } else if stop + 1 < n && at(stop) == 10 && at(stop + 1) == 10 {
+        stop + 2
+    } else {
+        (stop + 1).min(n)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[no_mangle]
+pub extern "C" fn removal_end(n: usize, start: usize, header: bool, blank: bool) -> usize {
+    #[link(wasm_import_module = "env")]
+    extern "C" {
+        fn unit(row: usize, i: usize) -> u32;
+    }
+    line_end(n, start, header, blank, |i| unsafe { unit(0, i) })
+}
+
+#[test]
+fn table_removal_handles_adjacent_rows_and_blank_lines() {
+    for (suffix, keep, expected) in [
+        ("\n|---|\n|a|", false, "\n|---|\n"),
+        ("\n　|---|　\n\n|a|", true, "\n　|---|　"),
+        ("\n|:--|\n|---|\n\nText", false, "\n|:--|\n|---|\n\n"),
+        ("\n||\n|a|", true, ""),
+        ("\n|a|", false, "\n"),
+        ("\n|||", true, "\n|||"),
+        ("", false, ""),
+    ] {
+        let data = suffix.encode_utf16().collect::<Vec<_>>();
+        let end = line_end(data.len(), 0, true, keep, |i| data[i] as u32);
+        assert_eq!(String::from_utf16(&data[..end]).unwrap(), expected);
+    }
+}
