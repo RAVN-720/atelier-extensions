@@ -26,6 +26,7 @@ enum Query {
 #[cfg(target_arch = "wasm32")]
 #[link(wasm_import_module = "evidence")]
 extern "C" {
+    fn choice_unit(index: usize) -> u32;
     fn same(index: u32) -> i32;
     fn count(query: u32, window_ms: f64) -> u32;
 }
@@ -42,15 +43,23 @@ pub extern "C" fn can_retry(attempt: u32) -> bool {
     attempt < 4
 }
 
-// The host recognizes ASCII decimal indices and converts them with JS Number.
-// Check range before narrowing, including large values that could wrap in i32.
-#[no_mangle]
-pub extern "C" fn match_index(index: f64, len: u32) -> i32 {
-    if index >= 0. && index < len as f64 && index.trunc() == index {
-        index as i32
-    } else {
-        -1
+include!("../../../tools/incident-index.rs");
+
+// Read the selector only, never a candidate or transcript. Reject an
+// invalid digit or out-of-bounds index before visiting any later units.
+fn candidate(length: usize, limit: usize, read: impl Fn(usize) -> u16) -> i32 {
+    if length < 2 || limit == 0 || read(0) != b'i' as u16 {
+        return -1;
     }
+    (1..length)
+        .try_fold(0, |value, i| advance(value, &[read(i)], limit))
+        .map_or(-1, |value| value as i32)
+}
+
+#[cfg(target_arch = "wasm32")]
+#[no_mangle]
+pub extern "C" fn match_index(length: usize, limit: usize) -> i32 {
+    candidate(length, limit, |i| unsafe { choice_unit(i) as u16 })
 }
 
 fn decide(
@@ -174,10 +183,27 @@ mod tests {
     fn bounds() {
         assert_eq!(history_start(604_800_000.), 0.);
         assert!(can_retry(3) && !can_retry(4));
-        for i in [f64::NAN, f64::INFINITY, -1., 0.5, 250., 4294967296.] {
-            assert_eq!(match_index(i, 250), -1);
+        let choose = |s: &str| {
+            let units: Vec<_> = s.encode_utf16().collect();
+            candidate(units.len(), 250, |i| units[i])
+        };
+        for value in [
+            "i",
+            "i-1",
+            "i0.5",
+            "i250",
+            "i4294967296",
+            "i1\n",
+            "i０",
+            "I0",
+            "iNaN",
+            "iInfinity",
+        ] {
+            assert_eq!(choose(value), -1);
         }
-        assert_eq!(match_index(249., 250), 249);
+        assert_eq!(choose("i000249"), 249);
+        assert_eq!(candidate(100_000, 1, |i| if i == 0 { 105 } else { 48 }), 0);
+        assert_eq!(candidate(100_000, 1, |i| [105, 49][i]), -1);
     }
 }
 

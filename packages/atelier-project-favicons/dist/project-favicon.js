@@ -551,13 +551,16 @@ function createProjectFaviconService(host) {
         const timer = setInterval(tick, SWEEP_INTERVAL_MS);
         first.unref?.();
         timer.unref?.();
-        stopLoop = () => {
+        const stop = () => {
+            if (stopLoop !== stop)
+                return;
             stopLoop = undefined;
             autoRefreshEnabled = false;
             clearTimeout(first);
             clearInterval(timer);
         };
-        return stopLoop;
+        stopLoop = stop;
+        return stop;
     }
     return {
         resolveProjectFavicon, refreshProjectFavicons, scheduleProjectFaviconRefresh, startProjectFaviconLoop,
