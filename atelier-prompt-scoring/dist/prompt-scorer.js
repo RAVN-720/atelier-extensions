@@ -523,28 +523,20 @@ function instructionWriteReason(path, input) {
     const has = (field) => Object.hasOwn(input, field);
     return rules.instruction(pathIndex, has('goal'), has('role'), has('description'), has('instructions')) ? 'instructions_changed' : null;
 }
+// Intern in encounter order. Never retain corpus strings in a shared kernel.
+function intern(ids, value) {
+    const id = ids.get(value);
+    if (id !== undefined)
+        return id;
+    ids.set(value, ids.size);
+    return ids.size - 1;
+}
+function scratch(guest, size) {
+    const ptr = guest.reserve(size);
+    return new Uint32Array(guest.memory.buffer, ptr, size);
+}
 /** Pairs worth asking about: units one run receives together that share key terms or near-identical wording. */
 function candidatePairs(units, limit = exports.PROMPT_SCORE_LIMITS.maxPairs, together = prompt_corpus_1.sameRun) {
-    // One numeric id per distinct token. Preserve term encounter order so
-    // floating-point additions match the original document-frequency pass.
-    const words = new Map(), grams = new Map(), layers = new Map();
-    const id = (map, value) => {
-        if (!map.has(value))
-            map.set(value, map.size);
-        return map.get(value);
-    };
-    const rows = [0];
-    for (const unit of units) {
-        const tokens = terms(unit.text), triples = shingles(unit.text);
-        rows.push(id(layers, unit.layer), Number(unit.placement === 'doc'), tokens.size, triples.size);
-        for (const token of tokens)
-            rows.push(id(words, token));
-        for (const triple of triples)
-            rows.push(id(grams, triple));
-    }
-    rows[0] = words.size;
-    if (rows.length > 0x1fffffff)
-        throw new RangeError('Prompt corpus exceeds Wasm address space');
     // The ranking instance and bounded tie-break cache belong to this pass.
     // A nested call or thrown predicate cannot leak state into the next pass.
     const cache = new Map();
@@ -560,8 +552,19 @@ function candidatePairs(units, limit = exports.PROMPT_SCORE_LIMITS.maxPairs, tog
         return value;
     };
     const guest = kernel((i, j) => together(units[i], units[j]), (a, b, c, d) => key(a, b).localeCompare(key(c, d)));
-    const ptr = guest.reserve(rows.length);
-    new Uint32Array(guest.memory.buffer, ptr, rows.length).set(rows);
+    // One borrowed row, copied into the ranking index before the next reserve.
+    const words = new Map(), grams = new Map(), layers = new Map();
+    for (const unit of units) {
+        const tokens = terms(unit.text), triples = shingles(unit.text);
+        const row = scratch(guest, tokens.size + triples.size);
+        let i = 0;
+        for (const token of tokens)
+            row[i++] = intern(words, token);
+        for (const triple of triples)
+            row[i++] = intern(grams, triple);
+        if (!guest.candidate_row(intern(layers, unit.layer), unit.placement === 'doc', tokens.size))
+            throw new RangeError('Prompt corpus exceeds Wasm address space');
+    }
     const cap = limit < 0 ? 0xffffffff : Math.min(limit, 0xffffffff);
     const n = guest.evaluate(cap, exports.PROMPT_SCORE_LIMITS.sharedTerms, exports.PROMPT_SCORE_LIMITS.duplicateJaccard);
     if (n < 0)
@@ -582,11 +585,6 @@ function exactDuplicates(units, blocks) {
     const findings = [];
     const guest = kernel(() => false, () => 0);
     const texts = new Map(), sources = new Map(), layers = new Map();
-    const intern = (map, key) => {
-        if (!map.has(key))
-            map.set(key, map.size);
-        return map.get(key);
-    };
     for (const [i, unit] of units.entries()) {
         const labels = new Set((unit.rules ?? [unit]).map(rule => intern(texts, rule.text)));
         for (const [j, id] of unit.blocks.entries()) {
@@ -746,55 +744,30 @@ async function ask(questions, input, tokens) {
 // First-use block order gives the same hash order as expanding every run.
 // The guest gets each block's units once, then the much shorter run lists.
 function membership(corpus, key, kind) {
-    const blocks = new Map();
-    let length = 0;
+    const blocks = new Map(), indices = new Map();
+    const guest = kernel(() => false, () => 0);
     for (const bundle of corpus.bundles) {
         if (kind !== undefined && bundle.kind !== kind)
             continue;
-        length += 1 + bundle.blocks.length;
+        const row = scratch(guest, bundle.blocks.length);
+        let i = 0;
         for (const id of bundle.blocks)
-            if (!blocks.has(id))
-                blocks.set(id, { slot: blocks.size, members: [] });
+            row[i++] = intern(blocks, id);
+        if (!guest.bundle_run())
+            throw new Error('Invalid scorer bundle');
     }
-    for (let index = 0; index < corpus.units.length; index++) {
-        const unit = corpus.units[index];
+    for (const [i, unit] of corpus.units.entries()) {
         if (unit.placement === 'doc')
             continue;
         for (const id of unit.blocks) {
-            const block = blocks.get(id);
-            if (block) {
-                block.members.push(key(unit, index));
-                length++;
-            }
+            const slot = blocks.get(id);
+            if (slot !== undefined)
+                guest.bundle_member(slot, intern(indices, key(unit, i)));
         }
     }
-    const indices = new Map(), hashes = [];
-    const guest = kernel(() => false, () => 0);
-    const ptr = guest.reserve(length + blocks.size);
-    const input = new Uint32Array(guest.memory.buffer, ptr, length + blocks.size);
-    let pos = 0;
-    for (const { members } of blocks.values()) {
-        input[pos++] = members.length;
-        for (const hash of members) {
-            let id = indices.get(hash);
-            if (id === undefined) {
-                id = hashes.length;
-                indices.set(hash, id);
-                hashes.push(hash);
-            }
-            input[pos++] = id;
-        }
-    }
-    for (const bundle of corpus.bundles) {
-        if (kind !== undefined && bundle.kind !== kind)
-            continue;
-        input[pos++] = bundle.blocks.length;
-        for (const id of bundle.blocks)
-            input[pos++] = blocks.get(id).slot;
-    }
-    if (!guest.index_bundles(hashes.length, blocks.size))
+    if (!guest.index_bundles(indices.size))
         throw new Error('Invalid scorer bundle index');
-    return { guest, indices, hashes };
+    return { guest, indices, hashes: [...indices.keys()] };
 }
 /** Calibration preserves corpus order and counts distinct input rows, even with equal hashes. */
 function largestBundleUnits(live, kind) {
@@ -809,16 +782,21 @@ function bundleIndex(corpus) {
         const i = indices.get(a), j = indices.get(b);
         return i !== undefined && j !== undefined && !!guest.co_bundled(i, j);
     }
+    // IDs arrive in corpus order, but cache keys have always followed block order.
+    function* keys() {
+        for (let i = 0; i < hashes.length; i++)
+            yield hashes[guest.bundle_id(i)];
+    }
     // Consume one borrowed row synchronously before the next neighbors call.
     function* entries() {
-        for (let i = 0; i < hashes.length; i++) {
-            const count = guest.neighbors(i);
+        for (let k = 0; k < hashes.length; k++) {
+            const i = guest.bundle_id(k), count = guest.neighbors(i);
             const row = new Uint32Array(guest.memory.buffer, guest.neighbor_ids(), count);
             yield [hashes[i], (function* () { for (const id of row)
                     yield hashes[id]; })()];
         }
     }
-    return { keys: () => hashes.values(), has, entries };
+    return { keys, has, entries };
 }
 /** Compatibility snapshot for callers that need a materialized map. */
 function bundleMates(corpus) {
@@ -1296,19 +1274,13 @@ function withRetention(check) {
 }
 function aligned(guest, old, current) {
     const ids = new Map();
-    function id(value) {
-        if (!ids.has(value))
-            ids.set(value, ids.size);
-        return ids.get(value);
-    }
     for (const rows of [old, current])
         for (const row of rows) {
-            const p = guest.reserve(row.terms.size);
-            const slots = new Uint32Array(guest.memory.buffer, p, row.terms.size);
+            const slots = scratch(guest, row.terms.size);
             let i = 0;
             for (const term of row.terms)
-                slots[i++] = id(term);
-            guest.retention_statement(rows === old, id(row.key), row.block);
+                slots[i++] = intern(ids, term);
+            guest.retention_statement(rows === old, intern(ids, row.key), row.block);
         }
     // One primary requirement followed by joint checks for shared edges.
     // Consume the offsets before advancing, and stop at the first failed match.
