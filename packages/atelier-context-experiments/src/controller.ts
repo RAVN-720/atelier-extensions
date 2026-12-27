@@ -7,7 +7,11 @@ import { createVerdict } from './verdict'
  * `STAGE_OUTPUTS_WINDOW_ON_FILE`) or a switch file. */
 export type SeedExperiment = Omit<ExperimentEnqueueInput, 'switch'> & { switch: string[]; startedAt?: number }
 
-export interface ControllerOptions { profile(): Readonly<Record<string, unknown>> }
+export interface ControllerOptions {
+  profile(): Readonly<Record<string, unknown>>
+  stops?: Set<() => void>
+}
+const noStop = () => {}
 const NO_PROFILE: ControllerOptions = { profile: () => ({}) }
 export function createController(host: ContextExperimentHost, options: ControllerOptions = NO_PROFILE) {
 const { listContextExperiments, enqueueContextExperiment, registerContextExperiment, save, record, revert, applySwitch, switchState, overlaps, defaultDeps, startQueuedExperiment, recoverExperimentSwitches } = host
@@ -194,7 +198,7 @@ async function runSweep(db: Database.Database, now: number, deps: ExperimentDeps
 let started = false
 /** Daemon only: hourly, single-flight, unref'd. */
 function startContextExperiments(getDb: () => Database.Database): () => void {
-  if (started) return () => {}
+  if (started || !host.active()) return noStop
   started = true
   let stopped = false, busy = false, timer: ReturnType<typeof setTimeout> | undefined
   const loop = async () => {
@@ -208,7 +212,16 @@ function startContextExperiments(getDb: () => Database.Database): () => void {
     }
   }
   timer = setTimeout(() => void loop(), EXPERIMENT_TIMING.firstSweepMs); timer.unref()
-  return () => { stopped = true; sweepEpoch++; clearTimeout(timer); started = false }
+  const stop = () => {
+    if (stopped) return
+    stopped = true
+    sweepEpoch++
+    clearTimeout(timer)
+    options.stops?.delete(stop)
+    started = false
+  }
+  options.stops?.add(stop)
+  return stop
 }
 
 return { baselineFor, experimentInterim, seedContextExperiments, sweepContextExperiments, startContextExperiments }

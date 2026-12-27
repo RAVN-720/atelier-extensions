@@ -254,6 +254,8 @@ function createVerdict(host) {
 }
 
 // src/controller.ts
+var noStop = () => {
+};
 var NO_PROFILE = { profile: () => ({}) };
 function createController(host, options = NO_PROFILE) {
   const { listContextExperiments, enqueueContextExperiment, registerContextExperiment, save, record, revert, applySwitch, switchState, overlaps, defaultDeps, startQueuedExperiment, recoverExperimentSwitches } = host;
@@ -436,8 +438,7 @@ ${reason}
   }
   let started = false;
   function startContextExperiments(getDb) {
-    if (started) return () => {
-    };
+    if (started || !host.active()) return noStop;
     started = true;
     let stopped = false, busy = false, timer;
     const loop = async () => {
@@ -457,12 +458,16 @@ ${reason}
     };
     timer = setTimeout(() => void loop(), EXPERIMENT_TIMING.firstSweepMs);
     timer.unref();
-    return () => {
+    const stop = () => {
+      if (stopped) return;
       stopped = true;
       sweepEpoch++;
       clearTimeout(timer);
+      options.stops?.delete(stop);
       started = false;
     };
+    options.stops?.add(stop);
+    return stop;
   }
   return { baselineFor, experimentInterim, seedContextExperiments, sweepContextExperiments, startContextExperiments };
 }
@@ -476,18 +481,7 @@ function activate(context) {
     controller(host) {
       let controller = controllers.get(host);
       if (!controller) {
-        controller = createController({ ...host, active: () => !disposed && host.active() }, { profile: () => context.profile?.() ?? {} });
-        const start = controller.startContextExperiments;
-        controller.startContextExperiments = (getDb) => {
-          if (disposed) return () => {
-          };
-          const stop = start(getDb);
-          stops.add(stop);
-          return () => {
-            stops.delete(stop);
-            stop();
-          };
-        };
+        controller = createController({ ...host, active: () => !disposed }, { profile: () => context.profile?.() ?? {}, stops });
         controllers.set(host, controller);
       }
       return controller;
