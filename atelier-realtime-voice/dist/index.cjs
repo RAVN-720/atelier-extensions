@@ -27,7 +27,7 @@ module.exports = __toCommonJS(index_exports);
 var import_node_string_decoder = require("node:string_decoder");
 
 // src/protocol-wasm.json
-var wasm = "AGFzbQEAAAABIAVgA39/fwF/YAV/f39/fwF/YAABf2ABfwF/YAJ/fwF/AwgHAAEAAgADBAQFAXABAQEFAwEAAQdtCAZtZW1vcnkCAA1hcHBlbmRfcmVzdWx0AAAIZGlzcGF0Y2gAAQVldmVudAACD3JwY19kZWFkbGluZV9tcwADD3RyYW5zY3JpcHRfc2xvdAAEBXVzYWdlAAURdm9pY2VfaW5zdHJ1Y3Rpb24ABgqBBgcOACACQQIgARtBACAAGwtXAQF/IAIgAUEBcyIBciIFIAMgBCABcnEiAnIiAUECciABIAIbIAEgAEEFRhshAQJAIABBf2pBAUsNACABQRRBBCAAQQFGG3IiAEEIciAAIAUbIQELIAELSwEBf0EAIQMCQAJAAkACQAJAIABBf2oOBAAAAQIECyAADwsgAQ0BIAINAQwCCyABDQAgAkUNAQsgAEEBdCABQQFzckF9aiEDCyADCwYAQaCcAQsTAEEAQQFBAkEDIAIbIAEbIAAbC6EEAQR/AkACQAJAIABBA3FFDQBBACEBQQEhAgwBCwJAIABBDHFFDQBBAiECQQIhAQwBCwJAIABBMHFFDQBBBCEBQQMhAgwBC0EAIQFBACECDAELIAAgAXZBA3FBAkYhAQsCQAJAAkAgAEHAAXFFDQBBBiEDQYABIQQMAQsCQCAAQYAGcUUNAEEIIQNBoAEhBAwBCyAAQYAYcUUNAUEKIQNBwAEhBAsgBCACciECIAEgACADdkEDcUECRnIhAQsCQAJAAkAgAEGA4ABxRQ0AQQwhA0GAOCEEDAELAkAgAEGAgANxRQ0AQQ4hA0GAwAAhBAwBCyAAQYCADHFFDQFBECEDQYDIACEECyAAIAN2QQNxQQJHDQAgBCACciECCwJAAkACQCAAQYCAMHFFDQBBEiEDQYCAFCEEDAELIABBgIDAAXFFDQFBFCEDQYCAFiEECyAAIAN2QQNxQQJHDQAgBCACciECC0GAgIAGIQQCQAJAAkAgAEGAgIAGcUUNAEEWIQMMAQsgAEGAgIAYcUUNAUEYIQNBgIDABiEECyAAIAN2QQNxQQJHDQAgBCACciECCwJAAkACQCAAQYCAgOAAcUUNAEEaIQNBgICA4AEhBAwBCwJAIABBgICAgANxRQ0AQRwhA0GAgIDwASEEDAELIABBgICAgARJDQFBHiEDQYCAgIACIQQLIAAgA3ZBA3FBAkcNACAEIAJyIQILIAJBACABGwsOAEEAQQFBAiABGyAAGws=";
+var wasm = "AGFzbQEAAAABIQVgA39/fwF/YAZ/f39/f38Bf2AAAX9gAX8Bf2ACf38BfwMIBwABAAIAAwQEBQFwAQEBBQMBAAEGFgN/AUGAgAQLfwBBgIAEC38AQYCABAsHiAEKBm1lbW9yeQIADWFwcGVuZF9yZXN1bHQAAAhkaXNwYXRjaAABBWV2ZW50AAIPcnBjX2RlYWRsaW5lX21zAAMPdHJhbnNjcmlwdF9zbG90AAQFdXNhZ2UABRF2b2ljZV9pbnN0cnVjdGlvbgAGCl9fZGF0YV9lbmQDAQtfX2hlYXBfYmFzZQMCCtIHBw4AIAJBAiABG0EAIAAbC6cCAQR/IAQgAUEBc3IhBgJAAkACQAJAAkAgA0UNACAGIAUgAkEBcyIHcXEhCCAAQX9qQQJPDQJBwABBACAGGyEFQQEhCSAGIAdxIgcNA0EUQRRBBCAHGyAAQQFGGyAFciEFDAELQQAhCUEAIQhBACEFIABBf2pBAUsNA0EUQQQgAEEBRhshBUEAIQgLIAVBCHIgBSAGGyAFIAIbIQVBASEJDAILQQAhCUHAAEEAIAQbIgUgBUHAACAHGyABGyEFDAELIAVBNHIhBQsgBUECciAFIAgbIAUgAEEFRhshBQJAAkACQCABRQ0AAkACQCAEDQAgCA0CDAELIAIgCHINAQsgAyAJckEBRw0CIAVBIHFFDQIMAQsgAyAJckUNAQsgBUEBciEFCyAFC0sBAX9BACEDAkACQAJAAkACQCAAQX9qDgQAAAECBAsgAA8LIAENASACDQEMAgsgAQ0AIAJFDQELIABBAXQgAUEBc3JBfWohAwsgAwsGAEGgnAELEwBBAEEBQQJBAyACGyABGyAAGwuhBAEEfwJAAkACQCAAQQNxRQ0AQQAhAUEBIQIMAQsCQCAAQQxxRQ0AQQIhAkECIQEMAQsCQCAAQTBxRQ0AQQQhAUEDIQIMAQtBACEBQQAhAgwBCyAAIAF2QQNxQQJGIQELAkACQAJAIABBwAFxRQ0AQQYhA0GAASEEDAELAkAgAEGABnFFDQBBCCEDQaABIQQMAQsgAEGAGHFFDQFBCiEDQcABIQQLIAQgAnIhAiABIAAgA3ZBA3FBAkZyIQELAkACQAJAIABBgOAAcUUNAEEMIQNBgDghBAwBCwJAIABBgIADcUUNAEEOIQNBgMAAIQQMAQsgAEGAgAxxRQ0BQRAhA0GAyAAhBAsgACADdkEDcUECRw0AIAQgAnIhAgsCQAJAAkAgAEGAgDBxRQ0AQRIhA0GAgBQhBAwBCyAAQYCAwAFxRQ0BQRQhA0GAgBYhBAsgACADdkEDcUECRw0AIAQgAnIhAgtBgICABiEEAkACQAJAIABBgICABnFFDQBBFiEDDAELIABBgICAGHFFDQFBGCEDQYCAwAYhBAsgACADdkEDcUECRw0AIAQgAnIhAgsCQAJAAkAgAEGAgIDgAHFFDQBBGiEDQYCAgOABIQQMAQsCQCAAQYCAgIADcUUNAEEcIQNBgICA8AEhBAwBCyAAQYCAgIAESQ0BQR4hA0GAgICAAiEECyAAIAN2QQNxQQJHDQAgBCACciECCyACQQAgARsLDgBBAEEBQQIgARsgABsL";
 
 // src/voice.ts
 var protocol = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, "base64"))).exports;
@@ -37,6 +37,8 @@ var ANSWER = 2;
 var TERMINAL = 4;
 var CLEAR_ACTIVE = 8;
 var FAILED = 16;
+var CANCEL_START = 32;
+var COUNT_CURRENT = 64;
 var deadline = protocol.rpc_deadline_ms();
 function ignoreLateError() {
 }
@@ -130,6 +132,24 @@ function createVoiceBridge(host, emit) {
     }
   }
   let sdpWaiter = null;
+  function waitForAnswer() {
+    const { promise, resolve, reject } = Promise.withResolvers();
+    const timer = setTimeout(() => fail(new Error("timed out waiting for SDP answer")), deadline);
+    function detach() {
+      clearTimeout(timer);
+      if (sdpWaiter === waiter) sdpWaiter = null;
+    }
+    function fail(error) {
+      detach();
+      reject(error);
+    }
+    void promise.catch(() => void 0);
+    const waiter = { promise, fail, detach, answer(sdp) {
+      detach();
+      resolve(sdp);
+    } };
+    return waiter;
+  }
   function resetServer(message = "voice server exited") {
     if (activeThreadId) {
       try {
@@ -147,11 +167,7 @@ function createVoiceBridge(host, emit) {
     partials.clear();
     for (const resolve of pending.values()) resolve({ error: { message } });
     pending.clear();
-    if (sdpWaiter) {
-      if (sdpWaiter.timer) clearTimeout(sdpWaiter.timer);
-      sdpWaiter.reject(new Error(message));
-      sdpWaiter = null;
-    }
+    sdpWaiter?.fail(new Error(message));
   }
   function assertCurrentServer(proc, requireEnabled = true) {
     if (!proc || child !== proc) throw new Error("voice server not running");
@@ -244,46 +260,30 @@ function createVoiceBridge(host, emit) {
           const method = msg.method || "";
           if (typeof method !== "string" || !method.startsWith("thread/realtime/")) continue;
           const id = msg.params?.threadId;
-          const route = protocol.dispatch(methods.indexOf(method) + 1, !!id, id === activeThreadId, !!sdpWaiter, id === sdpWaiter?.threadId);
-          if (route & ANSWER) sdpWaiter.resolve(String(msg.params?.sdp || ""));
-          const terminal = (route & TERMINAL) !== 0;
-          const threadForUsage = msg.params?.threadId ?? activeThreadId;
-          if (terminal) {
-            if (threadForUsage) {
-              try {
-                finishVoiceSession({
-                  threadId: threadForUsage,
-                  status: route & FAILED ? "failed" : "ended"
-                });
-              } catch {
-              }
-            }
-            if (route & CLEAR_ACTIVE) {
-              activeThreadId = null;
+          const route = protocol.dispatch(methods.indexOf(method) + 1, !!id, !!activeThreadId, !!meter, id === meter?.threadId, !!sdpWaiter);
+          if (route & ANSWER) sdpWaiter.answer(String(msg.params?.sdp || ""));
+          const threadId = route & COUNT_CURRENT ? meter.threadId : id;
+          if (route & CANCEL_START) sdpWaiter?.fail(new Error("voice session closed"));
+          if (threadId && route & TERMINAL) {
+            try {
+              finishVoiceSession({ threadId, status: route & FAILED ? "failed" : "ended" });
+            } catch {
             }
           }
-          if (threadForUsage) {
+          if (route & CLEAR_ACTIVE) activeThreadId = null;
+          if (threadId) {
             const usage = extractRealtimeUsage(msg.params);
             if (usage) {
-              const counter = meter?.threadId === threadForUsage ? ++meter.count : null;
+              const counter = route & COUNT_CURRENT ? ++meter.count : null;
               const eventId = usage.eventId ?? (counter === null ? `evt-late-${++lateEvents}` : `evt-${counter}`);
               try {
-                recordRealtimeUsageEvent({
-                  threadId: threadForUsage,
-                  eventId,
-                  inputTokens: usage.inputTokens,
-                  outputTokens: usage.outputTokens,
-                  cachedInputTokens: usage.cachedInputTokens,
-                  audioInputTokens: usage.audioInputTokens,
-                  audioOutputTokens: usage.audioOutputTokens,
-                  reasoningTokens: usage.reasoningTokens
-                });
+                recordRealtimeUsageEvent({ threadId, ...usage, eventId });
               } catch {
               }
             }
+            if (route & TERMINAL) releaseThread(threadId);
           }
-          if (terminal && threadForUsage) releaseThread(threadForUsage);
-          if (route & CLIENT && (meter || terminal)) {
+          if (route & CLIENT) {
             const event = normalizeVoiceEvent(method, msg.params ?? {}, partials);
             if (event) emit(event);
           }
@@ -372,63 +372,34 @@ function createVoiceBridge(host, emit) {
     const threadId = thread.result?.thread?.id;
     if (!threadId) throw new Error("voice thread/start failed");
     partials.clear();
-    meter = { threadId, count: 0 };
+    const session = { threadId, count: 0 };
+    meter = session;
     try {
       startVoiceSession({ threadId, runtime: "codex-realtime", label: request.input.label ?? null });
     } catch {
     }
-    let pendingThreadId = threadId;
-    const waiter = { threadId, resolve: () => void 0, reject: () => void 0, timer: null };
+    const waiter = waitForAnswer();
+    sdpWaiter = waiter;
     try {
-      const answerPromise = new Promise((resolve, reject) => {
-        waiter.resolve = (sdp) => {
-          if (waiter.timer) {
-            clearTimeout(waiter.timer);
-            waiter.timer = null;
-          }
-          if (sdpWaiter === waiter) sdpWaiter = null;
-          resolve(sdp);
-        };
-        waiter.reject = (err) => {
-          if (waiter.timer) {
-            clearTimeout(waiter.timer);
-            waiter.timer = null;
-          }
-          if (sdpWaiter === waiter) sdpWaiter = null;
-          reject(err);
-        };
-        sdpWaiter = waiter;
-        waiter.timer = setTimeout(() => {
-          waiter.timer = null;
-          if (sdpWaiter === waiter) sdpWaiter = null;
-          reject(new Error("timed out waiting for SDP answer"));
-        }, deadline);
-      });
-      void answerPromise.catch(() => void 0);
       const submitted = submitStart(proc, threadId, request.input);
       request.input = void 0;
       const started = await submitted;
       if (started.error) throw new Error(started.error.message || "realtime start failed");
-      const answer = await answerPromise;
+      const answer = await waiter.promise;
       assertCurrentServer(proc);
+      if (meter !== session) throw new Error("voice session closed");
       activeThreadId = threadId;
-      pendingThreadId = null;
       return { answer, threadId };
     } catch (err) {
-      if (waiter.timer) {
-        clearTimeout(waiter.timer);
-        waiter.timer = null;
-      }
-      if (sdpWaiter === waiter) sdpWaiter = null;
-      if (pendingThreadId) {
+      waiter.detach();
+      if (meter === session || proc !== child) {
         try {
-          finishVoiceSession({ threadId: pendingThreadId, status: "failed" });
+          finishVoiceSession({ threadId, status: "failed" });
         } catch {
         }
-        releaseThread(pendingThreadId);
-        call("thread/stop", { threadId: pendingThreadId }, proc).catch(() => void 0);
-        pendingThreadId = null;
       }
+      if (meter === session) releaseThread(threadId);
+      call("thread/stop", { threadId }, proc).catch(() => void 0);
       throw err;
     }
   }
