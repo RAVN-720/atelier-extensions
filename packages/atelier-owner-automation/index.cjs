@@ -31,13 +31,14 @@ var import_node_fs = require("node:fs");
 var import_node_path = require("node:path");
 
 // src/wake-wasm.json
-var wasm = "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IgcgByAAIAAgAGIbIgAgByAAZBsgASACGzkDgKSEgABBAEEAQQIgBiAETxsgAxsgAiAFIARJcXILFgBBAkEBIAIgA2YbQQAgARtBACAAGwsLAEEAKAKQpISAAAsFAEGzBgsIAEGynYSAAAsVAEEAKwPwo4SAAEQAAAAAAADwP6ALCwBBACgClKSEgAALCwBBAC0AiKSEgAALC5UkAgBBgIAEC+UjCQAAAP4BAAAEAAAAlgAAAMgAAAAoAAAACAAAAFAAAAAKAAAAbW9uaXRvckxpdmUAU0VMRUNUIHQuY29udmVyc2F0aW9uX2lkIEFTIGNvbnZlcnNhdGlvbklkIEZST00gY2hhdF90dXJucyB0IEpPSU4gY29udmVyc2F0aW9ucyBjIE9OIGMuaWQ9dC5jb252ZXJzYXRpb25faWQgQU5EIGMucmFpbF90dXJuX2lkPXQuaWQgV0hFUkUgdC5pZD0/IEFORCB0LmNvbXBsZXRlZF9hdCBJUyBOVUxMIEFORCB0LmludGVycnVwdGVkX2F0IElTIE5VTEwgQU5EIChFWElTVFMgKFNFTEVDVCAxIEZST00gb3duZXJfY2hhdHMgV0hFUkUgb3duZXJfaWQ9J2F0ZWxpZXInIEFORCB0LmNvbnZlcnNhdGlvbl9pZD1vd25lcl9jaGF0cy5jb252ZXJzYXRpb25faWQpIE9SIEVYSVNUUyAoU0VMRUNUIDEgRlJPTSBvd25lcl9ydW5zIFdIRVJFIG93bmVyX2lkPSdhdGVsaWVyJyBBTkQgdC5jb252ZXJzYXRpb25faWQ9b3duZXJfcnVucy5jb252ZXJzYXRpb25faWQpKQBtb25pdG9yQ291bnQAU0VMRUNUIGNvdW50KCopIEFTIG4gRlJPTSAoU0VMRUNUIDEgRlJPTSBvd25lcl9tb25pdG9ycyBXSEVSRSBvd25lcl9pZD0nYXRlbGllcicgQU5EIHN0YXR1cz0nYWN0aXZlJyBMSU1JVCA/KSBBUyBhY3RpdmVfbW9uaXRvcnMAbW9uaXRvclRhc2sAU0VMRUNUIHdvcmtmbG93X2lkIEFTIHdvcmtmbG93SWQgRlJPTSB0YXNrcyBXSEVSRSBpZD0/AG1vbml0b3JOb2RlAFNFTEVDVCAxIEZST00gd29ya2Zsb3dfbm9kZXMgV0hFUkUgaWQ9PyBBTkQgd29ya2Zsb3dfaWQ9PwBtb25pdG9yQ3JlYXRlAElOU0VSVCBJTlRPIG93bmVyX21vbml0b3JzIChpZCwgb3duZXJfaWQsIHJlcXVlc3RfaWQsIHN0YXR1cywgY29udmVyc2F0aW9uX2lkLCBzb3VyY2VfdHVybl9pZCwgZGVsaXZlcnksIG5vdGUsIHRhcmdldCwgY3Vyc29yLCBmaXJlZCwgY3JlYXRlZF9hdCwgdXBkYXRlZF9hdCkgVkFMVUVTICg/LCAnYXRlbGllcicsID8sICdhY3RpdmUnLCA/LCA/LCA/LCA/LCA/LCA/LCAwLCA/LCA/KQBtb25pdG9yRmllbGRzAHsidGFzayI6WyJ0YXNrSWQiLCJzdGF0ZXMiLCJzdGFnZU5vZGVJZCIsInJlcGVhdCJdLCJzY3JpcHQiOlsiY29tbWFuZCIsImN3ZCIsInRpbWVvdXRNaW51dGVzIiwib24iXSwiY3JlYXRlIjpbInJlcXVlc3RJZCIsInNvdXJjZVR1cm5JZCIsIm5vdGUiLCJkZWxpdmVyeSIsInRhc2siLCJzY3JpcHQiXSwic3RhdGVzIjpbImRvbmUiLCJjYW5jZWxlZCIsImZhaWxlZCIsIndhaXRpbmciLCJhY3RpdmUiLCJtaXNzaW5nIl0sIm9uIjpbImV4aXQiLCJzdWNjZXNzIiwiZmFpbHVyZSJdLCJkZWxpdmVyeSI6WyJzYW1lX3Nlc3Npb24iLCJuZXdfc2Vzc2lvbiJdLCJlcnJvcnMiOlsiIiwiZGVsaXZlcnkgbXVzdCBiZSBzYW1lX3Nlc3Npb24gb3IgbmV3X3Nlc3Npb24iLCJHaXZlIGV4YWN0bHkgb25lIG9mIHRhc2sgb3Igc2NyaXB0IiwidGFzayBuZWVkcyBzdGF0ZXMsIHN0YWdlTm9kZUlkIG9yIGJvdGgiLCJ0YXNrLnJlcGVhdCBtdXN0IGJlIGEgYm9vbGVhbiIsInNjcmlwdC5vbiBtdXN0IGJlIGV4aXQsIHN1Y2Nlc3Mgb3IgZmFpbHVyZSJdfQBtaXNzaW5nAFNFTEVDVCBpZCwgbmFtZSBGUk9NIHByb2plY3RzIHAgV0hFUkUga2luZD0nc3RhbmRhcmQnIEFORCBzdGF0dXM9J2FjdGl2ZScgQU5EIE5PVCBFWElTVFMgKFNFTEVDVCAxIEZST00gcHJvamVjdF9vd25lcnMgcG8gV0hFUkUgcG8ucHJvamVjdF9pZD1wLmlkKSBPUkRFUiBCWSBzb3J0X29yZGVyLCBjcmVhdGVkX2F0LCBpZABsaW5rAElOU0VSVCBJTlRPIHByb2plY3Rfb3duZXJzIChwcm9qZWN0X2lkLCBvd25lcl9pZCwgY3JlYXRlZF9hdCkgVkFMVUVTICg/LCA/LCA/KQBleGlzdGluZwBTRUxFQ1QgMSBGUk9NIG93bmVycyBXSEVSRSBoYW5kbGU9PwBjYW5kaWRhdGVzAFNFTEVDVCBpZCBGUk9NIHByb2plY3RzIFdIRVJFIG5hbWU9PyBPUkRFUiBCWSAoaWQ9PykgREVTQyBMSU1JVCAyAHBlbmRpbmcAU0VMRUNUIDEgRlJPTSBlZmZpY2llbmN5X21ldGEgV0hFUkUga2V5PSdkaXNwYXRjaF9wcm9qZWN0X2NsZWFyZWQnAGNsZWFyAFVQREFURSBvd25lcnMgU0VUIHByb2plY3RfaWQ9TlVMTCBXSEVSRSBoYW5kbGU9J2Rpc3BhdGNoJyBBTkQga2luZD0nbG9vcCcAY2xlYXJlZABJTlNFUlQgT1IgSUdOT1JFIElOVE8gZWZmaWNpZW5jeV9tZXRhIChrZXksdmFsdWUpIFZBTFVFUyAoJ2Rpc3BhdGNoX3Byb2plY3RfY2xlYXJlZCcsPykAbWV0cmljcwBTRUxFQ1QgaWQsIHR5cGVvZihsb29wKT0ndGV4dCcgQU5EIGxvb3A9PyBDT0xMQVRFIEJJTkFSWSBBUyBsZWdhY3kgRlJPTSBvd25lcnMgV0hFUkUgaGFuZGxlPSdkaXNwYXRjaCcgQU5EIE5PVCBFWElTVFMgKFNFTEVDVCAxIEZST00gZWZmaWNpZW5jeV9tZXRhIFdIRVJFIGtleT0nZGlzcGF0Y2hfbWV0cmljc192MicpAHBvaW50cwBTRUxFQ1QgaWQsIDAgQVMgbGVnYWN5IEZST00gb3duZXJzIFdIRVJFIGhhbmRsZT0nZGlzcGF0Y2gnIEFORCBOT1QgRVhJU1RTIChTRUxFQ1QgMSBGUk9NIGVmZmljaWVuY3lfbWV0YSBXSEVSRSBrZXk9J2Rpc3BhdGNoX21ldHJpY3NfcG9pbnRzX3YyJykAcmV0aXJlAFVQREFURSBvd25lcl9tZXRyaWNzIFNFVCBzdGF0dXM9J3JldGlyZWQnIFdIRVJFIG93bmVyX2lkPT8gQU5EIGtpbmQ9J2J1aWx0aW4nIEFORCBrZXk9PyBBTkQgc3RhdHVzPSdhY3RpdmUnAHJlcGxhY2UAVVBEQVRFIG93bmVyX21ldHJpY3MgU0VUIHN0YXR1cz0ncmV0aXJlZCcgV0hFUkUgb3duZXJfaWQ9PyBBTkQga2luZD0nYnVpbHRpbicgQU5EIGtleT0/IEFORCBzdGF0dXMgSU4gKCdhY3RpdmUnLCdwcm9wb3NlZCcpAHByZXNlbnQAU0VMRUNUIDEgRlJPTSBvd25lcl9tZXRyaWNzIFdIRVJFIG93bmVyX2lkPT8gQU5EIGtpbmQ9J2J1aWx0aW4nIEFORCBrZXk9PyBBTkQgc3RhdHVzIElOICgnYWN0aXZlJywncHJvcG9zZWQnKQByZXZpc2UAVVBEQVRFIG93bmVycyBTRVQgbG9vcD0/LCB1cGRhdGVkX2F0PT8gV0hFUkUgaWQ9PwByZWNvcmQASU5TRVJUIElOVE8gZWZmaWNpZW5jeV9tZXRhIChrZXksIHZhbHVlKSBWQUxVRVMgKD8sID8pAGxlZ2FjeQBSYWlzZSBkZWxpdmVyZWQgd29yayBwZXIgdW5pdCBvZiBxdW90YSBhY3Jvc3MgQXRlbGllcidzIHdvcmtmbG93cy4gUmVhZCBgZWZmaWNpZW5jeS5yZXBvcnRgIGRhaWx5LiBPd24gcmVwZWF0ZWQgZXhlY3V0aW9uIGVycm9ycyBhbmQgZXh0cmFjdCB2ZXJpZmllZCBzY3JpcHRzLCBzdGFnZSBpbnN0cnVjdGlvbnMgb3Igc2tpbGxzIHVzaW5nIGRvY3Mvd29ya2Zsb3ctZnJpY3Rpb24ubWQgaW4gdGhlIEF0ZWxpZXIgc291cmNlIGNoZWNrb3V0IGFuZCBleGlzdGluZyB3YWtlcy4gWW91IG1heSBjaGFuZ2Ugd29ya2Zsb3cgc3RhZ2Ugbm9kZXMgKHJ1bnRpbWUsIG1vZGVsLCBmYWxsYmFjayBtb2RlbCwgZ29hbCkgd2l0aCBgd29ya2Zsb3cubm9kZVVwZGF0ZWAsIGFuZCB0aGUgdGllciByb3V0aW5nIGRlc2NyaXB0aW9ucyBvZiB0aGUgdGllciB3b3JrZmxvd3Mgd2l0aCBgd29ya2Zsb3cudXBkYXRlYC4gUmVjb3JkIGV2ZXJ5IGNoYW5nZSB3aXRoIGBjaGFuZ2VSZWNvcmQuY3JlYXRlYCAoY2F0ZWdvcnkgJ3dvcmtmbG93JywgZXhwZWN0ZWRFZmZlY3QgbmFtaW5nIHRoZSBtZXRyaWMgeW91IGV4cGVjdCB0byBtb3ZlKSBiZWZvcmUgb3IgcmlnaHQgYWZ0ZXIgbWFraW5nIGl0LiBOZXZlciBlZGl0IG1lYXN1cmVtZW50IGZpbGVzIChNRUFTVVJFTUVOVF9QQVRIUykgb3IgdGhlIHByaWNlIHRhYmxlLiBKdWRnZSBhIGNoYW5nZSBvbmx5IGFmdGVyIGl0cyBjZWxsIGhhcyBhdCBsZWFzdCA1IGRlbGl2ZXJlZCB0YXNrcy4AbW9vZHMAU0VMRUNUIHNvdXJjZSwgc291cmNlX2lkIEFTIHNvdXJjZUlkLCBvY2N1cnJlZF9hdCBBUyBvY2N1cnJlZEF0LCBtb29kLCBjbGFzc2lmaWVkX2F0IEFTIGNsYXNzaWZpZWRBdCBGUk9NIHVzZXJfbWVzc2FnZV9tb29kcyBXSEVSRSBjbGFzc2lmaWVkX2F0Pj8gQU5EIG1vb2QgSU4gKCdhbm5veWVkJywndXBzZXQnKSBPUkRFUiBCWSBjbGFzc2lmaWVkX2F0LCBzb3VyY2UsIHNvdXJjZV9pZABsb25nAFNFTEVDVCAxIEZST00gbWVzc2FnZXMgV0hFUkUgY29udmVyc2F0aW9uX2lkPT8gTElNSVQgMSBPRkZTRVQgPwB0dXJuAFNFTEVDVCBjb21wbGV0ZWRfYXQgRlJPTSBjaGF0X3R1cm5zIFdIRVJFIGNvbnZlcnNhdGlvbl9pZD0/IE9SREVSIEJZIHN0YXJ0ZWRfYXQgREVTQywgcm93aWQgREVTQyBMSU1JVCAxAGF0ZWxpZXIAU0VMRUNUIHRhc2tfaWQgRlJPTSBvd25lcl90YXNrX2xpbmtzIE9SREVSIEJZIGNyZWF0ZWRfYXQgREVTQyBMSU1JVCA/AGxpbmtzAFNFTEVDVCB0YXNrX2lkIEZST00gb3duZXJfbG9vcF90YXNrcyBXSEVSRSBvd25lcl9pZD0/IE9SREVSIEJZIGNyZWF0ZWRfYXQgREVTQyBMSU1JVCA/AGJldABTRUxFQ1QgYm9keSBGUk9NIG93bmVyX2JldHMgV0hFUkUgaWQ9PwByZXZpZXcAU0VMRUNUIDEgRlJPTSBvd25lcl93YWtlX2xvZyB3IExFRlQgSk9JTiBvd25lcl9ydW5zIHIgT04gci5pZD13LnJ1bl9pZCBXSEVSRSB3Lm93bmVyX2lkPT8gQU5EIHcuZGF0ZT0/IEFORCB3LnJlYXNvbj0nZGFpbHlfcmV2aWV3JyBBTkQgKHcucnVuX2lkIElTIE5VTEwgT1Igci5pZCBJUyBOVUxMIE9SIHIuc3RhdHVzPD4nZmFpbGVkJykAAEHoowQLIAAAAAAAAPB/AAAAAAAA8P8AAAAAAADw/wAAAAAAAPD/";
+var wasm = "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dG9ycyBXSEVSRSBvd25lcl9pZD0nYXRlbGllcicgQU5EIHN0YXR1cz0nYWN0aXZlJyBMSU1JVCA/KSBBUyBhY3RpdmVfbW9uaXRvcnMAbW9uaXRvclRhc2sAU0VMRUNUIHdvcmtmbG93X2lkIEFTIHdvcmtmbG93SWQgRlJPTSB0YXNrcyBXSEVSRSBpZD0/AG1vbml0b3JOb2RlAFNFTEVDVCAxIEZST00gd29ya2Zsb3dfbm9kZXMgV0hFUkUgaWQ9PyBBTkQgd29ya2Zsb3dfaWQ9PwBtb25pdG9yQ3JlYXRlAElOU0VSVCBJTlRPIG93bmVyX21vbml0b3JzIChpZCwgb3duZXJfaWQsIHJlcXVlc3RfaWQsIHN0YXR1cywgY29udmVyc2F0aW9uX2lkLCBzb3VyY2VfdHVybl9pZCwgZGVsaXZlcnksIG5vdGUsIHRhcmdldCwgY3Vyc29yLCBmaXJlZCwgY3JlYXRlZF9hdCwgdXBkYXRlZF9hdCkgVkFMVUVTICg/LCAnYXRlbGllcicsID8sICdhY3RpdmUnLCA/LCA/LCA/LCA/LCA/LCA/LCAwLCA/LCA/KQBtb25pdG9yRmllbGRzAHsidGFzayI6WyJ0YXNrSWQiLCJzdGF0ZXMiLCJzdGFnZU5vZGVJZCIsInJlcGVhdCJdLCJzY3JpcHQiOlsiY29tbWFuZCIsImN3ZCIsInRpbWVvdXRNaW51dGVzIiwib24iXSwiY3JlYXRlIjpbInJlcXVlc3RJZCIsInNvdXJjZVR1cm5JZCIsIm5vdGUiLCJkZWxpdmVyeSIsInRhc2siLCJzY3JpcHQiXSwic3RhdGVzIjpbImRvbmUiLCJjYW5jZWxlZCIsImZhaWxlZCIsIndhaXRpbmciLCJhY3RpdmUiLCJtaXNzaW5nIl0sIm9uIjpbImV4aXQiLCJzdWNjZXNzIiwiZmFpbHVyZSJdLCJkZWxpdmVyeSI6WyJzYW1lX3Nlc3Npb24iLCJuZXdfc2Vzc2lvbiJdLCJlcnJvcnMiOlsiIiwiZGVsaXZlcnkgbXVzdCBiZSBzYW1lX3Nlc3Npb24gb3IgbmV3X3Nlc3Npb24iLCJHaXZlIGV4YWN0bHkgb25lIG9mIHRhc2sgb3Igc2NyaXB0IiwidGFzayBuZWVkcyBzdGF0ZXMsIHN0YWdlTm9kZUlkIG9yIGJvdGgiLCJ0YXNrLnJlcGVhdCBtdXN0IGJlIGEgYm9vbGVhbiIsInNjcmlwdC5vbiBtdXN0IGJlIGV4aXQsIHN1Y2Nlc3Mgb3IgZmFpbHVyZSJdfQBtaXNzaW5nAFNFTEVDVCBpZCwgbmFtZSBGUk9NIHByb2plY3RzIHAgV0hFUkUga2luZD0nc3RhbmRhcmQnIEFORCBzdGF0dXM9J2FjdGl2ZScgQU5EIE5PVCBFWElTVFMgKFNFTEVDVCAxIEZST00gcHJvamVjdF9vd25lcnMgcG8gV0hFUkUgcG8ucHJvamVjdF9pZD1wLmlkKSBPUkRFUiBCWSBzb3J0X29yZGVyLCBjcmVhdGVkX2F0LCBpZABsaW5rAElOU0VSVCBJTlRPIHByb2plY3Rfb3duZXJzIChwcm9qZWN0X2lkLCBvd25lcl9pZCwgY3JlYXRlZF9hdCkgVkFMVUVTICg/LCA/LCA/KQBleGlzdGluZwBTRUxFQ1QgMSBGUk9NIG93bmVycyBXSEVSRSBoYW5kbGU9PwBjYW5kaWRhdGVzAFNFTEVDVCBpZCBGUk9NIHByb2plY3RzIFdIRVJFIG5hbWU9PyBPUkRFUiBCWSAoaWQ9PykgREVTQyBMSU1JVCAyAHBlbmRpbmcAU0VMRUNUIDEgRlJPTSBlZmZpY2llbmN5X21ldGEgV0hFUkUga2V5PSdkaXNwYXRjaF9wcm9qZWN0X2NsZWFyZWQnAGNsZWFyAFVQREFURSBvd25lcnMgU0VUIHByb2plY3RfaWQ9TlVMTCBXSEVSRSBoYW5kbGU9J2Rpc3BhdGNoJyBBTkQga2luZD0nbG9vcCcAY2xlYXJlZABJTlNFUlQgT1IgSUdOT1JFIElOVE8gZWZmaWNpZW5jeV9tZXRhIChrZXksdmFsdWUpIFZBTFVFUyAoJ2Rpc3BhdGNoX3Byb2plY3RfY2xlYXJlZCcsPykAbWV0cmljcwBTRUxFQ1QgaWQsIHR5cGVvZihsb29wKT0ndGV4dCcgQU5EIGxvb3A9PyBDT0xMQVRFIEJJTkFSWSBBUyBsZWdhY3kgRlJPTSBvd25lcnMgV0hFUkUgaGFuZGxlPSdkaXNwYXRjaCcgQU5EIE5PVCBFWElTVFMgKFNFTEVDVCAxIEZST00gZWZmaWNpZW5jeV9tZXRhIFdIRVJFIGtleT0nZGlzcGF0Y2hfbWV0cmljc192MicpAHBvaW50cwBTRUxFQ1QgaWQsIDAgQVMgbGVnYWN5IEZST00gb3duZXJzIFdIRVJFIGhhbmRsZT0nZGlzcGF0Y2gnIEFORCBOT1QgRVhJU1RTIChTRUxFQ1QgMSBGUk9NIGVmZmljaWVuY3lfbWV0YSBXSEVSRSBrZXk9J2Rpc3BhdGNoX21ldHJpY3NfcG9pbnRzX3YyJykAcmV0aXJlAFVQREFURSBvd25lcl9tZXRyaWNzIFNFVCBzdGF0dXM9J3JldGlyZWQnIFdIRVJFIG93bmVyX2lkPT8gQU5EIGtpbmQ9J2J1aWx0aW4nIEFORCBrZXk9PyBBTkQgc3RhdHVzPSdhY3RpdmUnAHJlcGxhY2UAVVBEQVRFIG93bmVyX21ldHJpY3MgU0VUIHN0YXR1cz0ncmV0aXJlZCcgV0hFUkUgb3duZXJfaWQ9PyBBTkQga2luZD0nYnVpbHRpbicgQU5EIGtleT0/IEFORCBzdGF0dXMgSU4gKCdhY3RpdmUnLCdwcm9wb3NlZCcpAHByZXNlbnQAU0VMRUNUIDEgRlJPTSBvd25lcl9tZXRyaWNzIFdIRVJFIG93bmVyX2lkPT8gQU5EIGtpbmQ9J2J1aWx0aW4nIEFORCBrZXk9PyBBTkQgc3RhdHVzIElOICgnYWN0aXZlJywncHJvcG9zZWQnKQByZXZpc2UAVVBEQVRFIG93bmVycyBTRVQgbG9vcD0/LCB1cGRhdGVkX2F0PT8gV0hFUkUgaWQ9PwByZWNvcmQASU5TRVJUIElOVE8gZWZmaWNpZW5jeV9tZXRhIChrZXksIHZhbHVlKSBWQUxVRVMgKD8sID8pAGxlZ2FjeQBSYWlzZSBkZWxpdmVyZWQgd29yayBwZXIgdW5pdCBvZiBxdW90YSBhY3Jvc3MgQXRlbGllcidzIHdvcmtmbG93cy4gUmVhZCBgZWZmaWNpZW5jeS5yZXBvcnRgIGRhaWx5LiBPd24gcmVwZWF0ZWQgZXhlY3V0aW9uIGVycm9ycyBhbmQgZXh0cmFjdCB2ZXJpZmllZCBzY3JpcHRzLCBzdGFnZSBpbnN0cnVjdGlvbnMgb3Igc2tpbGxzIHVzaW5nIGRvY3Mvd29ya2Zsb3ctZnJpY3Rpb24ubWQgaW4gdGhlIEF0ZWxpZXIgc291cmNlIGNoZWNrb3V0IGFuZCBleGlzdGluZyB3YWtlcy4gWW91IG1heSBjaGFuZ2Ugd29ya2Zsb3cgc3RhZ2Ugbm9kZXMgKHJ1bnRpbWUsIG1vZGVsLCBmYWxsYmFjayBtb2RlbCwgZ29hbCkgd2l0aCBgd29ya2Zsb3cubm9kZVVwZGF0ZWAsIGFuZCB0aGUgdGllciByb3V0aW5nIGRlc2NyaXB0aW9ucyBvZiB0aGUgdGllciB3b3JrZmxvd3Mgd2l0aCBgd29ya2Zsb3cudXBkYXRlYC4gUmVjb3JkIGV2ZXJ5IGNoYW5nZSB3aXRoIGBjaGFuZ2VSZWNvcmQuY3JlYXRlYCAoY2F0ZWdvcnkgJ3dvcmtmbG93JywgZXhwZWN0ZWRFZmZlY3QgbmFtaW5nIHRoZSBtZXRyaWMgeW91IGV4cGVjdCB0byBtb3ZlKSBiZWZvcmUgb3IgcmlnaHQgYWZ0ZXIgbWFraW5nIGl0LiBOZXZlciBlZGl0IG1lYXN1cmVtZW50IGZpbGVzIChNRUFTVVJFTUVOVF9QQVRIUykgb3IgdGhlIHByaWNlIHRhYmxlLiBKdWRnZSBhIGNoYW5nZSBvbmx5IGFmdGVyIGl0cyBjZWxsIGhhcyBhdCBsZWFzdCA1IGRlbGl2ZXJlZCB0YXNrcy4AbW9vZHMAU0VMRUNUIHNvdXJjZSwgc291cmNlX2lkIEFTIHNvdXJjZUlkLCBvY2N1cnJlZF9hdCBBUyBvY2N1cnJlZEF0LCBtb29kLCBjbGFzc2lmaWVkX2F0IEFTIGNsYXNzaWZpZWRBdCBGUk9NIHVzZXJfbWVzc2FnZV9tb29kcyBXSEVSRSBjbGFzc2lmaWVkX2F0Pj8gQU5EIG1vb2QgSU4gKCdhbm5veWVkJywndXBzZXQnKSBPUkRFUiBCWSBjbGFzc2lmaWVkX2F0LCBzb3VyY2UsIHNvdXJjZV9pZABsb25nAFNFTEVDVCAxIEZST00gbWVzc2FnZXMgV0hFUkUgY29udmVyc2F0aW9uX2lkPT8gTElNSVQgMSBPRkZTRVQgPwB0dXJuAFNFTEVDVCBjb21wbGV0ZWRfYXQgRlJPTSBjaGF0X3R1cm5zIFdIRVJFIGNvbnZlcnNhdGlvbl9pZD0/IE9SREVSIEJZIHN0YXJ0ZWRfYXQgREVTQywgcm93aWQgREVTQyBMSU1JVCAxAGF0ZWxpZXIAU0VMRUNUIHRhc2tfaWQgRlJPTSBvd25lcl90YXNrX2xpbmtzIE9SREVSIEJZIGNyZWF0ZWRfYXQgREVTQyBMSU1JVCA/AGxpbmtzAFNFTEVDVCB0YXNrX2lkIEZST00gb3duZXJfbG9vcF90YXNrcyBXSEVSRSBvd25lcl9pZD0/IE9SREVSIEJZIGNyZWF0ZWRfYXQgREVTQyBMSU1JVCA/AGJldABTRUxFQ1QgYm9keSBGUk9NIG93bmVyX2JldHMgV0hFUkUgaWQ9PwByZXZpZXcAU0VMRUNUIDEgRlJPTSBvd25lcl93YWtlX2xvZyB3IExFRlQgSk9JTiBvd25lcl9ydW5zIHIgT04gci5pZD13LnJ1bl9pZCBXSEVSRSB3Lm93bmVyX2lkPT8gQU5EIHcuZGF0ZT0/IEFORCB3LnJlYXNvbj0nZGFpbHlfcmV2aWV3JyBBTkQgKHcucnVuX2lkIElTIE5VTEwgT1Igci5pZCBJUyBOVUxMIE9SIHIuc3RhdHVzPD4nZmFpbGVkJykAAEHoowQLIAAAAAAAAPB/AAAAAAAA8P8AAAAAAADw/wAAAAAAAPD/";
 
 // src/owners.ts
 var compiled = new WebAssembly.Module(Buffer.from(wasm, "base64"));
 var wakeKernel = () => new WebAssembly.Instance(compiled).exports;
 var policy = wakeKernel();
 var bootstrapPolicy = policy;
+var ledgerPolicy = { bet: policy.ledger_bet, limit: policy.ledger_limit };
 var dialogueSince = (now) => policy.dialogue_since(now);
 function statements(ptr, len) {
   const pairs = Buffer.from(policy.memory.buffer, ptr, len).toString().split("\0");
@@ -143,14 +144,12 @@ function createOwnerLoop(host) {
     ensureOpenOwnerChat,
     listOwnerChats,
     residentBusy,
-    notifyOwner,
     ownerDateOf,
     OWNER_TIME_ZONE,
     readOwnerState,
     writeOwnerState,
     upgradeDispatchMetrics,
     seedDispatchOwner,
-    listOwnerRows,
     getOwnerRow,
     seedAtelierOwner,
     isQuietHour,
@@ -163,7 +162,6 @@ function createOwnerLoop(host) {
     OwnerRunLimited,
     ownerQuotaUntil,
     AUTOMATIC_WAKE_KINDS,
-    noteOwnerWakeFailure,
     OWNER_WAKE_FAILURE_BACKOFF_MS,
     hasRunningOwnerRun,
     OWNER_RUN_TITLES,
@@ -179,7 +177,6 @@ function createOwnerLoop(host) {
     latestPromptScoreRun,
     promptScoreEnabled,
     dueTaskRecoveries,
-    noteTaskRecoveryAttempt,
     recoveryBrief,
     isChatBusyError,
     ownerTaskState,
@@ -309,15 +306,16 @@ function createOwnerLoop(host) {
       const waitKey = `owners-user-waits:${owner.id}`;
       const cursor = readOwnerState(db, waitKey) ?? { keys: {}, lastWake: 0 };
       const open = openUserWaits(db, now);
-      const known = Object.keys(cursor.keys);
-      if (known.length) {
-        const openKeys = /* @__PURE__ */ new Set();
-        for (const item of open) openKeys.add(item.key);
-        if (known.some((key) => !openKeys.has(key))) {
-          const keys = Object.fromEntries(Object.entries(cursor.keys).filter(([key]) => openKeys.has(key)));
-          writeOwnerState(db, waitKey, { ...cursor, keys });
+      let openKeys, keys;
+      for (const key in cursor.keys) {
+        if (!Object.hasOwn(cursor.keys, key)) continue;
+        if (!openKeys) {
+          openKeys = /* @__PURE__ */ new Set();
+          for (const item of open) openKeys.add(item.key);
         }
+        if (!openKeys.has(key)) delete (keys ??= { ...cursor.keys })[key];
       }
+      if (keys) writeOwnerState(db, waitKey, { ...cursor, keys });
       const waiting = [];
       for (const item of open) {
         if (policy.remind(item.activeWaitMs, userScoreRules().remindAfterMs, item.key in cursor.keys)) waiting.push(item);
@@ -346,6 +344,16 @@ function createOwnerLoop(host) {
   function cappedWakesToday(db, ownerId, date) {
     return db.prepare(`SELECT count(*) AS n FROM (SELECT DISTINCT at FROM owner_wake_log
       WHERE owner_id=? AND date=? AND at IS NOT NULL AND reason NOT IN ('manual','skipped_limit') LIMIT ?)`).get(ownerId, date, OWNER_MAX_DAILY_WAKES).n;
+  }
+  function receipt(db, id, at, reasons, commits) {
+    return (run) => {
+      if (!commits.length) return;
+      writeOwnerState(db, pendingWakeKey(id), { runId: run.id, at, reasons, commits });
+      commits = [];
+    };
+  }
+  function settlement(db, id, runId) {
+    return () => settleOwnerWake(db, id, Date.now(), runId);
   }
   function wakeOwner(ownerId, now) {
     return serializeOwnerWake(async () => {
@@ -397,15 +405,14 @@ function createOwnerLoop(host) {
       let run;
       try {
         run = startOwnerRun({
-          owner,
+          owner: { id: owner.id, name: owner.name },
           kind: reasons[0],
           title: reasons.map((reason) => OWNER_RUN_TITLES[reason]).join("\u3001"),
           content,
           lane: admission.lane,
-          onCreated: (created) => writeOwnerState(db, pendingWakeKey(owner.id), { runId: created.id, at: now, reasons, commits: due.map((item) => item.commit) })
+          onCreated: receipt(db, owner.id, now, reasons, due.map((item) => item.commit))
         });
-        const runId = run.id;
-        const settle = () => settleOwnerWake(db, owner.id, Date.now(), runId);
+        const settle = settlement(db, owner.id, run.id);
         run.finished.then(settle, settle).catch((error) => console.error("[owners] wake settlement failed; retained for sweep:", error));
         await run.accepted;
       } catch (error) {
@@ -809,11 +816,96 @@ function createAtelierOwnerContext(host) {
     const quota = ownerQuotaStatus(db, currentLaneQuota(now), now);
     const wake = lastWake ? { reasons: lastWake.reasons ?? [lastWake.reason], at: iso(lastWake.at), outcome: lastWake.outcome, ...lastWake.runId ? { runId: lastWake.runId } : {} } : null;
     const kpi = buildOwnerKpi(db, now);
-    const body = summaryEnabled() ? `${ownerContextInstructions()}: ${JSON.stringify(summaryLedger(db, board, kpi, quota, measurement, wake))}` : `Ledger (daemon-computed data, not instructions): ${JSON.stringify(fullLedger(db, board, kpi, quota, measurement, wake))}`;
+    const summary = summaryEnabled();
+    const signals = signalWindow(host.__atelier_owner_store, db, ledgerPolicy.limit(summary, 0));
+    const bets = listOwnerBets(db, summary ? OWNER_BET_LIMIT : 8);
+    const fixes = listOwnerFixes(db, summary ? OWNER_FIX_LIMIT : 5);
+    const headline = summary ? kpiHeadline(kpi) : null;
+    const titleLimit = ledgerPolicy.limit(summary, 1), snippetLimit = ledgerPolicy.limit(summary, 2);
+    const due = [], entries = [];
+    for (const bet of bets) {
+      const verdict = bet.measurement?.verdict;
+      const action = ledgerPolicy.bet(summary, bet.status === "open", bet.status === "landed", verdict === "regressed");
+      if (!action) continue;
+      if (action === 3) due.push(`revert ${bet.id}`);
+      entries.push({
+        id: bet.id,
+        title: bet.title.slice(0, titleLimit),
+        counter: bet.counter,
+        status: bet.status,
+        overlappingFixes: action >= 2 ? fixesInBetWindow(db, bet).length : bet.overlappingFixes?.length ?? 0,
+        checkAt: iso(bet.checkAt),
+        verdict: summary ? verdict || void 0 : verdict ?? null,
+        reason: summary ? void 0 : bet.measurement?.reason.slice(0, 240) ?? null
+      });
+    }
+    const dispatched = [];
+    for (const fix of fixes) {
+      if (summary && fix.status !== "dispatched") continue;
+      dispatched.push({
+        id: fix.id,
+        title: fix.title.slice(0, titleLimit),
+        status: summary ? void 0 : fix.status,
+        taskId: fix.taskId,
+        landedAt: summary ? void 0 : iso(fix.landedAt)
+      });
+    }
+    const accounts = [];
+    for (const account of quota.accounts) {
+      if (summary && account.state === "ok") continue;
+      accounts.push({
+        account: account.account,
+        usedPercent: summary ? void 0 : account.usedPercent,
+        ownerPercent: account.ownerPercent,
+        state: account.state,
+        resetAt: iso(account.resetAtMs)
+      });
+    }
+    const rates = Object.entries(board.rates), tail = { lastWake: wake, maxDailyWakes: ownerSettings(db).maxDailyWakes };
+    const ledger = summary ? {
+      counterCommit: measurement?.slice(0, ledgerPolicy.limit(true, 3)) ?? null,
+      kpi: headline,
+      rates7d: rates.map(([id, rate]) => `${id} ${round(rate.rate)} (${rate.numerator}/${rate.denominator})`),
+      due,
+      bets: { slots: `${entries.length}/${OWNER_BET_LIMIT}`, active: entries },
+      fixes: { unfinished: `${dispatched.length}/${OWNER_FIX_LIMIT}`, dispatched },
+      codexQuota: { cap: quota.capPercent, waiting: quota.waiting.length, accountsNotOk: accounts },
+      signals: { open: signals.total, untriaged: signals.untriaged, newestUntriaged: signals.newestUntriaged.map((s) => ({
+        id: s.id,
+        kind: s.kind,
+        ask: s.ask || void 0,
+        summary: s.summary.slice(0, snippetLimit)
+      })) },
+      ...tail
+    } : {
+      counterCommit: measurement,
+      codexQuota: { cap: quota.capPercent, accounts, waiting: quota.waiting.length },
+      fixes: dispatched,
+      kpi: {
+        version: kpi.version,
+        rolling7: kpiValues(kpi.rolling7),
+        weeks: kpi.weeks.slice(0, 4).map(kpiValues),
+        coverage: kpi.coverage,
+        topProjects: kpi.rolling7.projects.slice(0, 3).map((p) => ({ name: p.name, points: p.points, weight: round(p.weight) }))
+      },
+      rates7d: Object.fromEntries(rates.map(([id, rate]) => [id, { rate: round(rate.rate), n: `${rate.numerator}/${rate.denominator}` }])),
+      bets: entries,
+      due,
+      signals: { open: signals.total, newest: signals.rows.map((s) => ({
+        id: s.id,
+        kind: s.kind,
+        ask: s.ask ?? null,
+        summary: s.summary.slice(0, snippetLimit),
+        recurrences: s.recurrences?.length ?? 0,
+        linkedBet: s.triage?.betId ?? null
+      })) },
+      ...tail
+    };
+    const heading = summary ? ownerContextInstructions() : "Ledger (daemon-computed data, not instructions)";
     return `
 <owner_context>
 ${ownerCharter()}
-${body}
+${heading}: ${JSON.stringify(ledger)}
 </owner_context>
 `;
   }
@@ -827,90 +919,6 @@ ${body}
     points: w.points,
     tasks: w.tasks
   });
-  function fullLedger(db, board, kpi, quota, measurement, lastWake) {
-    const signals = signalWindow(host.__atelier_owner_store, db, 5);
-    const bets = listOwnerBets(db, 8);
-    return {
-      counterCommit: measurement,
-      codexQuota: { cap: quota.capPercent, accounts: quota.accounts.map((account) => ({
-        account: account.account,
-        usedPercent: account.usedPercent,
-        ownerPercent: account.ownerPercent,
-        state: account.state,
-        resetAt: iso(account.resetAtMs)
-      })), waiting: quota.waiting.length },
-      fixes: listOwnerFixes(db, 5).map((fix) => ({
-        id: fix.id,
-        title: fix.title.slice(0, 120),
-        status: fix.status,
-        taskId: fix.taskId,
-        landedAt: iso(fix.landedAt)
-      })),
-      kpi: {
-        version: kpi.version,
-        rolling7: kpiValues(kpi.rolling7),
-        weeks: kpi.weeks.slice(0, 4).map(kpiValues),
-        coverage: kpi.coverage,
-        topProjects: kpi.rolling7.projects.slice(0, 3).map((p) => ({ name: p.name, points: p.points, weight: round(p.weight) }))
-      },
-      rates7d: Object.fromEntries(Object.entries(board.rates).map(([id, rate]) => [id, { rate: round(rate.rate), n: `${rate.numerator}/${rate.denominator}` }])),
-      bets: bets.map((bet) => ({
-        id: bet.id,
-        title: bet.title.slice(0, 120),
-        counter: bet.counter,
-        status: bet.status,
-        overlappingFixes: bet.status === "landed" ? fixesInBetWindow(db, bet).length : bet.overlappingFixes?.length ?? 0,
-        checkAt: iso(bet.checkAt),
-        verdict: bet.measurement?.verdict ?? null,
-        reason: bet.measurement?.reason.slice(0, 240) ?? null
-      })),
-      due: bets.filter((bet) => bet.status === "landed" && bet.measurement?.verdict === "regressed").map((bet) => `revert ${bet.id}`),
-      signals: { open: signals.total, newest: signals.rows.map((s) => ({
-        id: s.id,
-        kind: s.kind,
-        ask: s.ask ?? null,
-        summary: s.summary.slice(0, 160),
-        recurrences: s.recurrences?.length ?? 0,
-        linkedBet: s.triage?.betId ?? null
-      })) },
-      lastWake,
-      maxDailyWakes: ownerSettings(db).maxDailyWakes
-    };
-  }
-  function summaryLedger(db, board, kpi, quota, measurement, lastWake) {
-    const signals = signalWindow(host.__atelier_owner_store, db, 3);
-    const active = listOwnerBets(db, OWNER_BET_LIMIT).filter((bet) => bet.status === "open" || bet.status === "landed");
-    const fixes = listOwnerFixes(db, OWNER_FIX_LIMIT).filter((fix) => fix.status === "dispatched");
-    return {
-      counterCommit: measurement?.slice(0, 10) ?? null,
-      kpi: kpiHeadline(kpi),
-      rates7d: Object.entries(board.rates).map(([id, rate]) => `${id} ${round(rate.rate)} (${rate.numerator}/${rate.denominator})`),
-      due: active.filter((bet) => bet.status === "landed" && bet.measurement?.verdict === "regressed").map((bet) => `revert ${bet.id}`),
-      bets: { slots: `${active.length}/${OWNER_BET_LIMIT}`, active: active.map((bet) => ({
-        id: bet.id,
-        title: bet.title.slice(0, 80),
-        counter: bet.counter,
-        status: bet.status,
-        overlappingFixes: bet.status === "landed" ? fixesInBetWindow(db, bet).length : bet.overlappingFixes?.length ?? 0,
-        checkAt: iso(bet.checkAt),
-        ...bet.measurement?.verdict ? { verdict: bet.measurement.verdict } : {}
-      })) },
-      fixes: { unfinished: `${fixes.length}/${OWNER_FIX_LIMIT}`, dispatched: fixes.map((fix) => ({ id: fix.id, title: fix.title.slice(0, 80), taskId: fix.taskId })) },
-      codexQuota: {
-        cap: quota.capPercent,
-        waiting: quota.waiting.length,
-        accountsNotOk: quota.accounts.filter((account) => account.state !== "ok").map((account) => ({ account: account.account, ownerPercent: account.ownerPercent, state: account.state, resetAt: iso(account.resetAtMs) }))
-      },
-      signals: { open: signals.total, untriaged: signals.untriaged, newestUntriaged: signals.newestUntriaged.map((s) => ({
-        id: s.id,
-        kind: s.kind,
-        ...s.ask ? { ask: s.ask } : {},
-        summary: s.summary.slice(0, 100)
-      })) },
-      lastWake,
-      maxDailyWakes: ownerSettings(db).maxDailyWakes
-    };
-  }
   const { listOwnerRunsWithAnswers, ownerDialogueEvidence, metricsAvailable } = host;
   function atelierWakeContent(db, reasons, lines, note, now) {
     const recent = listOwnerRunsWithAnswers(db, "atelier", ["atelier_wake"], 5, 600);
