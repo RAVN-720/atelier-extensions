@@ -12,12 +12,16 @@ import type { CanvasStore } from '../../canvas/canvas-store'
 import { useCanvasImage } from '../../canvas/canvas-images'
 import { NoteComposer } from '../NoteComposer'
 import { anchorExists, canvasPlace } from '../../../shared/canvas-doc'
-import { PinBadge } from '../TestReportNotes'
 import { UnsentActions } from './UnsentWords'
 import { CanvasAgentMessage, CanvasAgentStatus, CanvasMessageText } from './CanvasAgent'
 import { useOwners } from '../../owners/useOwners'
 import type { OwnerSummary } from '../../../shared/contracts/owners'
 import { parseOwnerMentions } from '../../../shared/owner-mentions'
+
+/** A numbered badge: filled on a shot's pins and the rail, outlined for a whole-screen comment. */
+export function PinBadge({ number, screen = false }: { number: number; screen?: boolean }) {
+  return <span className="test-report-pin-badge" data-screen={screen || undefined} aria-hidden="true">{number}</span>
+}
 
 /** One page's comments: each thread's first words, what is on screen now, then the earlier rounds folded under their count; or one thread opened in full. */
 export function CanvasThreads({ store, detail, ops, pageId, activeId, openId, onPick, onOpen, onWrite }: {
