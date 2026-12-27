@@ -652,3 +652,44 @@ it('invalidates one-shot monitors on disposal even with no polling timer', async
   expect(prune).toHaveBeenCalledTimes(1)
   expect(taskRuns()).toHaveLength(0)
 })
+
+it.each([
+  ['最新量測：first\nbody\n最新量測：old\nfooter\n', '最新量測：first\nbody\n', '\nfooter\n'],
+  ['最新量測：old\nfooter', '', '\nfooter'],
+  ['inline 最新量測：old', 'inline 最新量測：old\n', '']
+])('replaces only the last complete reading line in %j', async (notes, before, after) => {
+  await tick()
+  getDb().update(tasks).set({ notes }).where(eq(tasks.id, open().taskId!)).run()
+  now += DISK_POLL_MS
+  used = 94
+  await tick()
+  const updated = task().notes!
+  expect(updated.startsWith(before)).toBe(true)
+  expect(updated.endsWith(after)).toBe(true)
+  expect(updated.slice(before.length, updated.length - after.length)).toMatch(/^最新量測：.*94%.*$/)
+})
+
+it('folds repeated probes while an archive is stalled, preserving totals and latest reasons', async () => {
+  const { monitor, archive } = pressureHost()
+  tick = monitor()
+  const gate = Promise.withResolvers<void>()
+  const started = Promise.withResolvers<void>()
+  archive.mockImplementationOnce(async () => { started.resolve(); await gate.promise; return completed })
+  let calls = 0
+  prune.mockImplementation(async () => ({
+    freedBytes: 10, deleted: 1, skipped: { probe: String(++calls) },
+    failures: { domain: String(calls), ...(calls === 2 ? { once: 'kept' } : {}) }
+  }))
+  const pending = tick()
+  try {
+    await started.promise
+    for (let i = 0; i < 24; i++) {
+      now += PRUNE_INTERVAL_MS
+      await tick()
+    }
+  } finally { gate.resolve(); await pending }
+  const report = log.mock.calls.find(([name]) => name === 'artifact prune failed')
+  expect(JSON.parse(String(report?.[1]))).toMatchObject({
+    freedBytes: 250, deleted: 25, skipped: { probe: '25' }, failures: { domain: '25', once: 'kept' }
+  })
+})
