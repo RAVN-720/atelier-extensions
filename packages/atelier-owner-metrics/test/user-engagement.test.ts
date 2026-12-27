@@ -6,8 +6,8 @@ import Database from 'better-sqlite3'
 import { migratedMemoryDb } from '@atelier-test/migrated-db'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { migrateOwnerAuthorColumns } from '@atelier-main/db/owners'
-import { dayStart, dayEnd } from './modules/atelier-owner-scoreboard'
-import { activeWaitMs, isQuietHour, nextWakingStart, userTexts, userActions, userActivityTimes, userSessions, userWaits, openUserWaits, userDayReport, computeUserMetric, userOwnerConversationIds } from './modules/user-engagement'
+const { dayStart, dayEnd } = metrics['atelier-owner-scoreboard']
+const { activeWaitMs, isQuietHour, nextWakingStart, userTexts, userActions, userActivityTimes, userSessions, userWaits, openUserWaits, userDayReport, computeUserMetric, userOwnerConversationIds } = metrics['user-engagement']
 
 const D = '2026-11-01', H = 3_600_000, at = (hour: number, date = D) => dayStart(date) + hour * H
 let db: Database.Database, seq: number

@@ -1,5 +1,5 @@
 import {beforeEach as beforeMetrics} from 'vitest'
-import {registerOwnerMetrics} from './extension'
+import {metrics, registerOwnerMetrics} from './extension'
 beforeMetrics(registerOwnerMetrics)
 import { waitFor } from '@atelier-test/wait'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -8,9 +8,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { getDb, initDb } from '@atelier-main/db'
 import { runCodex } from '@atelier-main/codex'
-import {
-  creditOf, parseWorkAssessment, pointsOf, reconcileWorkLedger, reworkRoundsOf, type WorkAssessment
-} from './modules/work-ledger'
+import type { WorkAssessment } from '@atelier-main/owner-metrics-contracts/work-ledger'
+const {
+  creditOf, parseWorkAssessment, pointsOf, reconcileWorkLedger, reworkRoundsOf
+} = metrics['work-ledger']
 
 vi.mock('@atelier-main/codex', () => ({ runCodex: vi.fn() }))
 

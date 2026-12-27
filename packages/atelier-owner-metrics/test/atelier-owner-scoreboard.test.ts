@@ -1,14 +1,14 @@
 import {beforeEach as beforeMetrics} from 'vitest'
-import {registerOwnerMetrics} from './extension'
+import {metrics, registerOwnerMetrics} from './extension'
 beforeMetrics(registerOwnerMetrics)
 // @vitest-environment node
 import Database from 'better-sqlite3'
 import { migratedMemoryDb } from '@atelier-test/migrated-db'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { buildOwnerScoreboard, dayStart, ownerBetVerdict, ownerCounterDays, ownerOwnAsks, ownerRate, settleOwnerBet, shiftDate, verdictReadyAt } from './modules/atelier-owner-scoreboard'
+const { buildOwnerScoreboard, dayStart, ownerBetVerdict, ownerCounterDays, ownerOwnAsks, ownerRate, settleOwnerBet, shiftDate, verdictReadyAt } = metrics['atelier-owner-scoreboard']
 import type { OwnerBet } from '@atelier-shared/contracts/atelier-owner'
-import { attentionMs, buildOwnerKpi, judgeOwnerBet, OWNER_KPI_RULES } from './modules/owner-kpi'
-import { WORK_POINTS_VERSION } from './modules/work-points-v2'
+const { attentionMs, buildOwnerKpi, judgeOwnerBet, OWNER_KPI_RULES } = metrics['owner-kpi']
+const { WORK_POINTS_VERSION } = metrics['work-points-v2']
 
 const HOUR = 3_600_000
 let db: Database.Database, seq = 0
