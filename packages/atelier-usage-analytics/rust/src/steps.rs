@@ -1,5 +1,6 @@
 //! Summarize each attempt once. Only dense numeric identifiers and counters
 //! enter the guest, never task IDs, assessments, prompts or model labels.
+#[cfg(test)]
 use super::numbers;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -70,6 +71,7 @@ struct Step {
     redone: BTreeSet<usize>,
     unknown: bool,
     retained: bool,
+    rejections: Option<f64>,
     attempts: usize,
     subagent: f64,
     unclassified: f64,
@@ -81,6 +83,7 @@ struct Cell {
     stats: Stats,
     tasks: BTreeSet<usize>,
     known: bool,
+    dimensions: [Option<f64>; 2],
 }
 
 #[derive(Serialize)]
@@ -91,7 +94,7 @@ struct StepOutput {
     #[serde(flatten)]
     totals: Totals,
     attempts: usize,
-    retained: bool,
+    rejection_rate: Option<f64>,
     subagent_share: f64,
     rework_share: Option<f64>,
     unclassified_token_share: f64,
@@ -99,6 +102,8 @@ struct StepOutput {
 }
 #[derive(Serialize)]
 struct CellOutput {
+    complexity: Option<f64>,
+    workload: Option<f64>,
     thin: bool,
     #[serde(flatten)]
     totals: Totals,
@@ -227,7 +232,10 @@ impl Report {
                     thin: s.stats.visits.len() < super::THIN,
                     totals: s.stats.output(),
                     attempts: s.attempts,
-                    retained: s.retained,
+                    rejection_rate: s
+                        .rejections
+                        .filter(|_| !s.retained)
+                        .map(|n| n / s.stats.visits.len() as f64),
                     subagent_share: ratio(s.subagent, total),
                     unclassified_token_share: ratio(s.unclassified, total),
                     rework_share: (!s.unknown)
@@ -255,6 +263,8 @@ impl Report {
                     coverage.known_tokens += c.stats.tokens[HEAD];
                 }
                 CellOutput {
+                    complexity: c.dimensions[0],
+                    workload: c.dimensions[1],
                     totals,
                     thin: c.tasks.len() < super::THIN,
                     tasks: c.tasks.len(),
@@ -344,12 +354,19 @@ pub extern "C" fn step_attempt(
     node: u32,
     visit: u32,
     task: u32,
-    complexity: u32,
-    workload: u32,
+    slot: u32,
     redo: f64,
     retained: f64,
+    rejections: f64,
 ) -> u32 {
     REPORT.with_borrow_mut(|report| {
+        let Some(dimensions) = report.routes.dimensions(slot) else {
+            return 0;
+        };
+        // Preserve the original Wasm i32 grouping of legacy host values.
+        // Labels retain the first raw pair for each group.
+        let [complexity, workload] =
+            dimensions.map(|x| x.unwrap_or_default().trunc().rem_euclid(4_294_967_296.) as u32);
         let (step, cell) = report.routes.group(workflow, node, complexity, workload);
         let step_label = step == report.steps.len();
         let cell_label = cell == report.cells.len();
@@ -370,9 +387,16 @@ pub extern "C" fn step_attempt(
         {
             return 0;
         }
+        if step_label && rejections.is_finite() {
+            report.steps[step].rejections = Some(rejections);
+        }
+        if cell_label {
+            report.cells[cell].dimensions = dimensions;
+        }
         1 | (u32::from(step_label) << 1) | (u32::from(cell_label) << 2)
     })
 }
+#[cfg(test)]
 fn summarize(mut data: &[u8]) -> Option<Summary> {
     let limit = data.len() / 8;
     let index = |x: f64| (x >= 0. && x.fract() == 0. && x < limit as f64).then_some(x as usize);
@@ -408,11 +432,10 @@ fn summarize(mut data: &[u8]) -> Option<Summary> {
     report.finish()
 }
 pub fn run(data: &[u8]) -> Option<Vec<u8>> {
-    let summary = if data.is_empty() {
-        REPORT.with_borrow_mut(|report| std::mem::take(report).finish())?
-    } else {
-        summarize(data)?
-    };
+    if !data.is_empty() {
+        return None;
+    }
+    let summary = REPORT.with_borrow_mut(|report| std::mem::take(report).finish())?;
     serde_json::to_vec(&summary).ok()
 }
 
@@ -450,9 +473,26 @@ mod tests {
         let x = summarize(&packet(&[0.; 8])).unwrap();
         assert_eq!(x.coverage.token_share, None);
         assert_eq!(x.coverage.visit_share, Some(0.));
-        assert!(run(&packet(&[0.; 7])).is_none());
-        assert!(run(&packet(&[0., 1., 0., 0., 0., 0., 0., 0.])).is_none());
-        assert!(run(&packet(&[0., 0., 0., 0., 0., 0., 0., 1.])).is_none());
+        assert!(summarize(&packet(&[0.; 7])).is_none());
+        assert!(run(&packet(&[0.; 8])).is_none());
+        assert!(summarize(&packet(&[0., 1., 0., 0., 0., 0., 0., 0.])).is_none());
+        assert!(summarize(&packet(&[0., 0., 0., 0., 0., 0., 0., 1.])).is_none());
+    }
+
+    #[test]
+    fn rates_use_distinct_visits_and_any_retained_attempt_hides_the_rate() {
+        let slot = remember_vector(1, 0, 2., 1., 3);
+        assert_eq!(step_attempt(0, 1, 1, 1, 1, 0, 0., 0., 1.), 0);
+        for (node, visit, retained) in [(1, 1, 0.), (1, 1, 0.), (1, 2, 0.), (2, 3, 0.), (2, 4, 1.)]
+        {
+            assert_ne!(
+                step_attempt(0, 1, node, visit, 1, slot, 0., retained, 1.),
+                0
+            );
+        }
+        let report = REPORT.with_borrow_mut(std::mem::take).finish().unwrap();
+        assert_eq!(report.steps[0].rejection_rate, Some(0.5));
+        assert_eq!(report.steps[1].rejection_rate, None);
     }
 
     #[test]
@@ -463,9 +503,10 @@ mod tests {
                 record, model, 0., 0., 1., 0., 0., 0., 0., 0., count
             ));
         }
+        let slot = remember_vector(3, 0, 1., 1., 3);
         for (visit, record) in [(0, 1), (1, 1), (2, 0), (3, 2)] {
             assert_eq!(
-                step_attempt(record, 1, 2, visit, 3, 1, 1, 0., 0.),
+                step_attempt(record, 1, 2, visit, 3, slot, 0., 0., f64::NAN),
                 if visit == 0 { 7 } else { 1 }
             );
         }
@@ -480,7 +521,10 @@ mod tests {
             0., 0., 2., 0., 0., 0., 1., 0., 0., 0., 3., 0., 0., 0., 1., 1., 2., 0., 0., 1., 0., 0.,
             0., 0., 0., 3.,
         ]);
-        assert_eq!(run(&[]).unwrap(), run(&packet(&packet_data)).unwrap());
+        let mut expected = summarize(&packet(&packet_data)).unwrap();
+        expected.cells[0].complexity = Some(1.);
+        expected.cells[0].workload = Some(1.);
+        assert_eq!(run(&[]).unwrap(), serde_json::to_vec(&expected).unwrap());
         assert_eq!(
             run(&[]).unwrap(),
             serde_json::to_vec(&Report::default().finish().unwrap()).unwrap()

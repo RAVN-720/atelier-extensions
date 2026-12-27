@@ -1,7 +1,7 @@
 'use strict'
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const { createUsageAnalytics } = require('../index.cjs')
+const { createUsageAnalytics, runWeight } = require('../index.cjs')
 
 function reportHost(count, stream, hooks = {}) {
   function* rows(sql) {
@@ -362,4 +362,74 @@ test('retains first-seen labels for equal rework shares and missing rate denomin
   assert.equal(out.totals.pointsV2PerMTok, null)
   assert.equal(out.totals.firstPassShare, 0)
   assert.equal(out.totals.overheadTokenShare, null)
+})
+
+test('snapshots labels and numeric dimensions when the host reuses cursor rows', () => {
+  const vector = { complexity: 0, workload: 1 }
+  const host = reportHost(0, true, { select: () => {
+    ++vector.complexity
+    return vector
+  } })
+  host.efficiency.reportReads().iterate = function* (sql) {
+    if (sql.includes('AS rejections')) yield { nodeId: 'first', rejections: 1 }
+    if (sql.includes('SELECT stage_record_id AS stageRecordId,COALESCE(runtime')) {
+      const row = { runtime: 'local', effort: null, requests: 1, uncachedInput: 1, output: 0, reasoning: 0,
+        cacheWrite: 0, cachedInput: 0, headline: 1, retry: 0, subagent: 0 }
+      for (const id of ['first', 'second']) yield Object.assign(row, { stageRecordId: id, model: id })
+    }
+    if (sql.includes('SELECT r.task_id AS taskId,r.id,r.node_id AS nodeId')) {
+      const row = { workflowId: 'workflow', workflowName: 'Demo', runtime: 'local', rework: 0, retained: 0 }
+      for (const id of ['first', 'second', 'first']) yield Object.assign(row, {
+        taskId: id, id, nodeId: id, visitKey: id, nodeName: id
+      })
+    }
+  }
+  const out = report(host)
+  assert.deepEqual(out.steps.map(s => [s.nodeName, s.models[0].model, s.rejectionRate, s.attempts]),
+    [['first', 'first', 1, 2], ['second', 'second', null, 1]])
+  assert.deepEqual(out.stepCells.map(c => [c.nodeName, c.complexity]), [['first', 1], ['second', 2]])
+})
+
+test('preserves overhead ties and uses every window group for the denominator', () => {
+  const host = reportHost(0, true)
+  host.efficiency.reportReads().iterate = function* (sql) {
+    if (!sql.includes('GROUP BY kind,task,label')) return
+    yield { kind: 'stage', task: 1, headline: 5 }
+    for (const [label, headline] of [['A', 1], ['B', 4], ['C', 2], ['D', 4]]) yield { kind: 'helper', task: 0, label, headline }
+  }
+  const out = report(host)
+  assert.deepEqual(out.overhead.map(r => [r.label, r.share]), [['B', 4/16], ['D', 4/16], ['C', 2/16], ['A', 1/16]])
+  assert.equal(out.totals.overheadTokenShare, 11/16)
+})
+
+
+test('isolates nested weights from a live calibration read and discards invalid context labels', () => {
+  const now = 1_900_000_000_000, day = 86_400_000
+  const readReport = mixed => {
+    const host = reportHost(0, true)
+    host.efficiency.reportReads().iterate = function* (sql) {
+      if (!sql.includes('candidates AS MATERIALIZED')) return
+      for (let i = 0; i < 20; i++) {
+        const row = { id: 'prior' + i, project: i % 2 ? null : 'w', workflow: i % 3 ? 'w' : null, points: 1,
+          effort: 0, uncertainty: 0, scope: 0, verification: 0, actual: i + 1,
+          created: now - 15*day, assessed: now - 14*day, credited: now - 12*day, lastAt: now - 13*day }
+        if (mixed) yield { ...row, id: 'bad' + i, project: 'orphan' + i, workflow: 'other' + i, points: -1 }
+        yield row
+        if (mixed && i === 0) {
+          const weight = (runtime, inputTokens, cachedInputTokens, outputTokens) =>
+            runWeight({ runtime, inputTokens, cachedInputTokens, outputTokens })
+          assert.deepEqual(weight('codex', 1, 0, 2), { weight: 17, estimated: false })
+          assert.deepEqual(weight('claude', 100, 20, 3), { weight: 97, estimated: false })
+          assert.deepEqual(weight('codex', 100, NaN, 3), { weight: 124, estimated: true })
+          assert.deepEqual(weight('codex', Infinity, 0, 0), { weight: null, estimated: false })
+        }
+      }
+      yield { project: null, workflow: 'w', points: 1, effort: 0, uncertainty: 0, scope: 0, verification: 0,
+        id: 'active', created: now-day, assessed: now-10, lastAt: now-5, credited: null, actual: 100 }
+    }
+    return report(host).calibration
+  }
+  const clean = readReport(false)
+  assert.equal(clean.active[0].taskId, 'active')
+  assert.deepEqual(readReport(true), clean)
 })

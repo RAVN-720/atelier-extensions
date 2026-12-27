@@ -98,8 +98,6 @@ fn median(values: &mut [f64]) -> f64 {
     }
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
 struct Prediction {
     baseline: f64,
     expected: f64,
@@ -366,19 +364,156 @@ pub(super) fn run(method: u32, data: &[u8]) -> Option<Vec<u8>> {
         }
         row.id = rank;
     }
-    match method {
-        3 => {
-            let (task, history) = rows.split_first()?;
-            serde_json::to_vec(&History::new(history).forecast(task)).ok()
-        }
-        4 => serde_json::to_vec(&calibrate(&rows, from, to)).ok(),
-        _ => None,
+    if method != 4 {
+        return None;
     }
+    serde_json::to_vec(&calibrate(&rows, from, to)).ok()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    const NOW: f64 = DAY * 100.;
+    fn target(id: usize, actual: f64) -> Sample {
+        Sample {
+            id,
+            created: NOW - DAY,
+            assessed: NOW - 500.,
+            credited: NOW,
+            last: NOW - 50.,
+            project: 1,
+            workflow: 1,
+            points: 5.,
+            dimensions: [1; 4],
+            actual,
+        }
+    }
+    fn prior(i: usize) -> Sample {
+        Sample {
+            project: if i < 8 { 1 } else { 2 },
+            created: NOW - 8. * DAY,
+            assessed: NOW - 7. * DAY,
+            credited: NOW - 5. * DAY,
+            last: NOW - 6. * DAY,
+            ..target(i, if i < 8 { 500. } else { 100. })
+        }
+    }
+
+    #[test]
+    fn blends_eight_nearest_with_global_rate_independently_of_actual_usage() {
+        let mut rows: Vec<_> = (0..20).map(prior).collect();
+        let mut task = target(20, 1000.);
+        let check = |prediction: Prediction| {
+            assert_eq!(
+                (
+                    prediction.baseline,
+                    prediction.expected,
+                    prediction.calibrated_points,
+                    prediction.samples
+                ),
+                (100., 300., 15., 8)
+            );
+        };
+        check(History::new(&rows).forecast(&task).unwrap());
+        task.actual = 0.;
+        task.credited = f64::NAN;
+        rows.push(target(20, 1000.));
+        rows.reverse();
+        check(History::new(&rows).forecast(&task).unwrap());
+        let mut invalid = target(20, 1000.);
+        invalid.dimensions[0] = 0;
+        assert!(History::new(&rows).forecast(&invalid).is_none());
+        invalid.dimensions[0] = 1;
+        invalid.assessed = NOW;
+        assert!(History::new(&rows).forecast(&invalid).is_none());
+    }
+
+    #[test]
+    fn no_late_simultaneous_stale_backfilled_missing_or_self_training() {
+        let task = target(20, 1000.);
+        let mut rows: Vec<_> = (0..9).map(prior).collect();
+        rows.extend([
+            Sample {
+                credited: task.created,
+                ..prior(9)
+            },
+            Sample {
+                last: task.created,
+                ..prior(10)
+            },
+            Sample {
+                credited: task.created - 31. * DAY,
+                created: NOW - 40. * DAY,
+                assessed: NOW - 39. * DAY,
+                last: NOW - 38. * DAY,
+                ..prior(11)
+            },
+            Sample {
+                assessed: NOW - 1.,
+                ..prior(12)
+            },
+            Sample {
+                actual: 0.,
+                ..prior(13)
+            },
+            prior(20),
+        ]);
+        assert!(History::new(&rows).forecast(&task).is_none());
+        rows.push(prior(14));
+        assert!(History::new(&rows).forecast(&task).is_some());
+    }
+
+    #[test]
+    fn paired_errors_include_underruns_and_rank_by_absolute_extra_tokens() {
+        let mut rows: Vec<_> = (0..20).map(prior).collect();
+        rows.push(Sample {
+            credited: f64::NAN,
+            ..target(20, 9999.)
+        });
+        rows.extend(
+            [500., 200., 300., 100., 900.]
+                .into_iter()
+                .enumerate()
+                .map(|(i, cost)| target(21 + i, cost)),
+        );
+        let report = calibrate(&rows, NOW - 100., NOW);
+        assert_eq!(
+            (
+                report.evaluated,
+                report.active_evaluated,
+                report.expected,
+                report.actual
+            ),
+            (5, 1, 1500., 2000.)
+        );
+        assert_eq!((report.overruns, report.active_overruns), (2, 1));
+        assert_eq!(report.wape, Some(1100. / 2000.));
+        assert_eq!(report.baseline_wape, Some(1500. / 2000.));
+        assert_eq!(
+            report.rows.iter().map(|row| row.excess).collect::<Vec<_>>(),
+            [600., 200.]
+        );
+        rows.remove(21);
+        assert!(calibrate(&rows, NOW - 100., NOW).wape.is_none());
+    }
+
+    #[test]
+    fn rolling_week_includes_covered_work_once_and_leaves_sparse_windows_blank() {
+        assert!(begin_trend(2., NOW));
+        for i in 0..5 {
+            delivery_day(NOW - f64::from(i) * DAY, 2., 100.);
+        }
+        delivery_day(NOW, 0., 100.);
+        delivery_day(NOW - 7. * DAY, 0., 700.);
+        let out: serde_json::Value = serde_json::from_slice(&run(5, &[]).unwrap()).unwrap();
+        assert_eq!(out[0]["tasks"], 4);
+        assert!(out[0]["perPoint"].is_null());
+        assert_eq!(out[1]["tasks"], 5);
+        assert_eq!(out[1]["points"], 10.);
+        assert_eq!(out[1]["tokens"], 600.);
+        assert_eq!(out[1]["perPoint"], 60.);
+    }
+
     #[test]
     fn middle_rates() {
         assert_eq!(median(&mut [4., 1., 3., 2.]), 2.5);

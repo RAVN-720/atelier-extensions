@@ -370,7 +370,7 @@ fn run(method: u32, data: &[u8]) -> Option<Vec<u8>> {
             RANKER.with_borrow_mut(|state| serde_json::to_vec(&std::mem::take(state).finish()).ok())
         }
         1 if data.is_empty() => serde_json::to_vec(&pacing()?).ok(),
-        3..=5 => calibration::run(method, data),
+        4..=5 => calibration::run(method, data),
         6 if data.is_empty() => delivery::run(),
         7 => steps::run(data),
         8 if data.is_empty() => window::run(),
