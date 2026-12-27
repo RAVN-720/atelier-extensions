@@ -80,16 +80,13 @@ fn tokens(out: &mut dyn Host) {
 
 fn concurrency(out: &mut impl Host, from: f64, to: f64) {
     out.query(EVENTS, &[to, to, from, from, to]);
-    let mut peaks = [0; (WINDOW / HOUR) as usize];
-    let mut entries = peaks.iter_mut();
-    hourly_peaks(
+    let peaks = hourly_peaks(
         from,
         core::iter::from_fn(|| {
             out.advance()
                 .then(|| (out.read("at"), out.read("delta") as i32))
         })
         .fuse(),
-        |_, peak| *entries.next().unwrap() = peak,
     );
     out.text("\nConcurrent stage runs (peak per hour): ");
     for (i, peak) in peaks.into_iter().enumerate() {

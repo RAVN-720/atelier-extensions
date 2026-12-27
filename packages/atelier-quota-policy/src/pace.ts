@@ -2,7 +2,6 @@
 import type { BudgetProvider, BudgetSnapshot, QuotaSettings, QuotaNotice } from './shared/quota'
 import { wasm } from './pace-wasm.json'
 
-export interface PaceReading { at: number; usedPercent: number; recentPerHour: number; sustainablePerHour: number; ratio: number; coverageMs: number }
 export interface QuotaReading { at: number; usedPercent: number; resetAtMs: number | null; accountKey: string | null }
 export interface QuotaSample {
   at: number; providerId: string; accountKey: string | null; connected: boolean
@@ -11,70 +10,35 @@ export interface QuotaSample {
 
 type Gains = (readings: QuotaReading[]) => Array<{ gain: number; elapsedMs: number } | null>
 const compiled = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
-type Event = { at: number; delta: number }
-type Hour = { hour: number; peak: number }
 // Only observation instances may read the poll's providers and history.
 const unavailable = () => { throw new Error('No quota poll in progress') }
 const noPoll = { timestamp: unavailable, latched: unavailable, select: unavailable, sample_time: unavailable, sample_usage: unavailable, same_account: unavailable,
   weekly_usage: unavailable, weekly_reset: unavailable, cap_percent: unavailable, has_account: unavailable,
   at: unavailable, used: unavailable, has_reset: unavailable, reset: unavailable, prepare: unavailable,
-  gain: unavailable, elapsed: unavailable, emit: unavailable, sprint: unavailable, report_account: unavailable, report_pool: unavailable }
-function eventReader(events?: Iterator<Event>) {
-  let current: Event | undefined
-  return {
-    next_event_time() {
-      const step = events!.next()
-      current = step.done ? undefined : step.value
-      return current?.at ?? NaN
-    },
-    delta: () => current!.delta
-  }
-}
+  gain: unavailable, elapsed: unavailable, sprint: unavailable, report_account: unavailable, report_pool: unavailable }
 const noReport = { query: unavailable, advance: unavailable, read: unavailable, setting: unavailable, text: unavailable,
   field: unavailable, number: unavailable, bookmark: unavailable, count: unavailable }
-const instantiate = (events?: Iterator<Event>, hours?: Hour[], poll: WebAssembly.ModuleImports = noPoll, report: WebAssembly.ModuleImports = noReport) => new WebAssembly.Instance(compiled, {
-  report,
-  env: {
-    ...poll,
-    ...eventReader(events),
-    publish: (hour: number, peak: number) => hours!.push({ hour, peak })
-  }
+const instantiate = (poll: WebAssembly.ModuleImports = noPoll, report: WebAssembly.ModuleImports = noReport) => new WebAssembly.Instance(compiled, {
+  report, env: poll
 }).exports as {
   memory: WebAssembly.Memory
   titles(): number; titles_len(): number
   report(to: number, ratio: number, pending: boolean, unread: number, met: boolean): void
   observe(now: number, checked: number, providers: number, samples: number, lowUsage: number, lowRemaining: number, surplus: number, lead: number, enabled: boolean): void
-  peaks(from: number): void
   auto_starts_at(reset: number): number
-  changes_since(alarm: number): number
-  window(): number; minimum(): number; fire(): number; clear(): number
+  window(): number
   default_cap(claude: boolean): number
 }
 const pace = instantiate()
 export const autoStartsAt = (reset: number) => pace.auto_starts_at(reset)
-export const changesSince = (alarm: number) => pace.changes_since(alarm)
-export const PACE_WINDOW_MS = pace.window()
-export const PACE_MIN_COVERAGE_MS = pace.minimum()
-export const PACE_FIRE_RATIO = pace.fire()
-export const PACE_CLEAR_RATIO = pace.clear()
-
-// A short-lived instance keeps alarm evidence outside the shared policy.
-export function hourlyPeaks(from: number, events: Iterable<Event>) {
-  const hours: Hour[] = []
-  const iterator = events[Symbol.iterator]()
-  try {
-    instantiate(iterator, hours).peaks(from)
-    return hours
-  } finally { iterator.return?.() }
-}
+const PACE_WINDOW_MS = pace.window()
 
 const automationCapPercent = (id: string) => pace.default_cap(id.startsWith('claude'))
 const providerCap = (provider: BudgetProvider) => provider.automationCapPercent ?? automationCapPercent(provider.id)
 
 const paceKey = (providerId: string, accountKey: string) => `${providerId}:${accountKey}:pace`
-function paceMessage(reading: PaceReading): string {
-  const rate = (value: number) => value >= 10 ? Math.round(value) : Math.round(value * 10) / 10
-  return `近 3 小時每小時用掉 ${rate(reading.recentPerHour)}%，是可持續速度（每小時 ${rate(reading.sustainablePerHour)}%）的 ${rate(reading.ratio)} 倍。新的自動工作先暫停，執行中的不受影響。`
+function paceMessage(recent: number, sustainable: number, ratio: number): string {
+  return `近 3 小時每小時用掉 ${recent}%，是可持續速度（每小時 ${sustainable}%）的 ${ratio} 倍。新的自動工作先暫停，執行中的不受影響。`
 }
 
 type QuotaObservation = QuotaNotice & { active: boolean; episodeAtMs?: number }
@@ -93,10 +57,9 @@ export function createObservationPolicy(usedGains: Gains) {
     latched: ReadonlySet<string> = new Set()): QuotaObservation[] {
     const out: QuotaObservation[] = []
     let provider: BudgetProvider
-    let reading: PaceReading
     let gains: ReturnType<Gains> = []
     const usage = (connected: boolean, used?: number | null) => connected && typeof used === 'number' ? used : NaN
-    const instance = instantiate(undefined, undefined, {
+    const instance = instantiate({
       timestamp: (i: number) => history[i].at,
       latched: () => latched.has(paceKey(provider.id, provider.accountKey!)),
       at: (i: number) => history[i].at,
@@ -116,9 +79,6 @@ export function createObservationPolicy(usedGains: Gains) {
       },
       gain: (i: number) => gains[i]?.gain ?? 0,
       elapsed: (i: number) => gains[i]?.elapsedMs ?? 0,
-      emit(at: number, usedPercent: number, recentPerHour: number, sustainablePerHour: number, ratio: number, coverageMs: number) {
-        reading = { at, usedPercent, recentPerHour, sustainablePerHour, ratio, coverageMs }
-      },
       select(i: number) { provider = snapshot.providers[i]; return !provider.closing },
       sample_time: (i: number) => history[i].providerId === provider.id ? history[i].at : NaN,
       sample_usage: (i: number) => usage(history[i].connected, history[i].usedPercent),
@@ -128,7 +88,8 @@ export function createObservationPolicy(usedGains: Gains) {
       cap_percent: () => providerCap(provider),
       has_account: () => !!provider.accountKey,
       sprint: () => !!provider.sprint?.active,
-      report_account(since: number, unreadable: number, releaseAll: number, releaseOther: number, eligible: number, pace: -1 | 0 | 1 | 2, lowUsage: number, lowRemaining: number, surplus: number) {
+      report_account(since: number, unreadable: number, releaseAll: number, releaseOther: number, eligible: number, pace: -1 | 0 | 1 | 2,
+        lowUsage: number, lowRemaining: number, surplus: number, recent: number, sustainable: number, ratio: number) {
         const { id, name: accountName, accountKey, error } = provider
         const episodeAtMs = Number.isNaN(since) ? undefined : since
         const empty = { accountName, usedPercent: null, remainingPercent: null, resetAtMs: null }
@@ -144,7 +105,7 @@ export function createObservationPolicy(usedGains: Gains) {
         const details = { accountName, usedPercent, remainingPercent: 100 - usedPercent, resetAtMs: resetAtMs! }
         gains = []
         if (pace >= 0) out.push({ ...details, key, rule: 'pace', active: pace === 1, episodeAtMs: now,
-          ...(pace === 2 ? {} : { message: paceMessage(reading) }) })
+          ...(pace === 2 ? {} : { message: paceMessage(recent, sustainable, ratio) }) })
         const flags = { lowUsage, lowRemaining, surplus }
         for (const rule of Object.keys(flags) as (keyof typeof flags)[])
           out.push({ ...details, key: id + ':' + accountKey + ':' + rule, rule, active: !!flags[rule] })
@@ -211,7 +172,7 @@ export function renderSnapshot({ alarm, db, timeZone, settingModifiedAt, ledgerC
     }
     return value
   }
-  const instance = instantiate(undefined, undefined, noPoll, {
+  const instance = instantiate(noPoll, {
     query(ptr: number, size: number, args: number, count: number) {
       close()
       const statement = db.prepare(literal(ptr, size))

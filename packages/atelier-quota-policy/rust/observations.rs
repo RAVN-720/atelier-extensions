@@ -99,6 +99,9 @@ mod bridge {
             low_usage: bool,
             low_remaining: bool,
             surplus: bool,
+            recent: f64,
+            sustainable: f64,
+            ratio: f64,
         );
         fn report_pool(percent: f64, reset: f64, exhaust: f64, coverage: f64, active: bool);
     }
@@ -163,7 +166,17 @@ mod bridge {
                 let verdict = if pace {
                     crate::wasm::decide(&selection, slots.as_deref(), cap, latched())
                 } else {
-                    -1
+                    None
+                };
+                // Deliver measured values and the decision together. No
+                // temporary reading can survive into another account.
+                let (status, rates) = match verdict {
+                    None => (-1, [0.; 3]),
+                    Some(crate::Verdict::OverCap) => (2, [0.; 3]),
+                    Some(crate::Verdict::Measured(active, r)) => (
+                        active as i32,
+                        [r.recent, r.sustainable, r.ratio].map(crate::display_rate),
+                    ),
                 };
                 report_account(
                     account.unreadable.unwrap_or(f64::NAN),
@@ -171,10 +184,13 @@ mod bridge {
                     running || active,
                     known,
                     eligible,
-                    verdict,
+                    status,
                     used < low_usage,
                     remaining < low_remaining,
                     remaining > surplus && reset - now <= lead * HOUR,
+                    rates[0],
+                    rates[1],
+                    rates[2],
                 );
             }
             if pool.count != 0 {
