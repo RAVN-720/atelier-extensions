@@ -103,3 +103,23 @@ test('an exception or nested gain read cannot leak an index into the next poll',
   assert.throws(() => read(() => { throw Error('fixture') }), /fixture/)
   assert.deepEqual(read(rows => { assert.deepEqual(read(gains), first); return gains(rows) }), first)
 })
+
+test('dense and sparse providers get isolated prefixes across repeated gain callbacks', () => {
+  const hour = 3600000, now = 10 * hour, resetAtMs = now + 30 * hour
+  const providers = ['codex', 'claude', 'codex-secondary'].map(id => ({
+    id, name: id, accountKey: id, connected: true, weekly: { usedPercent: 34, resetAtMs }
+  }))
+  const history = [0, 0, 0, 0, 1, 2, 1, 2, 1, 2, 1, 2].map((id, index) => Object.freeze({
+    providerId: providers[id].id, accountKey: providers[id].id, at: now - (11-index)*hour/2,
+    usedPercent: index, connected: true, resetAtMs
+  }))
+  const calls = []
+  quotaPolicy.observations({ snapshot: { checkedAt: now, providers }, settings: {}, now,
+    history: Object.freeze(history), usedGains(rows) {
+      calls.push(rows.map(item => item.usedPercent))
+      const gains = rows.map(() => ({ gain: 1, elapsedMs: hour }))
+      rows.length = 0
+      return gains
+    } })
+  assert.deepEqual(calls, [[0,1,2,3], [0,1,2], [4,6,8,10], [4,6,8], [5,7,9,11], [5,7,9]])
+})

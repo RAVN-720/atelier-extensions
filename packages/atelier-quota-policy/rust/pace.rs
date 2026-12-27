@@ -2,13 +2,13 @@
 //! the high-water gains so every policy uses the same reset/flicker semantics.
 #![cfg_attr(target_arch = "wasm32", no_std)]
 
-mod observations;
 mod history;
-mod sprint;
+mod observations;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod queries;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod report;
+mod sprint;
 const HOUR: f64 = 3_600_000.0;
 #[no_mangle]
 pub extern "C" fn auto_starts_at(reset: f64) -> f64 {
@@ -83,25 +83,13 @@ enum Verdict {
     Measured(bool, Reading),
 }
 
-fn evaluate(
-    h: &mut impl History,
-    count: usize,
-    cap: f64,
-    latched: bool,
-    exact: Option<f64>,
-) -> Option<Verdict> {
+fn evaluate(h: &mut impl History, count: usize, cap: f64, latched: bool) -> Option<Verdict> {
     let last = count.checked_sub(1)?;
-    if let Some(at) = exact {
-        if h.at(last) != at {
-            return None;
-        }
-    } else if h.used(last) >= cap {
+    if h.used(last) >= cap {
         return Some(Verdict::OverCap);
     }
     let current = reading(h, count, cap)?;
-    let active = if exact.is_some() {
-        false
-    } else if latched {
+    let active = if latched {
         current.ratio >= CLEAR
     } else {
         // A lookup by timestamp includes all ties, even for the prior tick.
@@ -156,7 +144,7 @@ mod wasm {
         fn used(i: usize) -> f64;
         fn has_reset(i: usize) -> bool;
         fn reset(i: usize) -> f64;
-        fn prepare(count: usize);
+        fn prepare(count: usize, first: usize, ptr: *const u32);
         fn gain(i: usize) -> f64;
         fn elapsed(i: usize) -> f64;
         fn emit(at: f64, used: f64, recent: f64, sustainable: f64, ratio: f64, coverage: f64);
@@ -177,21 +165,34 @@ mod wasm {
             |hour, peak| unsafe { publish(hour, peak) },
         );
     }
-    struct Host;
-    // Each index addresses the sorted account slice supplied by the caller.
-    // No pointer or Rust reference crosses the Wasm boundary.
-    impl History for Host {
+    struct Host<'a> {
+        first: usize,
+        rows: Option<&'a [u32]>,
+    }
+    impl Host<'_> {
+        fn index(&self, i: usize) -> usize {
+            self.rows.map_or(self.first + i, |rows| rows[i] as usize)
+        }
+    }
+    impl History for Host<'_> {
         fn at(&self, i: usize) -> f64 {
-            unsafe { at(i) }
+            unsafe { at(self.index(i)) }
         }
         fn used(&self, i: usize) -> f64 {
-            unsafe { used(i) }
+            unsafe { used(self.index(i)) }
         }
         fn reset(&self, i: usize) -> Option<f64> {
-            unsafe { has_reset(i).then(|| reset(i)) }
+            let j = self.index(i);
+            unsafe { has_reset(j).then(|| reset(j)) }
         }
         fn prepare_gains(&mut self, count: usize) {
-            unsafe { prepare(count) }
+            unsafe {
+                prepare(
+                    count,
+                    self.first,
+                    self.rows.map_or(core::ptr::null(), |rows| rows.as_ptr()),
+                )
+            }
         }
         fn step(&self, i: usize) -> (f64, f64) {
             unsafe { (gain(i), elapsed(i)) }
@@ -214,9 +215,17 @@ mod wasm {
     pub extern "C" fn clear() -> f64 {
         CLEAR
     }
-    #[no_mangle]
-    pub extern "C" fn decide(count: usize, cap: f64, latched: bool, exact: bool, now: f64) -> i32 {
-        match evaluate(&mut Host, count, cap, latched, exact.then_some(now)) {
+    pub fn decide(
+        account: &history::Selection,
+        slots: Option<&[u32]>,
+        cap: f64,
+        latched: bool,
+    ) -> i32 {
+        let mut host = Host {
+            first: account.first,
+            rows: account.rows(slots),
+        };
+        match evaluate(&mut host, account.count, cap, latched) {
             None => -1,
             Some(Verdict::OverCap) => 2,
             Some(Verdict::Measured(active, r)) => {
@@ -239,37 +248,8 @@ pub extern "C" fn default_cap(claude: bool) -> f64 {
     }
 }
 
-// Only the newest eligible reading in a chronologically ordered poll
-// can settle the cap early. Unordered callers still sort before deciding.
-#[no_mangle]
-pub extern "C" fn sample(
-    matches: bool,
-    connected: bool,
-    used: f64,
-    at: f64,
-    now: f64,
-    latest: bool,
-    cap: f64,
-) -> u32 {
-    if !(matches && connected && (0.0..=100.0).contains(&used) && at <= now) {
-        0
-    } else if latest && used >= cap {
-        2
-    } else {
-        1
-    }
-}
-
 #[test]
-fn only_latest_valid_sample_can_clear_a_capped_account() {
+fn default_caps() {
     assert_eq!(default_cap(false), 95.);
     assert_eq!(default_cap(true), 90.);
-    for cap in [0., 72., 90., 95., 100.] {
-        assert_eq!(sample(true, true, cap, 1., 1., true, cap), 2);
-        assert_eq!(sample(true, true, cap, 1., 1., false, cap), 1);
-        assert_eq!(sample(true, false, cap, 1., 1., true, cap), 0);
-        assert_eq!(sample(false, true, cap, 1., 1., true, cap), 0);
-        assert_eq!(sample(true, true, cap, 2., 1., true, cap), 0);
-        assert_eq!(sample(true, true, f64::NAN, 1., 1., true, cap), 0);
-    }
 }

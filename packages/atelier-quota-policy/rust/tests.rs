@@ -34,11 +34,11 @@ fn samples() -> Samples {
 fn prior_tick_must_also_have_coverage() {
     let mut h = samples();
     assert!(matches!(
-        evaluate(&mut h, 3, 95., false, None),
+        evaluate(&mut h, 3, 95., false),
         Some(Verdict::Measured(false, _))
     ));
     assert!(matches!(
-        evaluate(&mut h, 4, 95., false, None),
+        evaluate(&mut h, 4, 95., false),
         Some(Verdict::Measured(true, _))
     ));
     assert_eq!(h.prefixes, [3, 2, 4, 3]);
@@ -61,12 +61,12 @@ fn latch_holds_at_clear_boundary() {
     let mut h = samples();
     h.reset = Some(48. * HOUR);
     assert!(matches!(
-        evaluate(&mut h, 4, 99., true, None),
+        evaluate(&mut h, 4, 99., true),
         Some(Verdict::Measured(true, _))
     ));
     h.reset = Some(48. * HOUR - 1.);
     assert!(matches!(
-        evaluate(&mut h, 4, 99., true, None),
+        evaluate(&mut h, 4, 99., true),
         Some(Verdict::Measured(false, _))
     ));
 }
@@ -74,14 +74,13 @@ fn latch_holds_at_clear_boundary() {
 #[test]
 fn unknowns_do_not_clear_an_alarm_but_cap_does() {
     let mut h = samples();
-    assert_eq!(evaluate(&mut h, 0, 99., true, None), None);
-    assert_eq!(evaluate(&mut h, 2, 99., true, None), None);
-    assert_eq!(evaluate(&mut h, 4, 99., false, Some(3. * HOUR + 1.)), None);
+    assert_eq!(evaluate(&mut h, 0, 99., true), None);
+    assert_eq!(evaluate(&mut h, 2, 99., true), None);
     h.reset = Some(3. * HOUR);
-    assert_eq!(evaluate(&mut h, 4, 99., true, None), None);
+    assert_eq!(evaluate(&mut h, 4, 99., true), None);
     h.reset = None;
-    assert_eq!(evaluate(&mut h, 4, 99., true, None), None);
-    assert_eq!(evaluate(&mut h, 4, 9., true, None), Some(Verdict::OverCap));
+    assert_eq!(evaluate(&mut h, 4, 99., true), None);
+    assert_eq!(evaluate(&mut h, 4, 9., true), Some(Verdict::OverCap));
 }
 
 #[test]
@@ -139,7 +138,7 @@ fn sweep_matches_sampling_each_start() {
 
 #[test]
 fn independent_alarm_windows() {
-    assert_eq!(auto_starts_at(5.0*HOUR), HOUR);
-    assert_eq!(changes_since(25.0*HOUR), HOUR);
-    assert_eq!(auto_starts_at(0.), -4.0*HOUR);
+    assert_eq!(auto_starts_at(5.0 * HOUR), HOUR);
+    assert_eq!(changes_since(25.0 * HOUR), HOUR);
+    assert_eq!(auto_starts_at(0.), -4.0 * HOUR);
 }
