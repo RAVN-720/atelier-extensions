@@ -3,10 +3,9 @@ import '@testing-library/jest-dom/vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { OwnerBet, OwnerRate } from '@atelier-shared/contracts/atelier-owner'
-import { OwnerPanel, formatOwnerRate, visibleBets } from './OwnerPanel'
+import { OwnerPanel, formatOwnerRate, visibleBets, type OwnerAPI } from './OwnerPanel'
 import { ownerStatusFixture } from '@atelier-client/test-fixtures/atelier-owner'
 import { ownerMock } from '@atelier-client/atelier-owner-mock'
-import { type OwnerAPI } from '@atelier-client/atelier-owner-transport'
 import { CallError } from '@atelier-client/transport'
 
 afterEach(() => { cleanup(); vi.useRealTimers() })
