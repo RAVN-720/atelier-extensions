@@ -1188,3 +1188,63 @@ test('Discord connections show shared project grants and submit only a selected 
   await waitFor(()=>calls.length===1)
   assert.deepEqual(calls,[{projectId:'p',service:'Discord Webhook',credential:'one'}])
 })
+
+test('phone restores only confirmed previews and reconciles them in place before allowing decisions', async t => {
+  const store = {}
+  const storage = {
+    onState(cb) { cb({active:true,params:{mode:'mobile'}}); return ()=>{} },
+    async getDrafts() { return store },
+    async setDrafts(change) { Object.assign(store,change) }
+  }
+  const item = {projectId:'sample',project:'Sample',id:'a',task:'Review',taskId:'a',revision:1,service:'Desk',
+    recipient:'Desk',target:'Case A',title:'Saved row',body:'Hello',attachments:[],mode:'agent',state:'pending',createdAt:1}
+  const first = mount(t,{...storage,async call(){return {items:[item],requests:{items:[{packageId:'test',id:'r',project:'Sample',
+    task:'Check',request:{operation:'Check',payload:'must not persist'}}],failed:[]}}}})
+  await waitFor(()=>Object.keys(store).length)
+  assert.doesNotMatch(JSON.stringify(store),/must not persist/)
+  first.w.close()
+  let resolve
+  const {w,$} = mount(t,{...storage,call(){return new Promise(done=>{resolve=done})}})
+  const row = await waitFor(()=>$('.thread-row'))
+  await waitFor(()=>resolve)
+  assert.match(w.document.body.textContent,/Saved row/)
+  assert.equal($('.thread textarea'),null)
+  assert.equal($('[role=alert]'),null)
+  resolve({items:[{...item,title:'Current row',revision:2}]})
+  await waitFor(()=>w.document.body.textContent.includes('Current row'))
+  assert.equal($('.thread-row'),row)
+  assert.doesNotMatch(w.document.body.textContent,/Saved row/)
+})
+
+test('a failed refresh keeps rows, only a sustained delay shows the quiet retry, and recovery clears it', async t => {
+  let refresh, revision = 0, attempts = 0, deadline
+  const {w,$} = mount(t,{
+    onState(cb) {
+      refresh = () => cb({active:true,revision:++revision,params:{mode:'mobile'}})
+      refresh()
+      return ()=>{}
+    },
+    async call() {
+      attempts++
+      if (attempts === 2 || attempts === 3) throw Error('Unavailable')
+      return {items:[],requests:{items:[{packageId:'test',id:'one',project:'Example',task:'Review',request:{operation:'Review'}}],failed:[]}}
+    }
+  })
+  const row = await waitFor(()=>$('.thread-row'))
+  const timer = w.setTimeout.bind(w)
+  w.setTimeout = (fn,ms,...args) => {
+    if (ms === 20000) deadline = fn
+    return timer(fn,ms,...args)
+  }
+  refresh()
+  await waitFor(()=>attempts===2)
+  refresh()
+  await waitFor(()=>attempts===3)
+  assert.equal($('[role=alert], [data-part=sync-hint]'),null)
+  assert.equal($('.thread-row'),row)
+  deadline()
+  const retry = await waitFor(()=>$('[data-part=sync-hint]'))
+  retry.click()
+  await waitFor(()=>attempts===4 && !$('[data-part=sync-hint]'))
+  assert.equal($('.thread-row'),row)
+})

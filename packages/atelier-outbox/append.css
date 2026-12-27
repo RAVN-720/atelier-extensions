@@ -1,0 +1,16 @@
+.inbox .row-clip { min-height: 0; overflow: hidden }
+
+@media (prefers-reduced-motion: no-preference) {
+  .inbox .row-wrap[data-append="enter"] {
+    animation: inbox-append var(--in-med) var(--in-ease);
+  }
+  .inbox .queue section[inert] {
+    opacity: 0;
+    transition: opacity var(--in-med) var(--in-ease);
+    pointer-events: none;
+  }
+}
+@keyframes inbox-append {
+  from { grid-template-rows: 0fr; opacity: 0; transform: translateY(-6px) }
+  to { grid-template-rows: 1fr; opacity: 1; transform: none }
+}

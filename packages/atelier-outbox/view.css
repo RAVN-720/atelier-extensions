@@ -437,6 +437,10 @@ dialog footer { margin-top:16px }
 .toast { max-width:min(640px,92vw) }
 .thread-back { display:none }
 @media(max-width:860px){
+  /* The Display button can be the leftmost tool. Anchor its menu to the full header. */
+  .inbox-top { position:relative }
+  .inbox-top > .anchor { position:static }
+  .inbox-top .display-menu[data-align=end] { right:8px; min-width:0; max-width:calc(100% - 16px) }
   .inbox main, .inbox main[data-pane] { display:grid; grid-template-columns:minmax(0,1fr) }
   .inbox main[data-pane=list] > :not(aside) { display:none }
   .inbox main[data-pane=detail] > aside { display:none }
@@ -447,9 +451,10 @@ dialog footer { margin-top:16px }
 }
 @media(max-width:560px){
   /* The tabs take the whole first line; the page tools wrap below them. */
-  .inbox-top { flex-wrap:wrap; row-gap:4px }
+  .inbox-top { flex-wrap:wrap; gap:4px; justify-content:flex-end }
+  .inbox-top .btn.display-trigger { padding-inline:4px }
+  .inbox-top .btn, .display-menu .atelier-select-trigger { min-height:44px; min-width:44px }
   .inbox-top > .inbox-tabs { flex-basis:100% }
-  .inbox-top > .anchor { margin-inline-start:auto }
   .inbox .thread > header > .source-mark { display:none }
 }
 
@@ -518,3 +523,10 @@ dialog footer { margin-top:16px }
 
 .service-request pre { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; font-size:var(--text-sm) }
 .service-request .work-task { white-space:normal; overflow-wrap:anywhere; text-align:start; justify-content:start }
+
+.inbox .rail [data-part=sync-hint], [data-part=sync-hint] {
+  color:var(--ink-3,var(--ink-2));
+  background:transparent;
+  box-shadow:none;
+}
+[data-part=sync-hint] svg { width:15px; height:15px }

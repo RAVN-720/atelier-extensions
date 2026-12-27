@@ -5,7 +5,7 @@ const { t: uiText } = compiledMessages(viewCatalog)
 import { Fragment, useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ArrowDownUp, ArrowLeft, ArrowRight, Bot, CalendarClock, Check, EyeOff, PenLine, ChevronDown, CircleAlert, CircleHelp, CirclePause, Clock, ExternalLink, FileText, Github, Hourglass, ListTodo, MessageSquare, MessageSquareReply,
-  Paperclip, Presentation, Rows3, Search, Send, Settings2, SkipForward, Slack, SlidersHorizontal, Undo2, X } from 'lucide-react'
+  Paperclip, Presentation, Rows3, Search, Send, Settings2, SkipForward, Slack, SlidersHorizontal, Undo2, WifiOff, X } from 'lucide-react'
 import { Button, Checkbox, Input, MultilineInput, Pressable, Radio } from '../../view-ui/Controls'
 import { CredentialButton, credentialLabel } from '../../view-ui/CredentialButton'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
@@ -14,6 +14,8 @@ import { SelectField } from '../../view-ui/SelectField'
 import replies from './acknowledgments.cjs'
 import threadsModule from './threads.cjs'
 import './view.css'
+import './append.css'
+import { useAppend } from '../../view-ui/useAppend'
 import { Voice } from './voice'
 import { DraftInput, DraftText } from './mention-editor'
 
@@ -234,18 +236,49 @@ function Working({ tasks, openTask }) {
 
 const canSkip = t => t.source === 'slack' && t.state === 'working'
 
-function ThreadRow({ ignore, t, zone, current, onSelect, picked, toggle, selectable, leaving, skip, busy }) {
-  useUiLocale()
-  const scheduled = t.drafts.find(d => d.state === 'scheduled' && d.sendAt)
+function previewText(t) {
+  if (t.preview != null) return t.preview
   const context = [...t.drafts].reverse().find(d => d.context)
   const message = t.messages[t.messages.length - 1]
   const lead = [...t.drafts].reverse().find(d => d.state === t.state) || t.drafts[t.drafts.length - 1]
   const speaker = context?.recipient && context.recipient !== t.place ? context.recipient + '：' : ''
-  const snippet = t.request ? t.task : !lead || t.state === 'working' || (t.state === 'attention' && message?.attention)
+  return t.request ? t.task : !lead || t.state === 'working' || (t.state === 'attention' && message?.attention)
     ? (lead && message.author && message.text ? message.author + '：' : '') + message.text
     : context ? speaker + context.context : uiText('新訊息：') + (lead.text || lead.actions?.[0]?.title || '')
+}
+
+// This host store is scoped to the package and workspace connection. Persist
+// list presentation only, never action payloads, files or unsaved edits.
+const previewKey = 'inbox-preview-v1'
+function savePreview(threads, data) {
+  const previews = threads.map(t => ({
+    id:t.id, title:t.title, project:t.project, task:t.task, service:t.service, source:t.source,
+    place:t.place, latest:t.latest, nextSend:t.nextSend, pending:t.pending, state:t.state,
+    preview:String(previewText(t) || '').slice(0,200), request:!!t.request,
+    tasks:t.tasks.slice(0,1).map(({state}) => ({state})), messages:[],
+    drafts:t.drafts.filter(d => d.state === 'scheduled').slice(0,1).map(({state,sendAt}) => ({state,sendAt}))
+  }))
+  const raw = JSON.stringify({ previews, canSkip:data.canSkip, canIgnore:data.canIgnore })
+  bridge.setDrafts?.({[previewKey]:raw.length <= 512000 ? raw : null})?.catch(() => {})
+}
+
+async function restorePreview() {
+  const raw = (await bridge.getDrafts?.())?.[previewKey]
+  if (!raw) return
+  const value = JSON.parse(raw)
+  if (!Array.isArray(value?.previews) || !value.previews.every(t => typeof t?.id === 'string' &&
+    typeof t.project === 'string' && typeof t.preview === 'string' && Array.isArray(t.tasks) &&
+    (t.state !== 'working' || t.tasks[0]) && Array.isArray(t.drafts) && Array.isArray(t.messages))) return
+  for (const t of value.previews) t.nextSend ??= Infinity
+  return {...value, items:[], core:[], messages:[]}
+}
+
+function ThreadRow({ phase, ignore, t, zone, current, onSelect, picked, toggle, selectable, leaving, skip, busy }) {
+  useUiLocale()
+  const scheduled = t.drafts.find(d => d.state === 'scheduled' && d.sendAt)
+  const snippet = previewText(t)
   const soon = scheduled && scheduled.sendAt - Date.now() < 6 * 86400000
-  return <div className="row-wrap" data-leaving={leaving || undefined}><div className="line row thread-row" data-current={current}>
+  return <div className="row-wrap" data-append={phase} inert={leaving || undefined} data-leaving={leaving || undefined}><div className="row-clip"><div className="line row thread-row" data-current={current}>
     {selectable && !t.request && (!skip || canSkip(t)) && <Checkbox checked={picked} onChange={() => toggle([t])} aria-label={uiText('選取 ') + t.title}/>}
     <Pressable aria-current={current} onClick={() => onSelect(t.id)}>
       <SourceMark source={t.source} name={sourceName(t.source, t.service)}/>
@@ -266,25 +299,27 @@ function ThreadRow({ ignore, t, zone, current, onSelect, picked, toggle, selecta
         aria-label={uiText('忽略訊息') + ' ' + t.title} disabled={busy} onClick={() => ignore(t)}><EyeOff/></Button>}
       {skip && canSkip(t) && <Button variant="icon" className="row-skip" title={uiText("略過")} aria-label={uiText('略過 ') + t.title} disabled={busy} onClick={() => skip([t])}><SkipForward/></Button>}
     </div>}
-  </div></div>
+  </div></div></div>
 }
 
-function Queue({ rows, grouping, current, leaving, picked, ...rest }) {
+function Queue({ rows, motionScope, grouping, current, leaving, picked, ...rest }) {
   useUiLocale()
   const [folded, fold] = useState(new Set())
-  return <div className="queue">{groupRows(rows, grouping).map(([key, items]) => {
+  const { visible, phase } = useAppend(rows, { scope: motionScope, duration: LEAVE_MS, leaving })
+  return <div className="queue">{groupRows(visible, grouping).map(([key, items]) => {
+    const count = items.filter(row => phase(row) !== 'exit').length
     const name = grouping === 'source' ? sourceName(key, items[0].service) : grouping === 'task' ? items[0].task : key
-    return <section key={key}>
+    return <section key={key} inert={!count || undefined}>
       {key && <div className="group-title line">
         <Pressable aria-expanded={!folded.has(key)} onClick={() => { const next = new Set(folded); next.has(key) ? next.delete(key) : next.add(key); fold(next) }}>
           <ChevronDown className="fold"/>
           {grouping === 'source' && <SourceMark source={key} name={name} size="sm"/>}<strong>{name}</strong>
           {grouping === 'task' && <small>{items[0].project}</small>}
-          <small className="end">{items.length} {uiText("串")}</small>
+          <small className="end">{count} {uiText("串")}</small>
         </Pressable>
       </div>}
       <div className="group-body" data-folded={folded.has(key) || undefined}><div>
-        {items.map(t => <ThreadRow key={t.id} t={t} current={t.id === current} leaving={leaving.has(t.id)} picked={picked.has(t.id)} {...rest}/>)}
+        {items.map(t => <ThreadRow key={t.id} t={t} current={t.id === current} phase={phase(t)} leaving={leaving.has(t.id) || phase(t) === 'exit'} picked={picked.has(t.id)} {...rest}/>)}
       </div></div>
     </section>
   })}</div>
@@ -624,9 +659,9 @@ function Thread({ t, tab, zone, learning, skip, ignore, back, known, connections
 // Only confirmed revisions can enter a decision. Keep local changes on failed or stale writes.
 function useQueue() {
   const [mobile, setMobile] = useState(false)
-  const [data, setData] = useState(null), [error, setError] = useState('')
+  const [data, setData] = useState(null), [error, setError] = useState(false)
   const [edits, setEdits] = useState(new Map()), drafts = useRef(new Map())
-  const inflight = useRef(new Map()), version = useRef(0), timers = useRef(new Map()), errors = useRef(0), naming = useRef(null)
+  const inflight = useRef(new Map()), version = useRef(0), timers = useRef(new Map()), deadline = useRef(null), naming = useRef(null)
   function put(items) {
     version.current++
     setData(old => ({ ...old, items: old.items.map(row => {
@@ -638,7 +673,11 @@ function useQueue() {
     setData(old => ({ ...old, requests: { ...old.requests,
       items: old.requests.items.filter(row => row.packageId !== packageId || row.id !== id) } }))
   }
+  function watchRead() {
+    deadline.current ??= setTimeout(() => setError(true), 20000)
+  }
   async function read() {
+    watchRead()
     const seq = ++version.current
     try {
       const result = await call('list')
@@ -648,19 +687,28 @@ function useQueue() {
       setData(old => {
         let next = result
         // Keep the last confirmed rows for a provider that failed to refresh.
+        if (next.requests?.failed.length) {
+          const held = (old?.previews || old?.held || []).filter(t => t.request &&
+            next.requests.failed.some(id => t.id.startsWith(id + ':')))
+          if (held.length) next = { ...next, held }
+        }
         if (next.requests?.failed.length && old?.requests) {
           next = { ...next, requests: { ...next.requests, items: [...next.requests.items, ...old.requests.items.filter(r => next.requests.failed.includes(r.packageId))] } }
         }
-        return old && JSON.stringify(old.requests) === JSON.stringify(next.requests) && old.canIgnore === next.canIgnore && JSON.stringify(old.messages) === JSON.stringify(next.messages) && JSON.stringify(old.names) === JSON.stringify(next.names) && JSON.stringify(old.learning) === JSON.stringify(next.learning) && old.items.length === next.items.length &&
+        return old && !old.previews && old.canSkip === next.canSkip && JSON.stringify(old.requests) === JSON.stringify(next.requests) && old.canIgnore === next.canIgnore && JSON.stringify(old.messages) === JSON.stringify(next.messages) && JSON.stringify(old.names) === JSON.stringify(next.names) && JSON.stringify(old.learning) === JSON.stringify(next.learning) && old.items.length === next.items.length &&
         old.items.every((r, i) => matches(r, next.items[i]) && r.state === next.items[i].state && r.eligible === next.items[i].eligible && r.automatic === next.items[i].automatic) &&
         old.core.length === next.core.length && old.core.every((r, i) => matches(r, next.core[i])) ? old : next
       })
-      errors.current = 0; setError('')
+      if (!result.requests?.failed.length) {
+        clearTimeout(deadline.current)
+        deadline.current = null
+        setError(false)
+      }
       if (result.namesPending) { clearTimeout(naming.current); naming.current = setTimeout(read, 1500) }
-    } catch (e) { if (seq === version.current && ++errors.current >= 2) setError(failure(e)) }
+    } catch { /* Keep the last snapshot and the original deadline through retries. */ }
   }
   useEffect(() => {
-    let active = false, rev, timer, reading = false, pending = false
+    let active = false, rev, timer, reading = false, pending = false, restored = false
     async function refreshQueue() {
       if (!active) return
       if (reading) { pending = true; return }
@@ -669,12 +717,18 @@ function useQueue() {
     }
     const stop = bridge.onState(state => {
       setMobile(state.params?.mode === "mobile")
+      if (state.active && state.params?.mode === 'mobile' && !restored) {
+        restored = true
+        restorePreview().then(value => {
+          if (active && value) setData(old => old ?? value)
+        }).catch(() => {})
+      }
       const refresh = state.active && (!active || state.revision !== rev)
       active = state.active; rev = state.revision
       if (refresh && !timer) timer = setTimeout(() => { timer = null; refreshQueue() }, 120)
     })
     const tick = setInterval(refreshQueue, 6000)
-    return () => { active = false; stop(); clearInterval(tick); clearTimeout(timer); clearTimeout(naming.current) }
+    return () => { active = false; version.current++; clearTimeout(deadline.current); stop(); clearInterval(tick); clearTimeout(timer); clearTimeout(naming.current) }
   }, [])
   function setDraft(id, draft) {
     if (draft) drafts.current.set(id, draft)
@@ -945,7 +999,7 @@ function Inbox() {
       return d.editable && edit && edit.revision === r.revision ? { ...d, body: edit.body, mentions: edit.mentions } : d
     })
   ].map(named(data.names)) : []
-  const threads = groupThreads(all, (data?.messages || []).map(received(data?.names))).map(t => {
+  const threads = data?.previews ?? groupThreads(all, (data?.messages || []).map(received(data?.names))).map(t => {
     const talk = talkRef(t)
     const title = talk && talkTitle(t, talkCache.get(talkKey(talk))?.data, data?.names)
     return { ...t, talk, ...(title ? { title } : {}) }
@@ -957,23 +1011,31 @@ function Inbox() {
       state: 'pending', latest: row.createdAt || 0, nextSend: Infinity, drafts: [], messages: [], tasks: []
     })
   }
+  useEffect(() => {
+    if (mobile && data && !data.previews && !edits.size && !coreBodies.size && !data.requests?.failed.length) {
+      savePreview(threads, data)
+    }
+  }, [mobile, data, edits, coreBodies])
+  // A provider outage must not remove its cached requests or authorize them.
+  if (data?.held) threads.push(...data.held)
   const counts = Object.fromEntries(Object.keys(tabs).map(k => [k, threads.filter(t => t.state === k).length]))
   const needle = query.trim().toLowerCase()
   const rows = threads.filter(t => (t.state === tab || leaving.has(t.id)) && (!source || t.source === source) &&
-    (!needle || [t.project, t.task, t.place, t.title, ...t.drafts.flatMap(d => [d.text, d.context, d.task, d.recipient]), ...t.messages.flatMap(m => [m.author, m.text]), ...t.tasks.map(x => x.title)].join(' ').toLowerCase().includes(needle)))
+    (!needle || [t.project, t.task, t.place, t.title, t.preview, ...t.drafts.flatMap(d => [d.text, d.context, d.task, d.recipient]), ...t.messages.flatMap(m => [m.author, m.text]), ...t.tasks.map(x => x.title)].join(' ').toLowerCase().includes(needle)))
     .sort(orders[ordering])
   // A phone detail stays open when an edit removes the last search match.
-  const selected = (mobile ? threads : rows).find(t => t.id === current && (t.state === tab || leaving.has(t.id)))
-  const item = selected || rows[0]
+  const selected = !data?.previews && (mobile ? threads : rows).find(t => t.id === current && (t.state === tab || leaving.has(t.id)))
+  const candidate = selected || rows[0]
+  const item = candidate?.preview != null ? null : candidate
   // 略過 needs host API 1.31; an older host lists 正在處理中 without it.
-  const ignore = tab === 'working' && data?.canIgnore ? thread => {
+  const ignore = !data?.previews && tab === 'working' && data?.canIgnore ? thread => {
     const message = [...thread.messages].reverse().find(m => !m.completed)
     if (message) configure({ messageId: message.id, project: thread.project, service: thread.service, title: thread.title })
   } : null
   const skippable = tab === 'working' && !!data?.canSkip
   const selectable = tab === 'pending' || tab === 'scheduled' || skippable
   const eligible = skippable ? rows.filter(canSkip) : rows.filter(t => !t.request)
-  const chosen = eligible.filter(t => picked.has(t.id))
+  const chosen = data?.previews ? [] : eligible.filter(t => picked.has(t.id))
   const barExit = useExit(selectable && chosen.length > 0, 200)
   // Rows name the people of a DM, so the conversations on this tab load one at a time, the newest first.
   const unread = rows.filter(t => t.talk && t.drafts.length && !talkCache.has(talkKey(t.talk))).slice(0, 12).map(t => t.talk)
@@ -982,7 +1044,8 @@ function Inbox() {
     ;(async () => { for (const ref of unread) { if (stopped) return; await loadTalk(ref) } })()
     return () => { stopped = true }
   }, [unread.map(talkKey).join()])
-  if (!data) return error ? <div role="alert">{error}<Button onClick={read}>{uiText("重試")}</Button></div> : <LoadingSkeleton label={uiText("訊息匣")}/>
+  const hint = error && <Button variant="icon" data-part="sync-hint" title={uiText('重試')} aria-label={uiText('重試')} onClick={read}><WifiOff size={15}/></Button>
+  if (!data) return <>{hint}<LoadingSkeleton label={uiText("訊息匣")}/></>
   const present = [...new Set(threads.filter(t => t.state === tab).map(t => t.source))]
   const failed = [...edits.values()].filter(r => r.issue)
   const state = tab === 'scheduled' ? 'scheduled' : 'pending'
@@ -1164,16 +1227,14 @@ function Inbox() {
       close={() => configure(false)} changed={() => { pick(new Set()); read(); if (settings?.messageId) flash(uiText('已忽略，可到「忽略規則」恢復同步。')) }}/>}
     {settings === 'learning' && <Learning data={data} read={read} close={() => configure(false)}/>}
     {settings === true && <Connections close={() => configure(false)}/>}
-    {error && <div role="alert">{error} <Button onClick={read}>{uiText("重試")}</Button></div>}
-    {!!data.requests?.failed.length && <div role="alert">{uiText('無法更新待確認的操作。')} {data.requests.failed.map(id => sourceName(requestSources[id])).join(', ')} <Button onClick={read}>{uiText("重試")}</Button></div>}
     {failed.length > 0 && <div role="alert">{failed.length} {uiText("則修改尚未儲存")} <Button onClick={() => { setTab('pending'); choose(threads.find(t => t.drafts.some(d => d.id === failed[0].id))?.id || '') }}>{uiText("查看")}</Button></div>}
     {/* A narrow page shows the list or the open thread, not both squeezed. */}
-    <main data-pane={selected ? 'detail' : 'list'}>
+    <main data-pane={selected && item ? 'detail' : 'list'}>
       <aside>
         <div className="line rail">
           {selectable && eligible.length > 0 && <Checkbox aria-label={uiText("選取全部")} ref={el => { if (el) el.indeterminate = chosen.length > 0 && chosen.length < eligible.length }}
             checked={eligible.length > 0 && chosen.length === eligible.length} disabled={!eligible.length} onChange={() => toggle(eligible)}/>}
-          <Search/><Input type="search" placeholder={uiText("搜尋訊息串、專案或內容")} aria-label={uiText("搜尋")} value={query} onChange={e => { search(e.target.value); pick(new Set()) }}/>
+          {hint || <Search/>}<Input type="search" placeholder={uiText("搜尋訊息串、專案或內容")} aria-label={uiText("搜尋")} value={query} onChange={e => { search(e.target.value); pick(new Set()) }}/>
         </div>
         <div className="line source-filter" role="group" aria-label={uiText("來源")}>
           <Pressable aria-pressed={!source} onClick={() => setSource('')}>{uiText("全部")}</Pressable>
@@ -1182,7 +1243,7 @@ function Inbox() {
               <SourceMark source={s} name={sourceName(s)} size="sm"/>{sourceName(s)}</Pressable>)}
           {ignore && <Pressable className="end" aria-haspopup="dialog" onClick={() => configure('ignored')}><EyeOff/>{uiText('忽略規則')}</Pressable>}
         </div>
-        <Queue ignore={ignore} rows={rows} zone={zone} current={item?.id} onSelect={choose} grouping={grouping} picked={picked} toggle={toggle} selectable={selectable} leaving={leaving}
+        <Queue motionScope={JSON.stringify([tab,source,needle,grouping,ordering])} ignore={ignore} rows={rows} zone={zone} current={item?.id} onSelect={choose} grouping={grouping} picked={picked} toggle={toggle} selectable={selectable} leaving={leaving}
           skip={skippable ? skip : null} busy={busy}/>
       </aside>
       {item?.request ? <article className="panel thread service-request" key={item.id}>
@@ -1201,7 +1262,7 @@ function Inbox() {
       </article> : item ? <Thread ignore={ignore} mobile={mobile} key={item.id} t={item} tab={tab} zone={zone} learning={data.learning} settings={() => configure('learning')} act={act} busy={busy} skip={skippable ? skip : null}
         back={() => choose('')} known={data.names} connections={() => configure(true)}
         update={update} save={save} revert={revert} uploading={setUploads} setBody={setBody} openTask={openTask}/>
-        : <div className="panel empty">{query || source ? uiText('沒有符合的訊息串') : uiText('目前沒有') + tabs[tab] + uiText('的訊息')}</div>}
+        : candidate ? null : <div className="panel empty">{query || source ? uiText('沒有符合的訊息串') : uiText('目前沒有') + tabs[tab] + uiText('的訊息')}</div>}
     </main>
     {barExit.mounted && <footer className="line bar panel" data-state={barExit.state}>
       <strong>{uiText("已選")} {chosen.length} {uiText("串")}</strong>
