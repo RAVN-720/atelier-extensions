@@ -258,17 +258,25 @@ var require_scheduler = __commonJS({
       return { ask, hasBudget, translate, next };
     };
     exports2.activate = (context) => {
-      const stops = /* @__PURE__ */ new Set();
+      const stops = /* @__PURE__ */ new Map();
+      let disposed = false;
       context.onDispose(() => {
-        for (const stop of stops) stop();
+        disposed = true;
+        for (const stop of stops.values()) stop();
         stops.clear();
       });
       context.features.register("workflow-translation-scheduler", {
         start(host) {
+          if (disposed) return () => {
+          };
+          const key = host.wake;
           const stop = exports2.startTranslationScheduler(host);
-          stops.add(stop);
+          stops.get(key)?.();
+          stops.set(key, stop);
           return () => {
-            if (stops.delete(stop)) stop();
+            if (stops.get(key) !== stop) return;
+            stops.delete(key);
+            stop();
           };
         }
       });

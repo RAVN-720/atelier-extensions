@@ -262,3 +262,35 @@ test('keeps long reply storage separate across alternating short and oversized f
   }
   assert.equal(policy.memory.buffer.byteLength, bytes)
 })
+
+test('replacing a scheduler for one wake releases its timers and leaves other hosts live', t => {
+  const timers = new Set()
+  t.mock.method(globalThis, 'setTimeout', () => {
+    const timer = { unref() {} }
+    timers.add(timer)
+    return timer
+  })
+  t.mock.method(globalThis, 'clearTimeout', timer => timers.delete(timer))
+  let scheduler, dispose
+  activate({
+    features: { register(id, api) { if (id === 'workflow-translation-scheduler') scheduler = api } },
+    onDispose(callback) { dispose = callback }
+  })
+  const wake = {}, other = {}
+  const start = wake => scheduler.start({ wake, active: () => false })
+  const first = start(wake)
+  wake.translate()
+  assert.equal(timers.size, 2)
+  const second = start(wake)
+  assert.equal(timers.size, 1)
+  first()
+  wake.translate()
+  assert.equal(timers.size, 2)
+  start(other)
+  assert.equal(timers.size, 3)
+  second()
+  assert.equal(timers.size, 1)
+  dispose()
+  start(other)
+  assert.equal(timers.size, 0)
+})
