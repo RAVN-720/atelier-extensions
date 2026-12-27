@@ -88,7 +88,24 @@ const gb = (bytes: number) => (bytes / 1e9).toFixed(1)
 const time = (at: number) => new Date(at).toLocaleString('zh-TW', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
 const titleFor = (sample: DiskSample) => `磁碟清理：使用率 ${Math.round(sample.usedPercent)}%`
 const reading = (s: DiskSample) => `最新量測：${time(s.at)} 使用率 ${Math.round(s.usedPercent)}%，可用 ${gb(s.availableBytes)} GB。`
-function notesFor(s: DiskSample, line: number | undefined, pruned?: ArtifactPruneSummary | null): string {
+function notesFor(s: DiskSample, line: number | undefined, pruned?: ArtifactPruneSummary | null, platform = process.platform): string {
+  const measurement = `Atelier 偵測到這台主機的資料磁碟使用率達 ${Math.round(s.usedPercent)}%（${line == null ? '門檻 90%' : `可用空間低於警戒線 ${gb(line)} GB`}）${s.simulated ? '（模擬量測，用於驗證）' : ''}。
+量測時間 ${time(s.at)}：Atelier 資料夾所在磁碟（${s.path}）總容量 ${gb(s.totalBytes)} GB，可用 ${gb(s.availableBytes)} GB。`
+  if (platform === 'win32') {
+    const retention = s.simulated ? '模擬量測未執行自動清理。' : pruned
+      ? `本輪自動清理回報釋出 ${(pruned.freedBytes / 1024 ** 3).toFixed(1)} GiB。` : ''
+    return `${measurement}
+
+這是 Windows 主機，請依序處理。
+1. 先花最多 15 分鐘做唯讀盤點。量各磁碟根目錄與使用者資料夾第一層、Atelier 工作資料夾的 jobs、host、host-data、subscription-lanes 與記錄檔、桌面 App 的 updates、pagefile.sys、hiberfil.sys、Windows Update 與 WinSxS 的大小。列出最近 7 天增加最多的類別，對照記憶體警告時段與分頁檔大小。查不到的資料請說明原因。
+2. 使用者開啟自動清理時已授權直接清理確認可重建且沒有程式在使用的資料。不確定就跳過。不要結束別人的程序，也不要改分頁檔、休眠或系統設定。
+3. 原始碼、未提交的工作、對話與帳號資料、憑證、瀏覽器設定檔、Simulator 資料和備份一律不動。工作目錄、jobs 與 host 版本只量大小，這些由 Atelier 自己管理，請不要手動刪除。
+4. 請用繁體中文向使用者回報清理前後的可用 GiB、釋出 GiB、各類別大小與成長來源、清掉的類別、各未清項目與原因。需要使用者決定的項目請編號列出。只列類別與大小，不列私人檔名。
+
+${retention}對話結束 10 分鐘後，Atelier 會自己量測結果並關閉這個任務。
+
+${reading(s)}`
+  }
   const skippedExtensions = [['artifact-retention', '建置產物清理'], ['worktree-caches', '工作目錄快取清理'], ['agent-outputs', '代理輸出封存']]
     .filter(([key]) => pruned?.skipped[key] === 'extension-unavailable').map(([, label]) => label)
   let retention = ''
@@ -96,8 +113,7 @@ function notesFor(s: DiskSample, line: number | undefined, pruned?: ArtifactPrun
   else if (pruned) retention = skippedExtensions.length
     ? `本輪自動保留作業回報釋出 ${gb(pruned.freedBytes)} GB。${skippedExtensions.join('、')}擴充未啟用，已略過。`
     : `Atelier 已先自動清理舊的 daemon 發布版本、TestFlight 建置、CI 工作目錄，已結束任務工作目錄裡可重建的依賴與快取，已結束、閒置且已完整推送的整個工作目錄${pruned.failures?.['agent-outputs'] ? '' : '，以及已結束且超過 14 天的代理輸出檔（先封存到 B2）'}，釋出 ${gb(pruned.freedBytes)} GB。`
-  return `Atelier 偵測到這台主機的資料磁碟使用率達 ${Math.round(s.usedPercent)}%（${line == null ? '門檻 90%' : `可用空間低於警戒線 ${gb(line)} GB`}）${s.simulated ? '（模擬量測，用於驗證）' : ''}。
-量測時間 ${time(s.at)}：Atelier 資料夾所在磁碟（${s.path}）總容量 ${gb(s.totalBytes)} GB，可用 ${gb(s.availableBytes)} GB。
+  return `${measurement}
 
 請依 ${SKILL_PATH} 處理：先手動執行既有的 task-cache-recycler，看它的報告；仍不足再做有範圍的診斷，只清確認可重建、而且沒有在使用的資料。
 
@@ -276,12 +292,12 @@ function pressureThrottle(host: DiskCleanupHost, deps: DiskCleanupDeps) {
 }
 
 /** The host provides its existing task operations and current SQLite connection. */
-export function createDiskCleanupService(host: DiskCleanupHost) {
-  return createService(host)
+export function createDiskCleanupService(host: DiskCleanupHost, platform = process.platform) {
+  return createService(host, undefined, platform)
 }
 
 interface Installation { disposed: boolean; stops: Set<() => void> }
-function createService(host: DiskCleanupHost, installation?: Installation) {
+function createService(host: DiskCleanupHost, installation?: Installation, platform = process.platform) {
   const sql = host.db
   // Hosts without the warning line keep the original 90% usage threshold.
   const taskLine = (sample: DiskSample) => host.taskFreeBytes?.(sample.totalBytes)
@@ -315,6 +331,9 @@ function createService(host: DiskCleanupHost, installation?: Installation) {
   async function pruneArtifactRoots(): Promise<ArtifactPruneSummary | null> {
     try {
       const repo = host.sourceRepository()
+      if (platform === 'win32' && !repo) {
+        return { freedBytes: 0, deleted: 0, skipped: { 'artifact-retention': 'data-path-missing' } }
+      }
       if (!repo || !existsSync(join(repo, 'scripts/artifact-retention.mjs'))) throw new Error('Artifact retention script unavailable')
       const liveCommit = host.bundleCommit()
       const { stdout } = await (host.runChild ?? runChild)(process.execPath, [join(repo, 'scripts/artifact-retention.mjs'), '--json', '--data', host.dataPath(), '--repo', repo,
@@ -359,7 +378,7 @@ function createService(host: DiskCleanupHost, installation?: Installation) {
   function getDiskCleanupStatus(): DiskCleanupStatus {
     const s = state()
     const rows = sql().prepare('SELECT * FROM disk_cleanup_runs ORDER BY rowid DESC LIMIT 20').all() as Run[]
-    return { enabled: !!s.enabled, thresholdPercent: DISK_CLEANUP_THRESHOLD_PERCENT,
+    return { ...(platform === 'win32' ? { available: true } : {}), enabled: !!s.enabled, thresholdPercent: DISK_CLEANUP_THRESHOLD_PERCENT,
       lastSample: s.last_sample_at == null ? null : { at: s.last_sample_at, path: s.last_path!, totalBytes: s.last_total_bytes!, availableBytes: s.last_available_bytes!, usedPercent: s.last_used_percent!, ...(s.last_simulated ? { simulated: true } : {}) },
       records: rows.map(r => record({ ...r, chat_failed: Number(r.status === 'open' && !!r.task_id && !!sql().prepare(failedChatSql).get(r.task_id)) })) }
   }
@@ -595,7 +614,7 @@ function createService(host: DiskCleanupHost, installation?: Installation) {
             }
             return
           }
-          const taskId = deps.createTask({ title: titleFor(sample), notes: notesFor(sample, taskLine(sample), pruned) })
+          const taskId = deps.createTask({ title: titleFor(sample), notes: notesFor(sample, taskLine(sample), pruned, platform) })
           created = insertRun('task', taskId, sample, null)
         }).immediate() } catch (error) {
           if ((error as { code?: string }).code !== 'SQLITE_CONSTRAINT_UNIQUE' || !(error instanceof Error)

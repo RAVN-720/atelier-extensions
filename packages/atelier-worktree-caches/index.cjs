@@ -431,7 +431,7 @@ function validPressure(p, domain, freedBytes, dryRun, early, queued = 0) {
   if (availableBefore === null || availableAfter === null) return deltaBytes === null && (availableBefore === null || count(availableBefore)) && (availableAfter === null || count(availableAfter));
   return !!policy.volume(numeric(availableBefore), numeric(availableAfter), numeric(deltaBytes));
 }
-function createWorktreeCacheService(host, script, profile = () => ({})) {
+function createWorktreeCacheService(host, script, profile = () => ({}), platform = process.platform) {
   let live;
   let closing;
   function stopChildren() {
@@ -478,6 +478,19 @@ function createWorktreeCacheService(host, script, profile = () => ({})) {
     return fresh(manifest, Date.now()) ? manifest : null;
   }
   async function prune(options, early) {
+    const skipped = (reason) => ({
+      freedBytes: 0,
+      deleted: 0,
+      skipped: { "worktree-caches": reason },
+      availableBefore: 0,
+      availableAfter: 0,
+      dryRun: !!options.dryRun,
+      reportPath: null,
+      planned: 0,
+      removedWorktrees: 0,
+      plannedWorktrees: 0
+    });
+    if (platform === "win32") return skipped("unsupported-platform");
     let requestFile;
     try {
       if (!(0, import_node_fs.existsSync)(script)) throw new Error("Worktree cache script unavailable");
@@ -486,18 +499,7 @@ function createWorktreeCacheService(host, script, profile = () => ({})) {
       if (typeof host.worktreeOwners === "function") {
         manifest = await snapshot();
         if (closing) return null;
-        if (!manifest) return {
-          freedBytes: 0,
-          deleted: 0,
-          skipped: { "worktree-caches": "refs-unavailable" },
-          availableBefore: 0,
-          availableAfter: 0,
-          dryRun: !!options.dryRun,
-          reportPath: null,
-          planned: 0,
-          removedWorktrees: 0,
-          plannedWorktrees: 0
-        };
+        if (!manifest) return skipped("refs-unavailable");
         requestFile = (0, import_node_path2.join)(host.retentionDirectory(), `worktree-owners-${(0, import_node_crypto.randomUUID)()}.json`);
         host.writePrivateJson(requestFile, manifest);
         ownersArgument = "--owners-file";

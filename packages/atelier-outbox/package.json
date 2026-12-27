@@ -117,6 +117,7 @@
     "slack-dm.cjs",
     "invites.cjs",
     "direct.cjs",
+    "discord.cjs",
     "workspace.cjs",
     "threads.cjs",
     "rich-text.cjs",
