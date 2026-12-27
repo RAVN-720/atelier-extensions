@@ -295,7 +295,7 @@ function efficiencyMetricNote(db: Database.Database, key: EfficiencyMetric, date
 function revisableEfficiencyDates(db: Database.Database, metricId: string, key: EfficiencyMetric, now: number): string[] {
   const changedAt = workPointsChangedAt(db), dates: string[] = []
   type Sample = { date: string; measuredAt: number }
-  for (const rows of ledgerPages<Sample>(db, plan.sql.samples, plan.sql.later, 'date', metricId, POINTS_PROVISIONAL)) {
+  for (const rows of ledgerPages<Sample>(db, plan.sql.samples, plan.sql.later, 'date', [metricId, POINTS_PROVISIONAL])) {
     for (const sample of rows) {
       if (intakePolicy().sample_action(key === 'eff_points_v2_per_mtok', sample.measuredAt, changedAt) === 1 ||
           !efficiencyMetricNote(db, key, sample.date, now)) dates.push(sample.date)
