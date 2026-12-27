@@ -26,13 +26,40 @@ pub extern "C" fn blocking(
 pub extern "C" fn morning(blocking: bool, elapsed: f64) -> bool {
     blocking || elapsed >= triage_limit(3)
 }
+// Each row needs only a display code. A negative code asks the host for
+// additional data. Its magnitude is the result when that data is unavailable.
+const FRAGMENT: i32 = 0;
+const MANUAL: i32 = 1;
+const STEERING: i32 = 2;
+const KIND: i32 = 3;
+const NEW_WORKFLOW: i32 = 4;
+const NO_WORKFLOW: i32 = 5;
+const JEV: i32 = 6;
+const UNDECIDED: i32 = 7;
+
 #[no_mangle]
-pub extern "C" fn ask_again(at: f64, last_failure: f64, pending: u32) -> bool {
-    pending < 10 && !(at - last_failure < 30. * 60_000.)
+pub extern "C" fn cached_focus(
+    same: bool,
+    answer: u32,
+    at: f64,
+    decided: f64,
+    pending: u32,
+) -> i32 {
+    if same {
+        match answer {
+            1 => return JEV,
+            2 => return FRAGMENT,
+            _ if at - decided < 30. * 60_000. => return UNDECIDED,
+            _ => {}
+        }
+    }
+    if pending < 10 {
+        -UNDECIDED
+    } else {
+        UNDECIDED
+    }
 }
 
-/// Decision codes are mapped to the host's localized reasons. Manual overrides
-/// always win. Only an unresolved case may call the decision provider.
 #[no_mangle]
 pub extern "C" fn classify(
     manual: u32,
@@ -42,26 +69,29 @@ pub extern "C" fn classify(
     workflow: bool,
     automated: bool,
     chat: bool,
-) -> u32 {
-    if manual == 1 || manual == 2 {
-        return manual;
+) -> i32 {
+    if manual == 1 {
+        return MANUAL;
+    }
+    if manual == 2 {
+        return FRAGMENT;
     }
     if steering >= triage_limit(0) {
-        return 3;
+        return STEERING;
     }
     if focus >= triage_limit(1) && fragment == 0. {
-        return 4;
+        return KIND;
     }
     if fragment >= triage_limit(1) && focus == 0. {
-        return 5;
+        return FRAGMENT;
     }
     if workflow {
-        return if automated { 5 } else { 6 };
+        return if automated { FRAGMENT } else { NEW_WORKFLOW };
     }
     if chat {
-        0
+        -UNDECIDED
     } else {
-        7
+        NO_WORKFLOW
     }
 }
 
@@ -133,14 +163,22 @@ mod tests {
     use super::*;
     #[test]
     fn honors_manual_and_mixed_overrides() {
-        assert_eq!(classify(2, 20., 10., 0., false, false, false), 2);
-        assert_eq!(classify(0, 5., 0., 10., true, true, false), 3);
-        assert_eq!(classify(0, 0., 2., 1., false, false, true), 0);
-        assert_eq!(classify(0, 0., 2., 0., true, true, false), 4);
-        assert_eq!(classify(0, 0., 0., 2., true, false, false), 5);
-        assert!(!ask_again(0., f64::NAN, 10));
-        assert!(ask_again(1_800_000., 0., 9));
-        assert!(!ask_again(1_799_999., 0., 1));
+        assert_eq!(classify(2, 20., 10., 0., false, false, false), FRAGMENT);
+        assert_eq!(classify(0, 5., 0., 10., true, true, false), STEERING);
+        assert_eq!(classify(0, 0., 2., 1., false, false, true), -UNDECIDED);
+        assert_eq!(classify(0, 0., 2., 0., true, true, false), KIND);
+        assert_eq!(classify(0, 0., 0., 2., true, false, false), FRAGMENT);
+    }
+    #[test]
+    fn only_matching_replies_or_recent_failures_suppress_a_request() {
+        assert_eq!(cached_focus(true, 1, 0., 0., 10), JEV);
+        assert_eq!(cached_focus(true, 2, 0., 0., 10), FRAGMENT);
+        for answer in 0..=2 {
+            assert_eq!(cached_focus(false, answer, 0., 0., 9), -UNDECIDED);
+        }
+        assert_eq!(cached_focus(false, 0, 0., f64::NAN, 10), UNDECIDED);
+        assert_eq!(cached_focus(true, 0, 1_800_000., 0., 9), -UNDECIDED);
+        assert_eq!(cached_focus(true, 0, 1_799_999., 0., 1), UNDECIDED);
     }
     #[test]
     fn stage_priority_and_due_boundaries() {

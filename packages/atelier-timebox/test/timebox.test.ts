@@ -238,6 +238,33 @@ describe('planning', () => {
     expect((await timeboxPlanningDraft({ date: DATE })).focus.map(item => item.id).sort()).toEqual(['a', 'd'])
   })
 
+  it('keeps decisions aligned with their task while retrying only changed or expired failures', async () => {
+    task('manual', { priority: 'urgent' })
+    for (const id of ['first', 'second']) {
+      task(id)
+      sql(`INSERT INTO conversations (id, task_id, title, runtime, created_at, updated_at) VALUES (?, ?, 'chat', 'claude', ?, ?)`, id, id, current, current)
+      sql(`INSERT INTO messages (id, conversation_id, role, content, created_at) VALUES (?, ?, 'assistant', 'done', ?)`, id, id, current)
+    }
+    jevOn = true
+    jev.mockRejectedValueOnce(new Error('unavailable')).mockResolvedValueOnce({ q0: 'fragment' }).mockResolvedValueOnce({ q0: 'focus' })
+    const read = async () => (await timeboxPlanningDraft({ date: DATE })).focus
+    expect(await read()).toHaveLength(3)
+    current += 30 * 60_000 - 1
+    expect(await read()).toHaveLength(3)
+    expect(jev).toHaveBeenCalledTimes(1)
+    sql("UPDATE tasks SET title = 'changed' WHERE id = 'second'")
+    expect((await read()).map(row => row.id)).toEqual(['manual', 'first'])
+    expect(jev.mock.calls[1][0].state).toEqual({ t0: expect.objectContaining({ title: 'changed' }) })
+    current++
+    expect(await read()).toEqual([
+      expect.objectContaining({ id: 'manual', classSource: 'rule' }),
+      expect.objectContaining({ id: 'first', classSource: 'jev', reason: 'Jev 判斷要你親自投入' })
+    ])
+    expect(jev.mock.calls[2][0].state).toEqual({ t0: expect.objectContaining({ title: 'first' }) })
+    await read()
+    expect(jev).toHaveBeenCalledTimes(3)
+  })
+
   it("lets the user's override outrank the rules, and asks Jev only what the rules cannot settle, once", async () => {
     task('design', { title: '設計' })
     await timeboxReclassify({ itemId: 'design', workClass: 'fragment' })

@@ -11,8 +11,8 @@ import {
   GUESS_TEXT_MAX, guessNewItem, ITEM_MINUTES_MAX, ITEM_MINUTES_MIN, ITEM_TITLE_MAX,
   parseTimeboxReport, REPORT_MAX_MINUTES, type TimeboxReport,
   checkRepeatRule, nextOccurrence, occursOn, remainingRule, repeatLabel,
-  askAgain, KIND_OVERRIDE_MIN, classifyWork, CLASS_REASONS, defaultFocusEstimate, FRAGMENT_ESTIMATES, fragmentKindKey,
-  FREE_KIND_KEY, createFocusOrder, learnedEstimate, taskKindKey, type ClassDecision, type TimeboxSettings, type WorkFacts
+  cachedFocus, KIND_OVERRIDE_MIN, classifyWork, focusLabels, defaultFocusEstimate, FRAGMENT_ESTIMATES, fragmentKindKey,
+  FREE_KIND_KEY, createFocusOrder, learnedEstimate, taskKindKey, type TimeboxSettings, type WorkFacts
 } from '../shared/timebox-rules'
 import { addDays, formatClock, formatClockRange, formatShortDate, isTimeboxDate, localDate, MINUTE_MS, minuteOfDay } from '../shared/timebox-time'
 
@@ -72,31 +72,31 @@ export function createTimeboxCommands(host: TimeboxHost, store: TimeboxStore, so
   const clip = (text: string | null, max: number) => !text ? '' : text.length > max ? `${text.slice(0, max)}…` : text
 
   /** The user's override, then the rules, then Jev (cached per facts) for what the rules cannot settle. */
-  async function classifyAll(items: Array<{ facts: WorkFacts; notes: string | null; projectName: string | null }>, at: number): Promise<Map<string, ClassDecision>> {
-    const decisions = new Map<string, ClassDecision>()
-    const ask: Array<{ facts: WorkFacts; notes: string | null; projectName: string | null; fallback: ClassDecision; key: string }> = []
+  async function classifyAll(items: ReturnType<typeof openTaskFacts>, at: number) {
+    // openTaskFacts is a stable snapshot. Store one byte per row across the
+    // optional provider call, with no second task array or per-ID decision map.
+    const decisions = new Uint8Array(items.length)
+    const ask: Array<{ slot: number; key: string }> = []
     // A direct override always wins. All other items of the same kind have identical
     // counts because none of their IDs occurs in the override table.
     const byKind = new Map<string, { focus: number; fragment: number }>()
-    for (const item of items) {
-      const { itemId, kindKey } = item.facts
+    for (let slot = 0; slot < items.length; slot++) {
+      const { facts } = items[slot]
+      const { itemId, kindKey } = facts
       const manual = readOverride(itemId)
       let counts = byKind.get(kindKey)
       if (!manual && !counts) {
         counts = kindOverrideCounts(kindKey, itemId, KIND_OVERRIDE_MIN)
         byKind.set(kindKey, counts)
       }
-      const outcome = classifyWork(item.facts, manual, counts ?? { focus: 0, fragment: 0 })
-      if (outcome.settled) { decisions.set(item.facts.itemId, outcome.decision); continue }
-      const key = digest(item.facts)
-      const cached = readClassCache(item.facts.itemId)
-      if (cached?.factsDigest === key && cached.workClass) {
-        decisions.set(item.facts.itemId, { workClass: cached.workClass, source: 'jev', reason: cached.workClass === 'focus' ? CLASS_REASONS.jevFocus : null })
-        continue
+      let code = classifyWork(facts, manual, counts)
+      if (code < 0) {
+        const key = digest(facts)
+        const cached = readClassCache(itemId)
+        code = cachedFocus(cached?.factsDigest === key, cached?.workClass ?? null, at, cached?.decidedAt ?? NaN, ask.length)
+        if (code < 0) ask.push({ slot, key })
       }
-      decisions.set(item.facts.itemId, outcome.fallback)
-      const lastFailure = cached?.factsDigest === key && !cached.workClass ? cached.decidedAt : NaN
-      if (askAgain(at, lastFailure, ask.length)) ask.push({ ...item, fallback: outcome.fallback, key })
+      decisions[slot] = Math.abs(code)
     }
     if (!ask.length || !jevEnabled()) return decisions
     const questions = Object.fromEntries(ask.map((_, index) => [`q${index}`, {
@@ -107,19 +107,22 @@ export function createTimeboxCommands(host: TimeboxHost, store: TimeboxStore, so
         fragment: 'AI agents do the work; the user only steps in briefly to review, verify, approve or answer a question.'
       }
     }]))
-    const state = Object.fromEntries(ask.map((item, index) => [`t${index}`, {
-      title: clip(item.facts.title, 200), notes: clip(item.notes, 400), project: item.projectName, userSteeringMessages: item.facts.userSteeringMessages
-    }]))
+    const state = Object.fromEntries(ask.map(({ slot }, index) => {
+      const { task, facts } = items[slot]
+      return [`t${index}`, {
+        title: clip(facts.title, 200), notes: clip(task.notes, 400), project: task.projectName, userSteeringMessages: facts.userSteeringMessages
+      }]
+    }))
     try {
       const answers = await decide()({ state, questions })
-      ask.forEach((item, index) => {
+      ask.forEach(({ slot, key }, index) => {
         const workClass = answers[`q${index}`] as WorkClass
-        writeClassCache(item.facts.itemId, item.key, workClass, at)
-        decisions.set(item.facts.itemId, { workClass, source: 'jev', reason: workClass === 'focus' ? CLASS_REASONS.jevFocus : null })
+        writeClassCache(items[slot].facts.itemId, key, workClass, at)
+        decisions[slot] = workClass ? cachedFocus(true, workClass, at, at, 0) : 0
       })
     } catch {
       // Jev unavailable: the deterministic fallback stands; retry after the back-off.
-      for (const item of ask) writeClassCache(item.facts.itemId, item.key, null, at)
+      for (const { slot, key } of ask) writeClassCache(items[slot].facts.itemId, key, null, at)
     }
     return decisions
   }
@@ -149,18 +152,18 @@ export function createTimeboxCommands(host: TimeboxHost, store: TimeboxStore, so
     // Copy only the prompt prefix and one truncation marker unit from a long note.
     const open = openTaskFacts(at, notes => notes && notes.length > 401
       ? Buffer.from(notes.slice(0, 401), 'utf16le').toString('utf16le') : notes)
-    const decisions = await classifyAll(open.map(({ task, facts }) => ({ facts, notes: task.notes, projectName: task.projectName })), at)
+    const decisions = await classifyAll(open, at)
     const holds = scheduleRulesOn(date)
     const reasons = new Map<number, string>()
     const order = createFocusOrder()
     // SQLite may contain noncanonical dates. Preserve exact JS string ordering
     // while keeping titles, IDs and dates out of the guest.
     const dates = new Map<string, number>()
-    for (const { task } of open) if (decisions.get(task.id)!.workClass === 'focus') dates.set(task.dueDate ?? '9999-99-99', 0)
+    for (let i = 0; i < open.length; i++) if (decisions[i]) dates.set(open[i].task.dueDate ?? '9999-99-99', 0)
     let rank = 0
     for (const due of [...dates.keys()].sort()) dates.set(due, rank++)
     for (const [index, { task }] of open.entries()) {
-      if (decisions.get(task.id)!.workClass !== 'focus') continue
+      if (!decisions[index]) continue
       const stored = saved.get(task.id), reason = holds(task.projectId)
       if (reason) reasons.set(index, reason)
       order.offer_focus(index, !!stored, stored?.position ?? 0, carried.has(task.id), dates.get(task.dueDate ?? '9999-99-99')!,
@@ -174,7 +177,7 @@ export function createTimeboxCommands(host: TimeboxHost, store: TimeboxStore, so
     for (let i = 0; i < count; i++) {
       const index = order.focus_slot(i)
       const { task, facts } = open[index]
-      const stored = saved.get(task.id), decision = decisions.get(task.id)!
+      const stored = saved.get(task.id), decision = focusLabels[decisions[index] - 1]
       const base = stored?.estimateMinutes ?? carried.get(task.id)?.estimateMinutes ?? defaultFocusEstimate(task.complexityLevel)
       if (!stored && facts.kindKey !== previousKind) {
         previousKind = facts.kindKey
@@ -187,7 +190,7 @@ export function createTimeboxCommands(host: TimeboxHost, store: TimeboxStore, so
         continue
       }
       tasks.push({
-        id: task.id, taskId: task.id, title: task.title, projectName: task.projectName, reason: decision.reason ?? CLASS_REASONS.undecided,
+        id: task.id, taskId: task.id, title: task.title, projectName: task.projectName, reason: decision.reason,
         classSource: decision.source, estimateMinutes: learned.estimateMinutes, estimateNote: learned.note, kindKey: facts.kindKey, labels: null,
         selected: stored ? stored.selected : carried.has(task.id) || (task.dueDate !== null && task.dueDate <= date) || ['urgent', 'high'].includes(task.priority)
       })
