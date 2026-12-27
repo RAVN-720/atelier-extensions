@@ -56,6 +56,6 @@ test('dist jobs fetch the baseline and reserve full runs for a read-only night s
   const night = workflow('nightly-tests')
   assert.match(night, /17 17 \* \* \*/)
   assert.match(night, /TZ=Asia\/Taipei/)
-  assert.match(night, /npm test/)
+  assert.match(night, /npm run build\s+check_window\s+npm test/)
   assert.doesNotMatch(night, /push:|pull_request|contents: write|self-hosted/)
 })

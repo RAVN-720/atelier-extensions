@@ -18,7 +18,14 @@ jobs:
           node-version-file: .nvmrc
       - name: Run full suite within the Taipei window
         run: |
-          case "$(TZ=Asia/Taipei date +%H)" in
-            0[1-5]) npm ci && npm run build && npm test ;;
-            *) echo "Scheduled job delayed beyond the nightly window" >&2; exit 1 ;;
-          esac
+          check_window() {
+            case "$(TZ=Asia/Taipei date +%H)" in
+              0[1-5]) return 0 ;;
+              *) echo "Outside the Taipei night window" >&2; exit 1 ;;
+            esac
+          }
+          check_window
+          npm ci
+          npm run build
+          check_window
+          npm test
