@@ -181,6 +181,18 @@ describe('durable observation', () => {
     expect(store.passedCount('task')).toBe(0)
     expect(store.verificationBlocker('task')).not.toBeNull()
   })
+  it('shares evidence across checks but rejects duplicates within one check before reporting mixed outcomes', () => {
+    setup()
+    const claim = store.claimDue('task', 1, 'initial', () => false, 'initial')!
+    const sample = submission(), check = sample.checks[0]
+    const submit = (checks: ReleaseRoundSubmission['checks']) => store.completeRound(claim, { ...sample, checks })
+    const blocked = { ...check, result: 'blocked' as const }
+    expect(() => submit([blocked, { ...check, evidenceIds: ['image', 'image'] }])).toThrow('查驗項目證據不完整。')
+    expect(() => submit([blocked, check])).toThrow('未通過的項目不得計為通過。')
+    expect(() => submit(Array(101).fill(check))).toThrow('查驗結果缺少檢查、版本或證據。')
+    submit(Array(100).fill(check))
+    expect(store.passedCount('task')).toBe(1)
+  })
   it('holds a future slot, old generation, canceled task and off-mode callbacks', () => {
     setup(1)
     finish('initial', 'initial')
