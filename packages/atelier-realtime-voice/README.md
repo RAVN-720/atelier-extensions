@@ -18,3 +18,5 @@ Optional Atelier realtime signaling adapter, API 1.14.0. Contributes `realtime-v
 `test/voice.integration.test.ts` carries the prior provider lifecycle/authorization source, using `ATELIER_CHECKOUT` aliases for the real host boundary; `events.test.ts` and `usage.test.ts` are package-local protocol cases. Core retains native capture, mobile recovery and one fake-provider wiring suite. `npm test` runs all three with `ATELIER_CHECKOUT` set.
 
 Version 1.0.3 uses Rust for transcript event selection and usage aliases. Strings and provider identifiers stay in the host. Each bridge keeps one active usage counter, drops partial transcripts on teardown and assigns separate fallback IDs to late usage. Rebuild with `sh rust/build.sh` using Rust with the `wasm32-unknown-unknown` target, then `npm run build`.
+
+Version 1.0.7 moves receipt routing and pending-session cancellation into the Rust dispatcher. A terminal notification for the starting session invalidates its offer even if the SDP answer arrived first. The host keeps promise and timer ownership, records the final usage and releases the thread. A late event addressed to another thread cannot cancel the current offer.
