@@ -1,5 +1,9 @@
 # Atelier 工作目錄快取回收
 
+## 1.13.13 Orphaned registrations outside worktree roots
+
+A Git registration marked prunable can point at a directory that still exists but has no `.git`, for example a checkout under `/tmp` that the system partly swept. Discovery now treats that directory like an orphaned child of a worktree root: it leaves the files untouched, protects overlapping and same-name checkouts, and records an `orphaned-checkout` exclusion. The scan stays complete, so the rest of the host's caches remain eligible. A registration whose directory still has a `.git` entry, or whose target cannot be verified, still blocks the scan.
+
 ## 1.13.3 Worktree discovery
 
 A directory under a worktree root can still hold source after its `.git` file disappears. Discovery keeps the directory and any Git registration, including one marked prunable. It also protects overlapping checkouts and same-name peers in the project. Independent checkouts remain eligible for ordinary and pressure cleanup. An unknown registration target or an unverified alias still blocks the scan.
