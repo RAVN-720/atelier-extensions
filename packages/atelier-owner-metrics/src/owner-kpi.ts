@@ -23,9 +23,7 @@ interface Evidence {
 export const createEvidence = () => new WebAssembly.Instance(moduleBytes).exports as unknown as Evidence
 
 interface Kernel {
-  point_scale(i: number): number
   point_lower(value: number): number
-  point_rule(index: number): number
   delivery_state(canceled: boolean, done: boolean, live: boolean, judged: boolean, failed: boolean): number
   delivery_failed(attempts: number): number
   delivery_retry(attempts: number): number
@@ -46,10 +44,7 @@ interface Kernel {
   mood_cut(context: boolean, units: number): number
   mood_pending(classified: boolean, attempts: number): number
   mood_capacity(now: number, last: number, backoff: number, force: boolean, used: number): number
-  delivery_rows_ptr(): number
-  delivery_rows_len(): number
   stage_evidence(condition: number, decision: number): number
-  evidence_limit(slot: number): number
   delivery_stage(previous: number, commit: boolean, dev: boolean, changed: boolean, deployment: boolean,
     completed: boolean, deployed: boolean, merged: boolean): number
   delivery_time(state: number, latest: number, onMain: boolean, completion: number): number
@@ -124,12 +119,12 @@ export const ledgerPlan = () => ledger ??= readLedgerPlan()
 
 /** The Rust catalog orders each page by its immutable unique key.
  * Finish each SELECT before running recovery queries or ledger writes. */
-export function* ledgerPages<T>(db: Database.Database, first: string, next: string, key: keyof T, ...params: string[]) {
+export function* ledgerPages<T>(db: Database.Database, first: string, next: string, key: keyof T, params: (string | number)[] = [], pageSize = ledgerPlan().pageSize) {
   let page = db.prepare(first).all(...params) as T[]
   let later: Database.Statement | undefined
   while (page.length) {
     yield page
-    if (page.length < ledgerPlan().pageSize) return
+    if (page.length < pageSize) return
     later ??= db.prepare(next)
     page = later.all(...params, page[page.length - 1][key]) as T[]
   }
@@ -155,12 +150,7 @@ function readCounterQueries() {
 }
 let counterSql: ReturnType<typeof readCounterQueries> | undefined
 const counterQueries = () => counterSql ??= readCounterQueries()
-let stageQuery: string | undefined
-export function deliveryRows() {
-  const reader = kernel()
-  return stageQuery ??= Buffer.from(reader.memory.buffer, reader.delivery_rows_ptr(), reader.delivery_rows_len()).toString()
-}
-export function pointsPolicy(): Pick<Kernel, 'stage_evidence' | 'evidence_limit' | 'delivery_stage' | 'delivery_time' | 'delivery_state' | 'delivery_retry' | 'delivery_failed' | 'point_rule' | 'point_scale' | 'point_lower'> {
+export function pointsPolicy(): Pick<Kernel, 'stage_evidence' | 'delivery_stage' | 'delivery_time' | 'delivery_state' | 'delivery_retry' | 'delivery_failed' | 'point_lower'> {
   return kernel()
 }
 function nullable(n: number) { return Number.isNaN(n) ? null : n }

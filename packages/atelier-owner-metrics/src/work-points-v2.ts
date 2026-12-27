@@ -1,4 +1,5 @@
-import { intakePolicy, ledgerPages, ledgerPlan, createSettlement, createEvidence, deliveryRows, pointsPolicy } from './owner-kpi'
+import workPlan from './work-plan.json'
+import { intakePolicy, ledgerPages, ledgerPlan, createSettlement, createEvidence, pointsPolicy } from './owner-kpi'
 import type Database from 'better-sqlite3'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
@@ -27,7 +28,11 @@ const { lastJsonValue } = host["___shared_model_json"]
  * Docs: docs/efficiency.md, docs/atelier-owner.md.
  */
 
-const FIBONACCI = Array.from({ length: 8 }, (_, i) => pointsPolicy().point_scale(i))
+const { sql, stageTags, limits } = workPlan
+const FIBONACCI = [...workPlan.scale]
+const WORK_POINT_RULES = { ...workPlan.rules }
+const eligible = (query: string) => query.replace('{owners}', () => OWNER_TASK_IDS_SQL)
+const first = eligible(sql.eligible), later = eligible(sql.later)
 
 
 interface WorkPointAnchor { readonly points: number; readonly taskId: string; readonly title: string; readonly evidence: string }
@@ -61,25 +66,6 @@ function workPointAnchors(): WorkPointAnchors {
 }
 
 const workPointsVersion = () => `v2/${workPointAnchors().version}/${host.policyIdentity}`
-
-
-const WORK_POINT_RULES = {
-  /** Tasks delivered this long before v2 was installed are backfilled. */
-  backfillMs: pointsPolicy().point_rule(0),
-  batch: pointsPolicy().point_rule(1), maxAttempts: pointsPolicy().point_rule(2), backoffMs: pointsPolicy().point_rule(3), timeoutMs: pointsPolicy().point_rule(4),
-  /** Re-judge this many credited tasks once a day; the drift is reported, never applied. */
-  checksPerDay: pointsPolicy().point_rule(5), checkEveryMs: pointsPolicy().point_rule(6), driftWindowMs: pointsPolicy().point_rule(7),
-  /** After maxAttempts the row is `failed` (shown on the KPI view) and tried again this often. */
-  failedRetryMs: pointsPolicy().point_rule(8),
-  /** An unverified code task is looked up on its default branch this often, for this long after it was done. */
-  mainlineEveryMs: pointsPolicy().point_rule(9), mainlineWindowMs: pointsPolicy().point_rule(10), mainlineBatch: pointsPolicy().point_rule(11)
-} as const
-
-
-const evidenceLimit = pointsPolicy().evidence_limit
-// Exact tags for stage_evidence. Do not pass task or stage bodies to Wasm.
-const stageTags = ['deployed', 'deployed_needs_uat', 'merged_no_deployment', 'merged_no_deployment_needs_uat', 'merged', 'merged_needs_uat']
-
 
 
 type WorkPointState = 'pending' | 'failed' | 'credited' | 'covered' | 'unverified' | 'waiting' | 'excluded'
@@ -165,13 +151,13 @@ function highlight(notes: Highlights, name: string | null, out: Record<string, u
   const summary = clip(out.summary ?? out.reason ?? out.decision ?? out.condition, 0)
   if (summary) {
     notes.stages.push({ name: name ?? 'stage', summary })
-    if (notes.stages.length > evidenceLimit(3)) notes.stages.shift()
+    if (notes.stages.length > limits[3]) notes.stages.shift()
   }
   if (Array.isArray(out.tests)) for (const test of out.tests) {
     const text = clip(typeof test === 'string' ? test : JSON.stringify(test), 1)
     if (text) {
       notes.tests.push(text)
-      if (notes.tests.length > evidenceLimit(4)) notes.tests.shift()
+      if (notes.tests.length > limits[4]) notes.tests.shift()
     }
   }
   const v = out.deploymentVerification
@@ -181,7 +167,7 @@ function highlight(notes: Highlights, name: string | null, out: Record<string, u
 /** Keep only repository names, the current delivery and (when judging) the prompt tail.
  * Close the synchronous iterator before callers run git or write to the database. */
 function codeDelivery(db: Database.Database, task: Delivery, notes?: Highlights) {
-  const rows = db.prepare(deliveryRows()).iterate(Number(!!notes), task.id) as Iterable<StageRow>
+  const rows = db.prepare(sql.stages).iterate(Number(!!notes), task.id) as Iterable<StageRow>
   const paths = new Set<string>(), worktrees = new Set<string>()
   const policy = pointsPolicy()
   let state = 0, latest = NaN, head: string | null = null, base: string | null = null
@@ -244,9 +230,7 @@ async function gitOnMain(repos: string[], sha: string): Promise<boolean> {
  * there. Returns whether any row was verified (the caller settles it).
  */
 async function checkMainline(db: Database.Database, now: number, onMain: OnMain): Promise<boolean> {
-  const rows = db.prepare(`SELECT t.id, t.completed_at, p.directory FROM work_points_v2 w JOIN tasks t ON t.id = w.task_id LEFT JOIN projects p ON p.id = t.project_id
-    WHERE w.state = 'unverified' AND w.mainline_sha IS NULL AND t.completed_at >= ? AND (w.mainline_checked_at IS NULL OR w.mainline_checked_at <= ?)
-    ORDER BY w.mainline_checked_at IS NOT NULL, w.mainline_checked_at LIMIT ?`)
+  const rows = db.prepare(sql.mainline)
     .all(now - WORK_POINT_RULES.mainlineWindowMs, now - WORK_POINT_RULES.mainlineEveryMs, WORK_POINT_RULES.mainlineBatch) as Delivery[]
   let found = false
   for (const task of rows) {
@@ -254,15 +238,11 @@ async function checkMainline(db: Database.Database, now: number, onMain: OnMain)
     const sha = code && await onMain(code.repos, code.head) ? code.head : null
     if (!host.isCurrent()) return found
     // Mark the row changed so the next settle picks it up.
-    db.prepare('UPDATE work_points_v2 SET mainline_sha=?, mainline_checked_at=?, updated_at=CASE WHEN ? IS NULL THEN updated_at ELSE 0 END WHERE task_id=?').run(sha, now, sha, task.id)
+    db.prepare(sql.saveMainline).run(sha, now, sha, task.id)
     found ||= sha !== null
   }
   return found
 }
-
-
-const ORIGIN_SQL = `CASE WHEN t.id IN (SELECT task_id FROM (${OWNER_TASK_IDS_SQL})) THEN 'owner'
-  WHEN t.child_kind = 'follow_up' OR t.id IN (SELECT created_task_id FROM task_follow_up_links) THEN 'atelier' ELSE 'user' END`
 
 
 interface TaskRow {
@@ -273,8 +253,8 @@ interface TaskRow {
 
 
 function installedAt(db: Database.Database, now: number): number {
-  db.prepare("INSERT OR IGNORE INTO efficiency_meta (key, value) VALUES ('work_points_v2_installed_at', ?)").run(String(now))
-  return Number((db.prepare("SELECT value FROM efficiency_meta WHERE key='work_points_v2_installed_at'").get() as { value: string }).value)
+  db.prepare(sql.install).run(String(now))
+  return Number((db.prepare(sql.installed).get() as { value: string }).value)
 }
 
 
@@ -286,40 +266,31 @@ function installedAt(db: Database.Database, now: number): number {
  */
 function syncWorkPoints(db: Database.Database, now: number): void {
   const horizon = installedAt(db, now) - WORK_POINT_RULES.backfillMs
-  // Writes change eligibility. Finish the compact identity snapshot first, then
-  // read each task's potentially large complexity payload inside the transaction.
-  const eligible = db.prepare(`SELECT t.id, ${ORIGIN_SQL} AS origin
-    FROM tasks t LEFT JOIN work_points_v2 w ON w.task_id = t.id
-    WHERE (w.task_id IS NULL AND t.status = 'done' AND t.completed_at >= ?) OR (w.task_id IS NOT NULL AND t.updated_at >= w.updated_at)`)
-  const detail = db.prepare(`SELECT t.id, t.status, t.created_at, t.completed_at, t.project_id, t.parent_task_id, t.complexity, p.directory,
-      u.points AS v1, w.judged_key, w.points, w.state, w.evidence_key, w.mainline_sha
-    FROM tasks t LEFT JOIN projects p ON p.id = t.project_id LEFT JOIN work_units u ON u.task_id = t.id LEFT JOIN work_points_v2 w ON w.task_id = t.id
-    WHERE t.id=?`)
-  const upsert = db.prepare(`INSERT INTO work_points_v2 (task_id, version, state, estimate, live_kind, live_at, evidence_key, requested_at, origin_kind, project_id, parent_task_id, attempts, created_at, updated_at)
-    VALUES (@id, @version, @state, @estimate, @liveKind, @liveAt, @key, @requestedAt, @origin, @projectId, @parentId, 0, @now, @now)
-    ON CONFLICT(task_id) DO UPDATE SET state=@state, estimate=@estimate, live_kind=@liveKind, live_at=@liveAt, evidence_key=@key, origin_kind=@origin,
-      project_id=@projectId, parent_task_id=@parentId, attempts=CASE WHEN evidence_key IS @key THEN attempts ELSE 0 END,
-      next_assess_at=CASE WHEN evidence_key IS @key THEN next_assess_at ELSE NULL END,
-      mainline_sha=CASE WHEN @state = 'unverified' THEN NULL ELSE mainline_sha END,
-      mainline_checked_at=CASE WHEN @state = 'unverified' AND mainline_sha IS NOT NULL THEN NULL ELSE mainline_checked_at END,
-      credited_points=CASE WHEN state IN ('pending', 'failed', 'credited', 'covered') THEN credited_points END, updated_at=@now`)
+  const detail = db.prepare(sql.detail)
+  const upsert = db.prepare(sql.upsert)
   db.transaction(() => {
-    const deleted = db.prepare("UPDATE work_points_v2 SET state='excluded', updated_at=? WHERE state <> 'excluded' AND task_id NOT IN (SELECT id FROM tasks)").run(now).changes
-    const rows = eligible.all(horizon) as Array<{ id: string; origin: WorkOrigin }>
-    for (const { id, origin } of rows) {
-      const task = detail.get(id) as TaskRow
-      const live = task.status === 'done' ? liveEvidence(db, task, task.mainline_sha) : null
-      const state: WorkPointState = (['excluded', 'waiting', 'unverified', 'credited', 'failed', 'pending'] as const)[
-        pointsPolicy().delivery_state(task.status === 'canceled', task.status === 'done', !!live,
-          !!live && task.points !== null && task.judged_key === live.key,
-          !!live && task.state === 'failed' && task.evidence_key === live.key)]
-      upsert.run({ id: task.id, version: workPointsVersion(), state, estimate: JSON.stringify({ v1Points: task.v1, complexity: task.complexity }),
-        liveKind: live?.kind ?? null, liveAt: live?.at ?? null, key: live?.key ?? null, requestedAt: task.created_at, origin,
-        projectId: task.project_id, parentId: task.parent_task_id, now })
-      // An unverified row with a recorded commit was redelivered with a new head:
-      // the upsert clears the commit so checkMainline looks the new one up next pass.
+    const deleted = db.prepare(sql.exclude).run(now).changes
+    // Only ledger rows change here. Page by the stable task rowid, never by
+    // offset into the shrinking eligible set. Keep all 64 cursor bits as text.
+    type Eligible = { cursor: string; id: string; origin: WorkOrigin }
+    let changed = deleted > 0
+    for (const rows of ledgerPages<Eligible>(db, first, later, 'cursor', [horizon], workPlan.pageSize)) {
+      changed = true
+      for (const { id, origin } of rows) {
+        const task = detail.get(id) as TaskRow
+        const live = task.status === 'done' ? liveEvidence(db, task, task.mainline_sha) : null
+        const state: WorkPointState = (['excluded', 'waiting', 'unverified', 'credited', 'failed', 'pending'] as const)[
+          pointsPolicy().delivery_state(task.status === 'canceled', task.status === 'done', !!live,
+            !!live && task.points !== null && task.judged_key === live.key,
+            !!live && task.state === 'failed' && task.evidence_key === live.key)]
+        upsert.run({ id: task.id, version: workPointsVersion(), state, estimate: JSON.stringify({ v1Points: task.v1, complexity: task.complexity }),
+          liveKind: live?.kind ?? null, liveAt: live?.at ?? null, key: live?.key ?? null, requestedAt: task.created_at, origin,
+          projectId: task.project_id, parentId: task.parent_task_id, now })
+        // An unverified row with a recorded commit was redelivered with a new head:
+        // the upsert clears the commit so checkMainline looks the new one up next pass.
+      }
     }
-    if (deleted || rows.length) attributeWorkPoints(db, now)
+    if (changed) attributeWorkPoints(db, now)
   })()
 }
 
@@ -332,8 +303,7 @@ function syncWorkPoints(db: Database.Database, now: number): void {
  */
 function workPointsSettled(db: Database.Database, from: number, to: number, now: number): boolean {
   syncWorkPoints(db, now)
-  return !db.prepare(`SELECT 1 FROM work_points_v2 w JOIN tasks t ON t.id = w.task_id
-    WHERE (w.state = 'pending' AND w.live_at >= ? AND w.live_at <= ?) OR (w.state = 'unverified' AND w.mainline_checked_at IS NULL AND t.completed_at >= ? AND t.completed_at <= ?) LIMIT 1`)
+  return !db.prepare(sql.unsettled)
     .get(from, to, from, to)
 }
 
@@ -345,15 +315,14 @@ function workPointsSettled(db: Database.Database, from: number, to: number, now:
  * whenever credit changes (workPointsChangedAt).
  */
 function workPointsRecoverable(db: Database.Database, from: number, to: number, now: number): boolean {
-  return !!db.prepare(`SELECT 1 FROM work_points_v2 w JOIN tasks t ON t.id = w.task_id
-    WHERE (w.state = 'failed' AND w.live_at >= ? AND w.live_at <= ?) OR (w.state = 'unverified' AND t.completed_at >= ? AND t.completed_at <= ? AND t.completed_at >= ?) LIMIT 1`)
+  return !!db.prepare(sql.recoverable)
     .get(from, to, from, to, now - WORK_POINT_RULES.mainlineWindowMs)
 }
 
 
 /** When any task's credit last changed. */
 const workPointsChangedAt = (db: Database.Database) =>
-  Number((db.prepare("SELECT value FROM efficiency_meta WHERE key='work_points_v2_changed_at'").get() as { value: string } | undefined)?.value ?? 0)
+  Number((db.prepare(sql.changed).get() as { value: string } | undefined)?.value ?? 0)
 
 
 interface AttributionRow {
@@ -380,8 +349,7 @@ const LIVE_STATES: readonly WorkPointState[] = ['pending', 'failed', 'credited',
  * samples are measured again.
  */
 function attributeWorkPoints(db: Database.Database, now: number): void {
-  const input = db.prepare(`SELECT task_id AS id, state, points, evidence_key AS key, judged_key AS judgedKey, live_at AS liveAt, commits, covered_by AS coveredBy,
-    credited_points AS credited FROM work_points_v2 ORDER BY task_id`)
+  const input = db.prepare(sql.attribution)
   // Keep one previous cover ID per live delivery. Inactive rows need
   // a slot only when a repair is due. Preserve mixed write order and
   // close both read cursors before the first write.
@@ -426,13 +394,13 @@ function attributeWorkPoints(db: Database.Database, now: number): void {
       const id = ids.get(task)!
       ledger.delivery_order(id, order++, keyOrder[keyIds[id]])
     }
-    const parents = db.prepare('SELECT id, parent_task_id AS parent FROM tasks WHERE parent_task_id IS NOT NULL')
+    const parents = db.prepare(sql.parents)
     for (const task of parents.iterate() as Iterable<{ id: string; parent: string }>) {
       if (task.parent) ledger.parent(rank(ids, task.id), rank(ids, task.parent))
     }
     ledger.settle()
   }
-  const write = db.prepare('UPDATE work_points_v2 SET state=?, covered_by=?, credited_points=? WHERE task_id=?')
+  const write = db.prepare(sql.write)
   let id = 0
   for (const before of pending) {
     if (before !== null && typeof before === 'object') {
@@ -446,7 +414,7 @@ function attributeWorkPoints(db: Database.Database, now: number): void {
     changed ||= !!(action & 2)
     id++
   }
-  if (changed) db.prepare("INSERT INTO efficiency_meta (key, value) VALUES ('work_points_v2_changed_at', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(now))
+  if (changed) db.prepare(sql.markChanged).run(String(now))
 }
 
 
@@ -454,7 +422,7 @@ function attributeWorkPoints(db: Database.Database, now: number): void {
 // the repository diff and the subsequent judgment both finish.
 const clip = (value: unknown, field: number) => {
   if (typeof value !== 'string') return ''
-  const text = value.trim().slice(0, evidenceLimit(field))
+  const text = value.trim().slice(0, limits[field])
   return text.length === value.length ? text : Buffer.from(text, 'utf16le').toString('utf16le')
 }
 
@@ -514,8 +482,7 @@ function evidenceText(e: WorkEvidence): string {
 
 /** The evidence for the task's current delivery, its key and the commits it delivered (null for a non-code task). */
 function evidenceSnapshot(db: Database.Database, taskId: string) {
-  const task = db.prepare(`SELECT t.id, t.title, t.notes, t.completed_at, t.closure, p.directory, w.mainline_sha FROM tasks t LEFT JOIN projects p ON p.id = t.project_id
-    LEFT JOIN work_points_v2 w ON w.task_id = t.id WHERE t.id = ?`)
+  const task = db.prepare(sql.snapshot)
     .get(taskId) as { id: string; title: string; notes: string | null; completed_at: number | null; closure: string | null; directory: string | null; mainline_sha: string | null }
   const notes: Highlights = { stages: [], tests: [], verification: null }
   const live = liveEvidence(db, task, task.mainline_sha, notes)
@@ -530,10 +497,9 @@ async function collectEvidence(db: Database.Database, taskId: string, diffOf: Di
     const out = await diffOf(live.repos, live.base, live.head)
     if (out !== null) diff = parseNumstat(out)
   }
-  const rows = db.prepare(`SELECT t.title, t.status, w.credited_points AS points FROM tasks t LEFT JOIN work_points_v2 w ON w.task_id = t.id
-    WHERE t.parent_task_id = ? ORDER BY t.created_at`).iterate(taskId) as Iterable<WorkEvidence['children'][number]>
+  const rows = db.prepare(sql.children).iterate(taskId) as Iterable<WorkEvidence['children'][number]>
   const children: WorkEvidence['children'] = []
-  const limit = evidenceLimit(5)
+  const limit = limits[5]
   for (const child of rows) {
     children.push(child)
     if (children.length === limit) break
@@ -553,7 +519,7 @@ async function collectEvidence(db: Database.Database, taskId: string, diffOf: Di
 
 /** The task's project, whose account rule picks the helper account (core's legacy-account-scope taskProjectId). */
 function taskProjectId(taskId: string): string | null {
-  const task = getDb().$client.prepare('SELECT project_id AS projectId FROM tasks WHERE id = ?').get(taskId) as { projectId: string | null } | undefined
+  const task = getDb().$client.prepare(sql.project).get(taskId) as { projectId: string | null } | undefined
   return task?.projectId ?? null
 }
 
@@ -580,8 +546,7 @@ const judgePrompt = (evidence: WorkEvidence) => `${workPointsPrompt()}\n\nEviden
 
 /** The task's current delivery key while it is done, read again from the database. */
 function currentKey(db: Database.Database, taskId: string): string | null {
-  const task = db.prepare(`SELECT t.id, t.status, t.completed_at, p.directory, w.mainline_sha FROM tasks t LEFT JOIN projects p ON p.id = t.project_id
-    LEFT JOIN work_points_v2 w ON w.task_id = t.id WHERE t.id = ?`).get(taskId) as (Delivery & { status: string; mainline_sha: string | null }) | undefined
+  const task = db.prepare(sql.current).get(taskId) as (Delivery & { status: string; mainline_sha: string | null }) | undefined
   return task?.status === 'done' ? liveEvidence(db, task, task.mainline_sha)?.key ?? null : null
 }
 
@@ -590,10 +555,7 @@ async function judgeBatch(db: Database.Database, now: number, deps: WorkPointDep
   if(!host.isCurrent())return
   const judge = deps.judge ?? judgeWithCodex, diffOf = deps.diff ?? gitDiff
   // A parent waits for its pending children, so its evidence shows what they are credited.
-  const rows = db.prepare(`SELECT w.task_id AS taskId, w.attempts, w.evidence_key AS key FROM work_points_v2 w
-    WHERE w.state IN ('pending', 'failed') AND (w.next_assess_at IS NULL OR w.next_assess_at <= ?)
-      AND NOT EXISTS (SELECT 1 FROM work_points_v2 c WHERE c.parent_task_id = w.task_id AND c.state = 'pending')
-    ORDER BY w.state = 'failed', w.live_at DESC LIMIT ?`).all(now, WORK_POINT_RULES.batch) as Array<{ taskId: string; attempts: number; key: string }>
+  const rows = db.prepare(sql.batch).all(now, WORK_POINT_RULES.batch) as Array<{ taskId: string; attempts: number; key: string }>
   for (const row of rows) {
     if(!host.isCurrent())return
     try {
@@ -605,15 +567,14 @@ async function judgeBatch(db: Database.Database, now: number, deps: WorkPointDep
       db.transaction(() => {
         // The judgment counts only while the task is still done with the delivery it saw.
         if (currentKey(db, row.taskId) !== row.key) return
-        const result = db.prepare(`UPDATE work_points_v2 SET version=?, points=?, assessment=?, evidence=?, commits=?, judged_key=evidence_key, state='credited', credited_points=NULL, assessed_at=?, updated_at=?
-          WHERE task_id=? AND state IN ('pending', 'failed') AND evidence_key IS ?`).run(workPointsVersion(), judgment.points, JSON.stringify(judgment), JSON.stringify(evidence),
+        const result = db.prepare(sql.judge).run(workPointsVersion(), judgment.points, JSON.stringify(judgment), JSON.stringify(evidence),
           commits && JSON.stringify(commits), now, now, row.taskId, row.key)
         if (result.changes) attributeWorkPoints(db, now)
       })()
     } catch (error) {
       if (!host.isCurrent()) return
       const attempts = row.attempts + 1, failed = pointsPolicy().delivery_failed(attempts)
-      db.prepare(`UPDATE work_points_v2 SET attempts=?, state=?, next_assess_at=?, updated_at=? WHERE task_id=? AND state IN ('pending', 'failed') AND evidence_key IS ?`)
+      db.prepare(sql.retry)
         .run(attempts, failed ? 'failed' : 'pending', now + pointsPolicy().delivery_retry(attempts), now, row.taskId, row.key)
       console.error(`[work-points] judging ${row.taskId} failed:`, error instanceof Error ? error.message : error)
     }
@@ -625,20 +586,18 @@ async function judgeBatch(db: Database.Database, now: number, deps: WorkPointDep
  * judged on. The credit never changes; the drift is reported. */
 async function consistencyCheck(db: Database.Database, now: number, deps: WorkPointDeps): Promise<void> {
   if(!host.isCurrent())return
-  const last = Number((db.prepare("SELECT value FROM efficiency_meta WHERE key='work_points_v2_checked_at'").get() as { value: string } | undefined)?.value ?? 0)
+  const last = Number((db.prepare(sql.checked).get() as { value: string } | undefined)?.value ?? 0)
   if (now - last < WORK_POINT_RULES.checkEveryMs) return
   // Waits out the judging backlog; a failed judgment, retried daily, does not hold it.
-  if (db.prepare("SELECT 1 FROM work_points_v2 WHERE state='pending' LIMIT 1").get()) return
-  db.prepare("INSERT INTO efficiency_meta (key, value) VALUES ('work_points_v2_checked_at', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(now))
-  const rows = db.prepare(`SELECT w.task_id AS taskId, w.points, w.evidence FROM work_points_v2 w WHERE w.state='credited' AND w.version=? AND w.evidence IS NOT NULL
-    ORDER BY (SELECT MAX(c.checked_at) FROM work_points_v2_checks c WHERE c.task_id = w.task_id) IS NOT NULL, (SELECT MAX(c.checked_at) FROM work_points_v2_checks c WHERE c.task_id = w.task_id), w.assessed_at
-    LIMIT ?`).all(workPointsVersion(), WORK_POINT_RULES.checksPerDay) as Array<{ taskId: string; points: number; evidence: string }>
+  if (db.prepare(sql.pending).get()) return
+  db.prepare(sql.markChecked).run(String(now))
+  const rows = db.prepare(sql.checks).all(workPointsVersion(), WORK_POINT_RULES.checksPerDay) as Array<{ taskId: string; points: number; evidence: string }>
   for (const row of rows) {
     if(!host.isCurrent())return
     try {
       const again = await (deps.judge ?? judgeWithCodex)(judgePrompt(JSON.parse(row.evidence) as WorkEvidence), row.taskId)
       if (!host.isCurrent()) return
-      db.prepare('INSERT INTO work_points_v2_checks (task_id, version, points, rejudged, checked_at) VALUES (?, ?, ?, ?, ?)').run(row.taskId, workPointsVersion(), row.points, again.points, now)
+      db.prepare(sql.record).run(row.taskId, workPointsVersion(), row.points, again.points, now)
     } catch (error) {
       console.error(`[work-points] re-judging ${row.taskId} failed:`, error instanceof Error ? error.message : error)
     }
@@ -651,7 +610,7 @@ interface WorkPointsDrift { checks: number; same: number; withinOneStep: number;
 
 /** Re-judge agreement over the last 30 days at the current version. */
 function workPointsDrift(db: Database.Database, now: number): WorkPointsDrift {
-  const rows = db.prepare('SELECT points, rejudged FROM work_points_v2_checks WHERE version=? AND checked_at>=?')
+  const rows = db.prepare(sql.drift)
     .iterate(workPointsVersion(), now - WORK_POINT_RULES.driftWindowMs) as Iterable<{ points: number; rejudged: number }>
   const { point_check: check, point_drift: read } = createEvidence()
   for (const row of rows) check(pointRank(row.points), pointRank(row.rejudged))

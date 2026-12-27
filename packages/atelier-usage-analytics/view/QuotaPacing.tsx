@@ -12,7 +12,7 @@ import type { ProviderAccountList, QuotaPacing as Pacing, QuotaPacingHour, Usage
 import { QuotaPacingChart, type PacingSeries } from './QuotaPacingChart'
 import { formatTokens } from './UsageRanking'
 import { useSustainedText } from '../../../view-ui/useSustainedText'
-import { useViewResource } from './useViewResource'
+import { useViewResource } from '../../../tools/view-reads/resource'
 import './quota-pacing.css'
 
 const WINDOWS = [{ days: 1, get label() { return uiText('24 小時') } }, { days: 7, get label() { return uiText('7 天') } }] as const

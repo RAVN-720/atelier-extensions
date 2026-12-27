@@ -1,4 +1,4 @@
-import type { PromptIssue, PromptSpan } from '../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
+import type { PromptIssue, PromptSpan, PromptMoveTarget } from '../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
 import type { PlanResult } from '../src/workflow-prompt-plan'
 import type { HiddenRegion, PromptLine, PromptSentence, TextEdit, TextRange } from '../view/shared/prompt-text'
 export type { PromptLine, PromptSentence } from '../view/shared/prompt-text'
@@ -65,3 +65,7 @@ export declare function findingLinks(sentences: readonly PromptSentence[], issue
 export declare function automaticRewrite(table: boolean, count: number): number
 
 export function composeParts(source: string, parts: readonly { from: number; to: number; text: string; op: string }[], off: ReadonlySet<string>): string | null
+
+export function fitMoves(moves: readonly { op: string; target: PromptMoveTarget; quote: string }[], off: ReadonlySet<string>,
+  refuses: (target: PromptMoveTarget, sentences: readonly string[]) => string | null, back: (op: string, reason: string) => void): void
+export function fitEdits(ops: string[], off: Set<string>, blank: (on: boolean) => boolean, missing: () => number, back: (op: string) => void, validate: () => void): void

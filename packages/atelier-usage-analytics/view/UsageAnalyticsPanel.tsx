@@ -3,7 +3,7 @@ import type { ViewBridge, ViewState } from '../../../view-ui/bridge'
 import type { ProviderAccountList } from './contracts'
 import { QuotaPacing } from './QuotaPacing'
 import { UsageRanking } from './UsageRanking'
-import { useViewResource } from './useViewResource'
+import { useViewResource } from '../../../tools/view-reads/resource'
 import './dashboard.css'
 
 export function UsageAnalyticsPanel({ view }: { view: ViewBridge }) {

@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } 
 import { afterEach, expect, it, vi } from 'vitest'
 import type { ViewBridge, ViewState } from '../../../view-ui/bridge'
 import type { UsageRankingInput } from './contracts'
-import { useViewResource } from './useViewResource'
+import { useViewResource } from '../../../tools/view-reads/resource'
 import { UsageAnalyticsPanel } from './UsageAnalyticsPanel'
 import { accounts, ranking } from './test-fixtures'
 afterEach(cleanup)
