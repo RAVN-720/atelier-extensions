@@ -270,8 +270,15 @@ export function startObserver(host: EnvironmentIncidentHost): () => void {
     } catch (error) { console.warn('[environment-observer] Sweep failed:', error instanceof Error ? error.message : 'unknown') }
     finally { busy = false }
   }
-  const unsubscribe = host.onWorkflowUpdate(() => { void tick() })
   const timer = setInterval(() => { void tick() }, 5000)
+  let unsubscribe: () => void
+  try {
+    unsubscribe = host.onWorkflowUpdate(() => { void tick() })
+  } catch (error) {
+    stopped = true
+    clearInterval(timer)
+    throw error
+  }
   timer.unref()
   void tick()
   return () => {

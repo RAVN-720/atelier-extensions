@@ -376,12 +376,19 @@ function startObserver(host) {
       busy = false;
     }
   };
-  const unsubscribe = host.onWorkflowUpdate(() => {
-    void tick();
-  });
   const timer = setInterval(() => {
     void tick();
   }, 5e3);
+  let unsubscribe;
+  try {
+    unsubscribe = host.onWorkflowUpdate(() => {
+      void tick();
+    });
+  } catch (error) {
+    stopped = true;
+    clearInterval(timer);
+    throw error;
+  }
   timer.unref();
   void tick();
   return () => {
