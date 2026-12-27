@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { wasm } from './archive-wasm.json'
-import { fork, type ChildProcess } from 'node:child_process'
+import { fork } from 'node:child_process'
+import { setTimeout as delay } from 'node:timers/promises'
 import { existsSync, rmSync, statfsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AgentOutputsHost, AgentOutputsRefs, AgentOutputsSummary, ArchiveOptions, CodexSessionsHost, CodexSessionsRefs, CodexSessionsSummary, CodexSessionHomeSummary } from './host'
@@ -17,14 +18,17 @@ interface ArchivePolicy {
     archiveBytes: number, freed: number, before: number, after: number, outputs: boolean, pruned: number, prunedTotal: number,
     queued: number, prunedBytes: number, plannedBytes: number, nonzero: boolean, error: boolean, uploadFailed: boolean): number
   max_stdout(): number
+  schedule(cancelled: boolean, busy: boolean, sameMode: boolean): number
+  deadline_ms(index: number): number
+  retry_ms(paused: boolean, remaining: number): number
 }
 const compiled = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
 const instance = () => new WebAssembly.Instance(compiled).exports as unknown as ArchivePolicy
 const policy = instance()
 
-export const AGENT_OUTPUTS_CHILD_TIMEOUT_MS = 2 * 3_600_000
-export const AGENT_OUTPUTS_ADMISSION_WAIT_MS = 10_000
-export const AGENT_OUTPUTS_STOP_GRACE_MS = 10_000
+export const AGENT_OUTPUTS_CHILD_TIMEOUT_MS = policy.deadline_ms(0)
+export const AGENT_OUTPUTS_ADMISSION_WAIT_MS = policy.deadline_ms(1)
+export const AGENT_OUTPUTS_STOP_GRACE_MS = policy.deadline_ms(2)
 export const AGENT_OUTPUTS_MAX_STDOUT = policy.max_stdout()
 
 interface ChildReport {
@@ -70,6 +74,7 @@ interface ArchiveServiceSpec {
   domain: 'agent-outputs' | 'codex-sessions'
   script: string
   homes?: boolean
+  lifetime?: AbortSignal
   profileArgs(): string[]
 }
 
@@ -79,32 +84,30 @@ function createArchiveService<Admission extends object, Refs extends AgentOutput
 ) {
   const { domain, script } = spec
   const label = domain === 'codex-sessions' ? 'Codex sessions' : 'Agent outputs'
-  let stopRequested = false
-  let activeChild: { child: ChildProcess; closed: Promise<void> } | null = null
-
   /**
    * Runs the script with an IPC channel. Right before each deletion the child
    * asks the daemon (IPC path) or reads its local source, so a reference made
    * during the run still keeps its entry.
    */
-  function runChild(script: string, args: string[], replies: { readRefs: () => Refs; readHomes?: () => unknown }): Promise<{ stdout: string; exitCode: number }> {
+  function runChild(signal: AbortSignal, args: string[], replies: { readRefs: () => Refs; readHomes?: () => unknown }): Promise<{ stdout: string; exitCode: number }> {
     return new Promise((resolvePromise, reject) => {
+      signal.throwIfAborted()
       const forward = host.forwardDiagnostics
       const child = fork(script, args, { execPath: process.execPath, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
         stdio: ['ignore', 'pipe', forward ? 'pipe' : 'inherit', 'ipc'], timeout: AGENT_OUTPUTS_CHILD_TIMEOUT_MS })
-      if (forward) forward.call(host, child.stderr!)
-      const closed = new Promise<void>(resolve => child.once('close', () => {
-        if (activeChild?.child === child) activeChild = null
-        resolve()
-      }))
-      activeChild = { child, closed }
+      let killTimer: ReturnType<typeof setTimeout> | undefined
+      const terminate = () => {
+        if (killTimer) return
+        killTimer = setTimeout(() => child.kill('SIGKILL'), AGENT_OUTPUTS_STOP_GRACE_MS)
+        child.kill('SIGTERM')
+      }
       let stdout = '', partial = '', bytes = 0, failure: Error | null = null
       const read = (chunk: string) => {
         bytes = policy.output_size(bytes, Buffer.byteLength(chunk))
         if (bytes < 0) {
           stdout = partial = ''
           failure ??= new Error(`${label} report too large`)
-          child.kill()
+          terminate()
           return
         }
         // Only the last nonblank line is the report. Keep the incomplete line
@@ -133,16 +136,24 @@ function createArchiveService<Admission extends object, Refs extends AgentOutput
       const failed = (error: Error) => { failure ??= error }
       child.on('message', respond)
       child.on('error', failed)
-      child.once('close', (code, signal) => {
+      child.once('close', (code, exitSignal) => {
+        clearTimeout(killTimer)
+        signal.removeEventListener('abort', terminate)
         // A retained ChildProcess must not keep the resolved stdout promise or IPC readers.
         child.stdout!.off('data', read)
         child.off('message', respond)
         child.off('error', failed)
         if (failure) reject(failure)
         else if (code === 0 || code === 1) resolvePromise({ stdout: partial.trim() || stdout.trim(), exitCode: code })
-        else reject(new Error(`${label} child exited with ${signal ?? code}`))
+        else reject(new Error(`${label} child exited with ${exitSignal ?? code}`))
         stdout = partial = ''
       })
+      signal.addEventListener('abort', terminate, { once: true })
+      if (signal.aborted) terminate()
+      else if (forward) {
+        try { forward.call(host, child.stderr!) }
+        catch { failed(new Error(`${label} diagnostics unavailable`)); terminate() }
+      }
     })
   }
   let warnings: ArchivePolicy | undefined
@@ -155,22 +166,24 @@ function createArchiveService<Admission extends object, Refs extends AgentOutput
     }
   }
   const marker = () => join(host.retentionDirectory(), `${domain}-last-run.json`)
-  async function admitArchive(): Promise<Admission> {
+  async function admitArchive(signal: AbortSignal): Promise<Admission> {
     const deadline = Date.now() + AGENT_OUTPUTS_ADMISSION_WAIT_MS
     for (;;) {
+      signal.throwIfAborted()
       try { return host.reserveScript() }
       catch (error) {
         if (!host.isUpdateAdmissionError(error)) throw error
-        if (host.isUpdatePausedError(error) || Date.now() >= deadline) throw error
-        await new Promise(resolve => setTimeout(resolve, 250))
+        const wait = policy.retry_ms(host.isUpdatePausedError(error), deadline - Date.now())
+        if (!wait) throw error
+        await delay(wait, undefined, { signal })
       }
     }
   }
-  async function archive(options: ArchiveOptions): Promise<AgentOutputsSummary | null> {
-    const handle = options.dryRun ? null : await admitArchive()
+  async function archive(options: ArchiveOptions, signal: AbortSignal): Promise<AgentOutputsSummary | null> {
+    const handle = options.dryRun ? null : await admitArchive(signal)
     const work = async (): Promise<AgentOutputsSummary> => {
       // A manual stop can arrive after admission but before the first fork.
-      if (stopRequested) throw new Error(`${label} archive stopped for update`)
+      if (signal.aborted) throw new Error(`${label} archive stopped for update`)
       if (!existsSync(script)) throw new Error(`${label} script unavailable`)
       const source = host.refsSource?.()
       const local = source && (!spec.homes || typeof host.readHomes === 'function') ? source : undefined
@@ -189,7 +202,7 @@ function createArchiveService<Admission extends object, Refs extends AgentOutput
         refsArgs = ['--refs-file', file]
         replies = { readRefs }
       }
-      const { stdout, exitCode } = await runChild(script, ['--json', '--data', host.dataPath(), ...refsArgs,
+      const { stdout, exitCode } = await runChild(signal, ['--json', '--data', host.dataPath(), ...refsArgs,
         ...(options.dryRun ? ['--dry-run'] : []), ...spec.profileArgs()], replies)
       const report = JSON.parse(stdout) as ChildReport
       const result = report.domains?.[domain]
@@ -248,22 +261,30 @@ function createArchiveService<Admission extends object, Refs extends AgentOutput
     return { ...(domain === 'codex-sessions' ? { homes: [], removedDirectories: [] } : {}), freedBytes: 0, deleted: 0, skipped: { [domain]: 'updater-busy' }, availableBefore: available, availableAfter: available,
       dryRun: !!options.dryRun, reportPath: null, planned: 0, plannedBytes: 0, kept: 0, deferred: 0, failed: 0, archive: null }
   }
-  let inFlight: { dryRun: boolean; promise: Promise<AgentOutputsSummary | null> } | null = null
+  type Flight = { dryRun: boolean; stop: AbortController; signal: AbortSignal; promise: Promise<AgentOutputsSummary | null> }
+  let inFlight: Flight | null = null
   async function run(options: ArchiveOptions): Promise<AgentOutputsSummary | null> {
     const dryRun = !!options.dryRun
     try {
-      while (inFlight) {
-        if (inFlight.dryRun === dryRun) return await inFlight.promise
-        // A real run must never silently become a dry run, or vice versa.
-        try { await inFlight.promise }
-        catch (error) {
-          // A refused real run must not prevent a waiting dry run from starting.
-          if (!host.isUpdateAdmissionError(error)) throw error
-        }
+      for (;;) {
+        const previous: Flight | null = inFlight
+        const action = policy.schedule(!!spec.lifetime?.aborted || !!previous?.signal.aborted, !!previous, previous?.dryRun === dryRun)
+        if (action === 0) return null
+        if (!previous) break
+        if (action === 2) return await previous.promise
+        // A refused real run must not block a dry run. A stop cancels both.
+        try { await previous.promise }
+        catch (error) { if (!host.isUpdateAdmissionError(error)) throw error }
+        if (previous.signal.aborted) return null
       }
-      const current = { dryRun, promise: archive(options) }
+      const stop = new AbortController()
+      const signal = spec.lifetime ? AbortSignal.any([stop.signal, spec.lifetime]) : stop.signal
+      // Publish before calling any potentially reentrant host capability.
+      const { promise, resolve, reject } = Promise.withResolvers<AgentOutputsSummary | null>()
+      const current = { dryRun, stop, signal, promise }
       inFlight = current
-      try { return await current.promise }
+      archive(options, signal).then(resolve, error => signal.aborted ? resolve(null) : reject(error))
+      try { return await promise }
       finally { if (inFlight === current) inFlight = null }
     } catch (error) {
       // Shared admission still preserves each caller's refusal contract.
@@ -276,61 +297,34 @@ function createArchiveService<Admission extends object, Refs extends AgentOutput
   /** Stop for a person-requested update; the next run recovers the upload journal. */
   async function stopForUpdate(): Promise<void> {
     const running = inFlight
-    if (!running) return
-    stopRequested = true
-    const active = activeChild
-    active?.child.kill('SIGTERM')
-    const killed = active ? setTimeout(() => active.child.kill('SIGKILL'), AGENT_OUTPUTS_STOP_GRACE_MS) : undefined
-    try {
-      if (active) await active.closed
-      // Child close alone precedes report handling and the reservation's finally.
-      await running.promise.catch(() => {})
-    } finally {
-      clearTimeout(killed)
-      stopRequested = false
-    }
+    running?.stop.abort()
+    // runChild settles on close, then the host releases the reservation.
+    await running?.promise.catch(() => {})
   }
 
   return { marker, run, stopForUpdate }
 }
 
-export function createAgentOutputsService<Admission extends object>(host: AgentOutputsHost<Admission>, script: string, profile: () => AgentOutputsProfile = () => ({})) {
-  return createArchiveService(host, { domain: 'agent-outputs', script, profileArgs: () => profileArgs(profile()) })
+export function createAgentOutputsService<Admission extends object>(host: AgentOutputsHost<Admission>, script: string, profile: () => AgentOutputsProfile = () => ({}), lifetime?: AbortSignal) {
+  return createArchiveService(host, { domain: 'agent-outputs', script, lifetime, profileArgs: () => profileArgs(profile()) })
 }
 
-export function createCodexSessionsService<Admission extends object>(host: CodexSessionsHost<Admission>, script: string, profile: () => AgentOutputsProfile = () => ({})) {
-  const service = createArchiveService(host, { domain: 'codex-sessions', script, homes: true,
+export function createCodexSessionsService<Admission extends object>(host: CodexSessionsHost<Admission>, script: string, profile: () => AgentOutputsProfile = () => ({}), lifetime?: AbortSignal) {
+  const service = createArchiveService(host, { domain: 'codex-sessions', script, lifetime, homes: true,
     profileArgs: () => profileArgs({ hostLabel: profile().hostLabel }) })
   return { ...service, run: service.run as (options: ArchiveOptions) => Promise<CodexSessionsSummary | null> }
 }
 
 export function activate(context: { features: { register(id: string, implementation: object): void }; onDispose(dispose: () => void): void; profile?(): Readonly<Record<string, unknown>> }): void {
-  const running = new Set<() => Promise<void>>()
-  // Keep a disposal callback only while callers still depend on the service.
-  // Equal requests may share a child and different modes can queue behind it.
-  function track<T>(service: { marker(): string; stopForUpdate(): Promise<void>; run(options: ArchiveOptions): Promise<T> }) {
-    let callers = 0
-    return { ...service, async run(options: ArchiveOptions) {
-      if (++callers === 1) running.add(service.stopForUpdate)
-      try { return await service.run(options) }
-      finally { if (--callers === 0) running.delete(service.stopForUpdate) }
-    } }
-  }
+  const lifetime = new AbortController()
+  const profile = () => context.profile?.() ?? {}
+  context.onDispose(() => lifetime.abort())
   context.features.register('agent-outputs', {
-    createService<Admission extends object>(host: AgentOutputsHost<Admission>) {
-      // Read on every run: a profile package may load after this one.
-      const service = createAgentOutputsService(host, join(__dirname, 'bin', 'agent-outputs.mjs'), () => context.profile?.() ?? {})
-      return track(service)
-    }
+    createService: <T extends object>(host: AgentOutputsHost<T>) =>
+      createAgentOutputsService(host, join(__dirname, 'bin', 'agent-outputs.mjs'), profile, lifetime.signal)
   })
   context.features.register('codex-sessions', {
-    createService<Admission extends object>(host: CodexSessionsHost<Admission>) {
-      const service = createCodexSessionsService(host, join(__dirname, 'bin', 'codex-sessions.mjs'), () => context.profile?.() ?? {})
-      return track(service)
-    }
-  })
-  context.onDispose(() => {
-    for (const stop of running) void stop().catch(() => console.warn('[agent-outputs] Could not stop the archive on disposal'))
-    running.clear()
+    createService: <T extends object>(host: CodexSessionsHost<T>) =>
+      createCodexSessionsService(host, join(__dirname, 'bin', 'codex-sessions.mjs'), profile, lifetime.signal)
   })
 }

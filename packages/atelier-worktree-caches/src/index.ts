@@ -22,6 +22,7 @@ interface ReportPolicy {
   count(value: number, min: number): number
   child_timeout(): number
   request_timeout(): number
+  control_step(state: number, unit: number, completion: boolean, requested: number, sent: number): number
   refresh_deadline(at: number, started: number, previous: number): number
   refresh_allowed(generated: number, now: number, deadline: number, bytes: number): number
   fresh(generated: number, now: number): number
@@ -152,9 +153,7 @@ function runEvidence(report: ChildReport, home: string, started: number, dryRun:
     ` discoveryErrors=${total ?? '-'} errorDigests=${digests.join(',') || '-'} evidence=${complete ? 'complete' : 'incomplete'}`
 }
 
-const CONTROL = 'ATELIER_REFRESH_OWNERS_V1'
-const COMPLETION = 'ATELIER_REFRESH_OWNERS_V2'
-const MAX_CONTROL = COMPLETION.length + 2
+const SKIP = -1, REJECT = -2, EOF = 65536
 export const WORKTREE_CHILD_TIMEOUT_MS = policy.child_timeout()
 const OWNER_REQUEST_MS = policy.request_timeout()
 const fresh = (manifest: WorktreeOwnersManifest, now: number) =>
@@ -181,10 +180,10 @@ function sameRoots(a: Roots, b: Roots) {
 /** Trusted child protocol. Frame the exact control line independently of
  * the final report, retaining at most one control-line prefix. */
 function relay(child: ChildProcess, initial: WorktreeOwnersManifest, started: number,
-  read: (active: () => boolean) => Promise<WorktreeOwnersManifest | null>, completion: boolean) {
+  read: (deadline: number) => Promise<WorktreeOwnersManifest | null>, cancel: () => void, completion: boolean) {
   if (!child?.stdin || !child.stdout) return () => false
   const { stdin, stdout } = child
-  let pending = '', skip = false, closed = false, failed = false
+  let state = 0, closed = false, failed = false
   // A refresh needs the roots and previous timestamp, never the old task
   // graph. Keep them separate even if a coordinator read outlives the child.
   const { home, stableCheckout, dataDir, repositories, extraExcludedRoots } = initial
@@ -194,21 +193,18 @@ function relay(child: ChildProcess, initial: WorktreeOwnersManifest, started: nu
   const refuse = () => {
     if (closed || failed) return
     failed = true
+    cancel()
     clearTimeout(timer)
     if (stdin.writableEnded && !stdin.writableFinished) stdin.destroy()
     else if (!stdin.destroyed && !stdin.writableEnded) stdin.end()
   }
-  const request = async (line: string) => {
+  const request = async (seq: number) => {
     const at = Date.now()
     const deadline = policy.refresh_deadline(at, started, previous)
-    const seq = requested + 1
-    if (closed || failed || at < started || deadline <= at || requested !== sent ||
-        (completion ? seq > 2 || line !== `${COMPLETION} ${seq}` : seq !== 1 || line !== CONTROL)) return refuse()
+    if (closed || failed || at < started || deadline <= at) return refuse()
     requested = seq
     timer = setTimeout(refuse, deadline - at)
-    // The host call has its own timeout and no abort signal. Late results are
-    // discarded even if the child exits or a duplicate frame arrives first.
-    const next = await read(() => !closed && !failed && Date.now() < deadline)
+    const next = await read(deadline)
     if (closed || failed) return
     if (!next || next.generatedAt < at || next.generatedAt <= previous || !sameRoots(roots, next)) return refuse()
     const reply = JSON.stringify(completion ? { seq, manifest: next } : next) + '\n'
@@ -228,35 +224,33 @@ function relay(child: ChildProcess, initial: WorktreeOwnersManifest, started: nu
     else stdin.end(reply, delivered)
   }
   const frame = (chunk: Buffer | string) => {
-    const data = typeof chunk === 'string' ? chunk : chunk.toString('latin1')
-    let start = 0
-    while (start < data.length) {
-      const nl = data.indexOf('\n', start)
-      const end = nl < 0 ? data.length : nl
-      if (!skip) {
-        const room = MAX_CONTROL - pending.length
-        pending += data.slice(start, Math.min(end, start + room))
-        skip = end - start > room
+    for (let i = 0; i < chunk.length && !failed && !closed; i++) {
+      if (state === SKIP) {
+        i = chunk.indexOf('\n', i)
+        if (i < 0) return
+        state = 0
+        continue
       }
-      if (nl < 0) return
-      if (pending.startsWith('ATELIER_REFRESH_OWNERS_')) {
-        if (skip) return refuse()
-        void request(pending).catch(refuse)
+      const unit = typeof chunk === 'string' ? chunk.charCodeAt(i) : chunk[i]
+      state = policy.control_step(state, unit, completion, requested, sent)
+      if (state === REJECT) return refuse()
+      if (state < REJECT) {
+        const seq = -state - 2
+        state = 0
+        void request(seq).catch(refuse)
       }
-      pending = ''
-      skip = false
-      start = nl + 1
     }
   }
   stdin.on('error', refuse)
   stdout.on('data', frame)
   return () => {
     closed = true
+    cancel()
     clearTimeout(timer)
     stdout.off('data', frame)
     stdin.off('error', refuse)
     if (!stdin.destroyed && !stdin.writableEnded) stdin.destroy()
-    return !failed && requested === sent && !pending.startsWith('ATELIER_REFRESH_OWNERS_')
+    return !failed && requested === sent && (state === SKIP || policy.control_step(state, EOF, completion, requested, sent) === 0)
   }
 }
 
@@ -276,7 +270,9 @@ export function createWorktreeCacheService(host: WorktreeCacheHost, script: stri
   platform = process.platform) {
   let live: ReturnType<typeof runChild> | undefined
   let closing: Promise<void> | undefined
+  let cancelRead: (() => void) | undefined
   function stopChildren() {
+    cancelRead?.()
     return closing ??= live?.stop() ?? Promise.resolve()
   }
 
@@ -290,27 +286,32 @@ export function createWorktreeCacheService(host: WorktreeCacheHost, script: stri
     }
   }
 
-  async function snapshot(active?: () => boolean): Promise<WorktreeOwnersManifest | null> {
-    if (closing) return null
+  // The service and relay serialize reads. Race the host promise directly
+  // so a stalled remote call cannot retain the waiting child or run queue.
+  async function snapshot(until?: number): Promise<WorktreeOwnersManifest | null> {
     const start = Date.now()
+    const deadline = until ?? start + OWNER_REQUEST_MS
+    if (closing || start >= deadline) return null
+    const stopped = Promise.withResolvers<null>()
+    let cancelled = false
+    const cancel = cancelRead = () => { cancelled = true; stopped.resolve(null) }
+    // Relay deadlines cover delivery too, and call cancel on refusal or exit.
+    const timer = until === undefined ? setTimeout(cancel, OWNER_REQUEST_MS) : undefined
+    const read = () => Promise.race([host.worktreeOwners!(), stopped.promise])
     let owners
-    try { owners = await host.worktreeOwners!() }
-    catch (error) {
-      const retryAt = Date.now()
-      const remaining = start + OWNER_REQUEST_MS - retryAt
-      if (!transientOwnerRead(error) || closing || retryAt < start || remaining <= 0 || (active && !active())) throw error
-      // A relay already has a deadline and may be cancelled by the child.
-      // The first snapshot has no child yet, so bound its retry here.
-      let timer: ReturnType<typeof setTimeout> | undefined
-      try {
-        const retry = host.worktreeOwners!()
-        owners = active ? await retry : await Promise.race([retry, new Promise<null>(resolve => {
-          timer = setTimeout(() => resolve(null), remaining)
-        })])
-      } finally { clearTimeout(timer) }
-      if (!owners || owners.generatedAt < retryAt || Date.now() >= start + OWNER_REQUEST_MS) return null
+    try {
+      try { owners = await read() }
+      catch (error) {
+        const retryAt = Date.now()
+        if (cancelled || !transientOwnerRead(error) || closing || retryAt < start || retryAt >= deadline) throw error
+        owners = await read()
+        if (!owners || owners.generatedAt < retryAt) return null
+      }
+    } finally {
+      clearTimeout(timer)
+      if (cancelRead === cancel) cancelRead = undefined
     }
-    if (closing || !owners) return null
+    if (cancelled || closing || !owners || Date.now() >= deadline) return null
     const manifest = manifestFromOwners(owners, { home: host.home(), source: host.sourceRepository(),
       dataDir: host.dataPath(), excludedRoots: profile().excludedRoots, maxIdleWorktrees: profile().maxIdleWorktrees, generatedAt: owners.generatedAt })
     return fresh(manifest, Date.now()) ? manifest : null
@@ -356,7 +357,7 @@ export function createWorktreeCacheService(host: WorktreeCacheHost, script: stri
         ...(completion && manifest ? ['--completion-refresh-v2'] : [])], {
         env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, timeout: WORKTREE_CHILD_TIMEOUT_MS, maxBuffer: 64 * 1024 ** 2
       })
-      const finish = early && manifest ? relay(pending.child, manifest, started, snapshot, completion) : () => true
+      const finish = early && manifest ? relay(pending.child, manifest, started, snapshot, () => cancelRead?.(), completion) : () => true
       manifest = null
       let report: ChildReport, relaySucceeded: boolean
       try {

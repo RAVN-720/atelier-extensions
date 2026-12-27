@@ -47,6 +47,7 @@ export interface FaviconHost {
 }
 export declare const transfers: Readonly<{
     refresh: (pixel: boolean, pinned: boolean, hit: boolean, hasSource: boolean, fetched: boolean, vendor: boolean, changed: boolean, age: number) => number;
+    bodyEnd: (page: boolean, total: number, chunk: number) => number;
     grow: (total: number, previous: number, cap: number) => number;
     transferLimit: (which: number) => number;
 }>;
