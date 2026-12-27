@@ -3,6 +3,13 @@
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
+mod scoring_plan;
+
+fn layer_choice(key: &str) -> bool {
+    matches!(key, "global_always" | "atelier_core" | "chat_only" | "stage_all" | "project"
+        | "routing" | "one_stage" | "task" | "on_demand_doc")
+}
+
 const SOURCE: &str = include_str!("audit.json");
 
 // Slots match run_scope::Runs. Other kinds enter a run by explicit ID or
@@ -58,21 +65,7 @@ fn expand(unit: &mut Value, source: &Value) {
     let mut row = json!({"block": id});
     row.as_object_mut().unwrap().extend(template.clone());
     assert!(BLOCKS.iter().any(|&(kind, _, _)| row["kind"] == kind));
-    assert!(matches!(
-        row["placement"].as_str(),
-        Some(
-            "global_always"
-                | "atelier_core"
-                | "chat_only"
-                | "stage_all"
-                | "run_kind"
-                | "stage_family"
-                | "project"
-                | "doc"
-                | "routing"
-                | "one_stage"
-        )
-    ));
+    assert!(scoring_plan::PLACEMENTS.iter().any(|row_type| row["placement"] == row_type.0));
     assert!(["label", "source"].iter().all(|key| row[key].is_string()));
     assert!(row["reaches"]
         .as_array()
@@ -110,20 +103,7 @@ fn compile(mut source: Value) -> Value {
                     expand(&mut row["b"], &source);
                 }
                 "layering" => {
-                    assert!(matches!(
-                        row["expected"].as_str(),
-                        Some(
-                            "global_always"
-                                | "atelier_core"
-                                | "chat_only"
-                                | "stage_all"
-                                | "project"
-                                | "routing"
-                                | "one_stage"
-                                | "task"
-                                | "on_demand_doc"
-                        )
-                    ));
+                    assert!(row["expected"].as_str().is_some_and(layer_choice));
                     expand(&mut row["unit"], &source);
                 }
                 "duplication" => {
@@ -157,6 +137,9 @@ fn compile(mut source: Value) -> Value {
 fn main() {
     if let Some(path) = std::env::args_os().nth(1) {
         std::fs::write(path, format!("{}\n", block_index())).unwrap();
+    }
+    if let Some(path) = std::env::args_os().nth(2) {
+        std::fs::write(path, format!("{}\n", scoring_plan::compile())).unwrap();
     }
     println!("{}", compile(serde_json::from_str(SOURCE).unwrap()));
 }

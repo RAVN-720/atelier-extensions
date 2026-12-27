@@ -1,4 +1,5 @@
-import { PLACE_FIXTURES, runPlaceCalibration } from '../src/workflow-prompt-score'
+import { PROMPT_LAYER_KEYS } from '../src/shared/contracts/workflow-prompts'
+import { PLACE_FIXTURES, PLACES, PROMPT_LENGTH, WORKFLOW_PROMPT_BUDGETS, runPlaceCalibration } from '../src/workflow-prompt-score'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -6,7 +7,7 @@ import { basename, join } from 'node:path'
 import { CALIBRATION_FIXTURES, calibrationCorpus, calibrationExpectations, runCalibration } from '../src/prompt-calibration'
 import { hashText, sectionHash, normalizeUnit, runBundles, splitSections, splitUnits, unitsOf, type Corpus, type CorpusBlock, type StageNodeRun } from '../src/prompt-corpus'
 import {
-  terms, shingles, bundleMates, largestBundleUnits, sourceKey, originOf, heldRules, brokenPointers, pointerPaths, buildRequest, clarityQuestion, clarityQuestions, roleOnly, ROUTING_CLARITY, routingClarityQuestion, candidatePairs, CURRENT_PLACEMENT, estimateTokens, layerCriteria, memoryTokenLimit, pairQuestion, parseConfirmReply, PROMPT_SCORE_LIMITS, QUESTIONS, repoPointerChecks, rulesLost, snapshotRules, scoreCorpus, unitClarity,
+  BLOCK_BUDGETS, terms, shingles, bundleMates, largestBundleUnits, sourceKey, originOf, heldRules, brokenPointers, pointerPaths, buildRequest, clarityQuestion, clarityQuestions, roleOnly, ROUTING_CLARITY, routingClarityQuestion, candidatePairs, CURRENT_PLACEMENT, estimateTokens, layerCriteria, memoryTokenLimit, pairQuestion, parseConfirmReply, PROMPT_SCORE_LIMITS, QUESTIONS, repoPointerChecks, rulesLost, snapshotRules, scoreCorpus, unitClarity,
   type ConfirmJudge, type JudgementCache, type PointerChecks, type QuestionKind, type ScoreInput
 } from '../src/prompt-scorer'
 import type { Decide } from '../src/contracts'
@@ -702,6 +703,30 @@ describe('deterministic checks', () => {
     const result = await scoreCorpus(input({ corpus, previous }))
     expect(result.rulesLost).toBe(0)
     expect(result.findings.filter(finding => finding.dimension === 'rules_lost')).toEqual([])
+  })
+})
+
+describe('compiled scoring plan', () => {
+  it('keeps workflow verdict tags and budgets aligned with corpus limits', () => {
+    expect(Object.keys(PLACES)).toEqual(PROMPT_LAYER_KEYS)
+    expect(BLOCK_BUDGETS).toMatchObject(WORKFLOW_PROMPT_BUDGETS)
+    expect(PROMPT_LENGTH).toEqual({
+      workflow: BLOCK_BUDGETS.workflow_prompt, step: BLOCK_BUDGETS.node_goal, skill: BLOCK_BUDGETS.skill
+    })
+  })
+
+  it('charges shared blocks once per run and reports chat before stage after individual overages', async () => {
+    const block = (kind: CorpusBlock['kind'], chars: number): CorpusBlock => ({
+      id: kind, kind, source: kind, label: kind, text: 'x'.repeat(chars),
+      reaches: [], placement: 'atelier_core', file: null, scope: {}
+    })
+    const blocks = [block('global_file', 6000), block('header', 1500), block('core', 4000),
+      block('stage_rules', 8502), block('chat_rules', 4501), block('doc', 30000)]
+    const result = await scoreCorpus(input({ corpus: { blocks, units: [], globalHashes: {}, bundles: [] } }))
+    expect(result.findings.filter(row => row.dimension === 'length').map(row => row.quote)).toEqual([
+      'stage_rules: 8502 characters', 'chat_rules: 4501 characters',
+      'chat system prompt: 16001 characters', 'stage system prompt: 20002 characters'
+    ])
   })
 })
 
