@@ -399,7 +399,31 @@ function createService(host: DiskCleanupHost, installation?: Installation, platf
     return { key: `disk-cleanup:${notice.id}`, version: 'v1', taskId: notice.task_id,
       ...noticeText(notice.outcome === 'waiting_account' ? { ...notice, chat_wait: last.chat_wait } : notice) }
   }
+  // The worker can sample before the first-turn sync arrives. Undo only the
+  // provisional changes at or after dispatch. Retention credits are applied
+  // separately by pruneAccounting and must survive this correction.
+  function freezeRemoteBaseline(run: Run, startedAt: number): void {
+    sql().transaction(() => {
+      const delta = sql().prepare(`SELECT SUM(delta_bytes) FROM disk_cleanup_baseline_changes
+        WHERE run_id=? AND sampled_at>=?`).pluck().get(run.id, startedAt) as number | null
+      if (delta) {
+        run.baseline_available_bytes = (run.baseline_available_bytes ?? run.available_bytes) - delta
+        sql().prepare("UPDATE disk_cleanup_runs SET baseline_available_bytes=? WHERE id=? AND status='open'")
+          .run(run.baseline_available_bytes, run.id)
+      }
+      sql().prepare('DELETE FROM disk_cleanup_baseline_changes WHERE run_id=?').run(run.id)
+    })()
+  }
+  function advanceBaseline(run: Run, sample: DiskSample): void {
+    const delta = sample.availableBytes - (run.baseline_available_bytes ?? run.available_bytes)
+    if (delta && host.remoteChatStartedAt) {
+      sql().prepare('INSERT INTO disk_cleanup_baseline_changes(run_id,sampled_at,delta_bytes) VALUES(?,?,?)')
+        .run(run.id, sample.at, delta)
+    }
+    sql().prepare('UPDATE disk_cleanup_runs SET baseline_available_bytes=? WHERE id=?').run(sample.availableBytes, run.id)
+  }
   function finish(run: Run, sample: DiskSample, outcome: DiskCleanupOutcome): void {
+    sql().prepare('DELETE FROM disk_cleanup_baseline_changes WHERE run_id=?').run(run.id)
     sql().prepare(`UPDATE disk_cleanup_runs SET status='closed',outcome=?,finished_at=?,final_available_bytes=?,final_used_percent=?,freed_bytes=? WHERE id=? AND status='open'`)
       .run(outcome, sample.at, sample.availableBytes, sample.usedPercent, measured(run, sample, belowTaskLine(sample)).freed, run.id)
   }
@@ -520,6 +544,8 @@ function createService(host: DiskCleanupHost, installation?: Installation, platf
         const open = sql().prepare("SELECT rowid,* FROM disk_cleanup_runs WHERE status='open' AND kind='task'").get() as Run | undefined
         if (open) {
           if (open.pending_prune) return getDiskCleanupStatus()
+          const remoteStart = host.remoteChatStartedAt?.(open.task_id!)
+          if (remoteStart !== undefined) freezeRemoteBaseline(open, remoteStart)
           const task = host.readTask(open.task_id!)
           if (!task || task.status === 'canceled') {
             sql().transaction(() => finish(open, sample, task ? 'canceled' : 'deleted'))()
@@ -563,7 +589,7 @@ function createService(host: DiskCleanupHost, installation?: Installation, platf
                   }
                 }
                 // Keep the latest pre-execution reading; never credit space freed before dispatch.
-                if (!turns?.count) sql().prepare('UPDATE disk_cleanup_runs SET baseline_available_bytes=? WHERE id=?').run(sample.availableBytes, open.id)
+                if (!turns.count && remoteStart === undefined) advanceBaseline(open, sample)
                 sql().prepare('UPDATE disk_cleanup_runs SET latest_at=?,latest_available_bytes=?,latest_used_percent=? WHERE id=?').run(sample.at, sample.availableBytes, sample.usedPercent, open.id)
                 if (Math.round(sample.usedPercent) !== Math.round(accounting?.previousUsage ?? open.latest_used_percent ?? open.used_percent)) {
                   const notes = task.notes ?? '', lines = notes.split('\n')

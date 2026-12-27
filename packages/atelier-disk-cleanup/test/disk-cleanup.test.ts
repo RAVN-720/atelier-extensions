@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import { initDb, getDb } from '@atelier-main/db'
 import { tasks } from '@atelier-main/db/schema'
+import * as features from '@atelier-main/disk-cleanup-feature'
 import { taskChatDispatch } from '@atelier-main/task-chat'
 import { pendingTaskPriorities } from '@atelier-main/task-start'
 import { diskCleanupHost as coreHost, hostAgentDiskCleanupHost as coreHostAgent, syncHostDiskCleanup } from '@atelier-main/disk-cleanup'
@@ -221,6 +222,54 @@ it.each([
   chat(); used = final
   tick = createDiskCleanupMonitor(deps()); await tick()
   expect(taskRuns().find(r => r.status === 'closed')).toMatchObject({ outcome, freedBytes })
+})
+it.each([
+  ['before the next poll', 'in_progress', 0],
+  ['after two polls during quota wait', 'waiting_account', 0],
+  ['only with completion', 'done', 0],
+  ['after automatic retention', 'done', 3e9]
+] as const)('measures the worker without local turns when dispatch arrives %s', async (_, delivery, retention) => {
+  const monitor = () => createDiskCleanupService(hostAgentDiskCleanupHost, 'win32').createMonitor(deps())
+  tick = monitor()
+  await tick()
+  const id = open().taskId!
+  // Free space moved from 70 to 80 GB before dispatch. Only the later 2 GB count.
+  now += DISK_POLL_MS; used = 92; await tick()
+  const chatStartedAt = now + 1
+  if (delivery === 'in_progress') await syncHostDiskCleanup({ tasks: [{ id, status: delivery, chatStartedAt }] })
+  now += DISK_POLL_MS; used = 91.9; await tick()
+  now += PRUNE_INTERVAL_MS; used = 91.8
+  if (retention) prune.mockImplementationOnce(async () => {
+    used -= retention / 1e10
+    return { freedBytes: retention, deleted: 1, skipped: {} }
+  })
+  await tick()
+  if (delivery === 'waiting_account') {
+    const chatWait = { since: now, accounts: [], resumeAt: null }
+    await syncHostDiskCleanup({ tasks: [{ id, status: delivery, chatStartedAt, chatWait }] })
+  }
+  migrateDiskCleanup(sql())
+  tick = monitor()
+  now += DISK_POLL_MS
+  await Promise.all([tick(), tick()])
+  if (delivery !== 'done') await syncHostDiskCleanup({ tasks: [{ id, status: 'in_progress' }] })
+  expect(sql().prepare('SELECT COUNT(*) FROM chat_turns').pluck().get()).toBe(0)
+  const service = createDiskCleanupService(hostAgentDiskCleanupHost, 'win32')
+  const feature = vi.spyOn(features, 'diskCleanupFeature').mockReturnValue({
+    migrate: migrateDiskCleanup, createService: () => ({ ...service, check: service.createMonitor(deps()) })
+  })
+  try {
+    const done = { id, status: 'done', ...(delivery === 'done' ? { chatStartedAt } : {}) }
+    await syncHostDiskCleanup({ tasks: [done] })
+    await syncHostDiskCleanup({ tasks: [done] })
+    expect(taskRuns()).toMatchObject([{ taskId: id, status: 'closed', freedBytes: 2e9, outcome: 'nothing_freed' }])
+    expect(status().records.filter(row => row.kind === 'notice' && row.outcome === 'nothing_freed')).toHaveLength(1)
+    const reports = join(directory, 'reports')
+    const closes = fs.readdirSync(reports).map(file => JSON.parse(fs.readFileSync(join(reports, file), 'utf8')).payload)
+      .filter(row => row.taskId === id && row.op === 'close')
+    expect(closes).toHaveLength(1)
+    expect(closes[0].summary).toContain('淨增加 1.86 GiB')
+  } finally { feature.mockRestore() }
 })
 it('notifies once on nothing freed across monitor restarts, hides it while disabled, and rearms on dip plus cooldown', async () => {
   await tick(); const id = open().taskId!; chat(); await tick()
