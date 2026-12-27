@@ -88,8 +88,7 @@ mod tests {
 }
 
 const DAY: f64 = 86_400_000.;
-#[no_mangle]
-pub extern "C" fn point_rule(index: usize) -> f64 {
+pub fn point_rule(index: usize) -> f64 {
     [
         28. * DAY,
         3.,
@@ -168,7 +167,8 @@ fn sync_precedence_and_retry_schedule() {
 // present before substituting NULL for the payload. Any Unicode escape
 // may spell a key. Leave duplicate keys and malformed inputs to JSON.parse.
 // The separate highlights pass still receives every completed payload.
-const DELIVERY_ROWS: &str = r#"SELECT n.name, n.role, r.status,
+#[cfg(any(test, not(target_arch = "wasm32")))]
+pub const DELIVERY_ROWS: &str = r#"SELECT n.name, n.role, r.status,
   CASE WHEN (? AND r.status='done') OR typeof(r.output)<>'text'
           OR length(CAST(r.output AS BLOB))<131072 THEN r.output
        WHEN instr(CAST(r.output AS BLOB), CAST('Sha"' AS BLOB))
@@ -178,15 +178,6 @@ const DELIVERY_ROWS: &str = r#"SELECT n.name, n.role, r.status,
   END AS output, r.completed_at AS completedAt
   FROM task_stage_records r LEFT JOIN workflow_nodes n ON n.id=r.node_id
   WHERE r.task_id=? ORDER BY r.created_at,r.id"#;
-
-#[no_mangle]
-pub extern "C" fn delivery_rows_ptr() -> *const u8 {
-    DELIVERY_ROWS.as_ptr()
-}
-#[no_mangle]
-pub extern "C" fn delivery_rows_len() -> usize {
-    DELIVERY_ROWS.len()
-}
 
 #[test]
 fn compact_stage_projection_covers_all_fold_keys() {
@@ -209,11 +200,7 @@ fn compact_stage_projection_covers_all_fold_keys() {
 
 // Preserve ECMAScript Math.log at the two adjacent points only. On a tie the
 // lower rank wins. Non-finite historical checks originally chose rank zero.
-const SCALE: [f64; 8] = [1., 2., 3., 5., 8., 13., 21., 34.];
-#[no_mangle]
-pub extern "C" fn point_scale(i: usize) -> f64 {
-    SCALE.get(i).copied().unwrap_or(0.)
-}
+pub const SCALE: [f64; 8] = [1., 2., 3., 5., 8., 13., 21., 34.];
 #[no_mangle]
 pub extern "C" fn point_lower(value: f64) -> usize {
     if !value.is_finite() || value <= 1. {
@@ -362,10 +349,8 @@ pub extern "C" fn stage_evidence(condition: i32, decision: i32) -> u32 {
     let merged = matches!(decision, 4 | 5) || condition == 4;
     deployed as u32 | ((merged as u32) << 1)
 }
-#[no_mangle]
-pub extern "C" fn evidence_limit(slot: usize) -> u32 {
-    [300, 200, 1500, 8, 6, 10][slot]
-}
+#[cfg(any(test, not(target_arch = "wasm32")))]
+pub const LIMITS: [u32; 6] = [300, 200, 1500, 8, 6, 10];
 #[test]
 fn deploy_and_merge_are_independent() {
     assert_eq!(stage_evidence(-1, -1), 0);
@@ -373,5 +358,5 @@ fn deploy_and_merge_are_independent() {
     assert_eq!(stage_evidence(4, -1), 2);
     assert_eq!(stage_evidence(3, 5), 3);
     assert_eq!(stage_evidence(0, 3), 1);
-    assert_eq!(evidence_limit(5), 10);
+    assert_eq!(LIMITS[5], 10);
 }

@@ -435,6 +435,25 @@ describe('work points v2 against the database', () => {
   })
 
   const settled = () => workPointsSettled(db(), NOW - 7 * DAY, NOW, NOW)
+  it('settles eligible rows once across page boundaries and rolls all pages back on failure', () => {
+    const ids = Array.from({ length: 2060 }, () => task())
+    db().prepare("UPDATE tasks SET status='in_progress' WHERE id=?").run(ids[3])
+    db().prepare('UPDATE tasks SET rowid=9007199254740993 + rowid WHERE rowid > 2040').run()
+    db().prepare("INSERT INTO owner_task_links (task_id, bet_id, request_id, created_at) VALUES (?, 'b', 'r', 0)").run(ids[2050])
+    db().exec(`CREATE TEMP TRIGGER stop_page BEFORE INSERT ON work_points_v2
+      WHEN (SELECT count(*) FROM work_points_v2) = 2051 BEGIN SELECT RAISE(ABORT, 'rollback page'); END`)
+    try {
+      expect(settled).toThrow('rollback page')
+      expect(db().prepare('SELECT count(*) FROM work_points_v2').pluck().get()).toBe(0)
+    } finally { db().exec('DROP TRIGGER stop_page') }
+    expect(settled()).toBe(false)
+    expect(db().prepare('SELECT task_id FROM work_points_v2 ORDER BY rowid').pluck().all()).toEqual(ids.filter((_, i) => i !== 3))
+    expect(row(ids[2050])?.origin_kind).toBe('owner')
+    db().prepare("UPDATE tasks SET status='canceled', updated_at=?").run(NOW)
+    expect(settled()).toBe(true)
+    expect(db().prepare("SELECT count(*) FROM work_points_v2 WHERE state='excluded'").pluck().get()).toBe(2059)
+  })
+
   it('keeps complete complexity payloads while syncing a snapshot and rolls back failed writes', () => {
     const ids = Array.from({ length: 16 }, () => task())
     const text = JSON.stringify({ evidence: '大'.repeat(16000) })

@@ -1,3 +1,4 @@
+import { DatabaseSync } from 'node:sqlite'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -47,4 +48,27 @@ test('scalar samples charge only missing goals, capped waits and classified loss
   assert.equal(day.sample_score(2), 31)
   assert.ok(Number.isNaN(day.response_median()))
   assert.equal(day.mood_mean(), -1)
+})
+
+test('the compiled work plan bounds identity reads and resumes after rows stop qualifying', () => {
+  const { sql, pageSize } = JSON.parse(readFileSync(new URL('../src/work-plan.json', import.meta.url), 'utf8'))
+  assert.equal(pageSize, 2048)
+  const db = new DatabaseSync(':memory:')
+  try {
+    db.exec(`CREATE TABLE tasks(id TEXT PRIMARY KEY, child_kind, status, completed_at, updated_at);
+      CREATE TABLE work_points_v2(task_id TEXT PRIMARY KEY, updated_at);
+      CREATE TABLE task_follow_up_links(created_task_id TEXT PRIMARY KEY);
+      INSERT INTO task_follow_up_links VALUES ('2049'), ('2050');
+      WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<2050)
+      INSERT INTO tasks(rowid,id,status,completed_at,updated_at)
+        SELECT 9007199254740993+i,i,'done',1,1 FROM seq`)
+    const query = text => db.prepare(text.replace('{owners}', "SELECT '2050' AS task_id"))
+    const first = query(sql.eligible).all(1)
+    assert.equal(first.length, pageSize)
+    const cursor = first.at(-1).cursor
+    assert.equal(cursor, '9007199254743041')
+    db.prepare('INSERT INTO work_points_v2 SELECT id,2 FROM tasks WHERE rowid <= ?').run(cursor)
+    const tail = query(sql.later).all(1, cursor)
+    assert.deepEqual(tail.map(row => [row.id, row.origin]), [['2049', 'atelier'], ['2050', 'owner']])
+  } finally { db.close() }
 })
