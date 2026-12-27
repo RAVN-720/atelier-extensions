@@ -636,8 +636,8 @@ async function discover(manifest, deps, cacheOnly) {
   // atelier-work holds projects. Only the dedicated layouts contain direct worktree children.
   const worktreeRoots = new Set(fixed.slice(1))
   const excludedChildren = new Map()
-  const excludeChild = (path, reason, root) => {
-    if (!worktreeRoots.has(dirname(path)) || !realDir(lstatSync(path)) || realpathSync(path) !== path) return false
+  const excludeChild = (path, reason, root, anywhere = false) => {
+    if ((!anywhere && !worktreeRoots.has(dirname(path))) || !realDir(lstatSync(path)) || realpathSync(path) !== path) return false
     // An existing directory may still contain source. Veto overlapping paths
     // and same-name peers without marking the repository inventory incomplete.
     unresolved.push({ path, root, resolved: path, child: true })
@@ -826,6 +826,12 @@ async function discover(manifest, deps, cacheOnly) {
                 unresolved.push({ path, root: principal.path, resolved })
                 continue
               }
+            } else if (!lexicalExists(join(path, '.git')) && excludeChild(path, 'orphaned-checkout', principal.path, true)) {
+              // Git reports the pointer gone and the directory has none: it is
+              // no longer a checkout, wherever it lives (for example a /tmp
+              // tree whose .git was swept). Its files stay untouched and its
+              // related groups are vetoed, like a non-worktree layout child.
+              continue
             }
           } catch { /* Unknown absence remains a discovery failure. */ }
         }

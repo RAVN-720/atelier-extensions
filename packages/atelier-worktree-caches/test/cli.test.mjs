@@ -3296,21 +3296,24 @@ it.each(['absent', 'source remains', 'dangling ancestor', 'dangling repository']
     if (kind === 'dangling ancestor') symlinkSync(join(home, 'unknown'), parent)
     if (kind === 'dangling repository') symlinkSync(join(home, 'unknown'), missing)
     const before = snapshot(admin)
+    const sourceBefore = kind === 'source remains' && snapshot(tree)
     const report = await pressureRun()
     expect(snapshot(admin)).toEqual(before)
-    if (kind !== 'absent') {
+    if (kind.startsWith('dangling')) {
       expect(report.incomplete).toBe(true)
       expect(report.scan.blockers.discovery).toBeGreaterThan(0)
       expect(existsSync(cache)).toBe(true)
-      if (kind === 'source remains') expect(readFileSync(join(tree, '.gitignore'), 'utf8')).toBe('node_modules/\n')
       return
     }
     expect(report.incomplete).toBe(false)
     expect(report.scan.blockers).toEqual({})
-    expect(report.scan.exclusions).toMatchObject({ 'stale-registration': 1, 'missing-repository': 1 })
-    expect(domain(report)).toMatchObject({ discoveryErrors: [], staleRegistrations: [{ name: tree, root: orchard }],
-      staleRegistrationsCount: 1, missingRepositories: [{ name: missing }], missingRepositoriesCount: 1,
+    // A directory left behind without its .git pointer is no checkout: keep its files, finish the host scan.
+    const stale = kind === 'absent' ? [{ name: tree, root: orchard }] : []
+    expect(report.scan.exclusions).toMatchObject({ [kind === 'absent' ? 'stale-registration' : 'orphaned-checkout']: 1, 'missing-repository': 1 })
+    expect(domain(report)).toMatchObject({ discoveryErrors: [], staleRegistrations: stale,
+      staleRegistrationsCount: stale.length, missingRepositories: [{ name: missing }], missingRepositoriesCount: 1,
       pressure: { considered: 1, reason: 'completed' } })
+    if (sourceBefore) expect(snapshot(tree)).toEqual(sourceBefore)
     expect(deleted(report)).toEqual([cache])
     expect(existsSync(cache)).toBe(false)
   })
