@@ -270,8 +270,8 @@ export function startObserver(host: EnvironmentIncidentHost): () => void {
     } catch (error) { console.warn('[environment-observer] Sweep failed:', error instanceof Error ? error.message : 'unknown') }
     finally { busy = false }
   }
-  const timer = setInterval(() => { void tick() }, 5000)
   const unsubscribe = host.onWorkflowUpdate(() => { void tick() })
+  const timer = setInterval(() => { void tick() }, 5000)
   timer.unref()
   void tick()
   return () => {
@@ -288,16 +288,32 @@ type Context = {
 }
 
 export function activate(context: Context): void {
-  let stop: (() => void) | null = null
-  const dispose = () => {
+  let stop: (() => void) | undefined
+  let disposed = false
+  context.onDispose(() => {
+    disposed = true
     stop?.()
-    stop = null
-  }
+  })
   context.features.register('environment-incidents', {
     start(host: EnvironmentIncidentHost) {
-      stop ??= startObserver(host)
-      return dispose
+      if (disposed) return () => {}
+      if (stop) return stop
+      let teardown: (() => void) | undefined
+      const close = () => {
+        if (stop !== close) return
+        stop = undefined
+        teardown?.()
+      }
+      stop = close
+      try {
+        teardown = startObserver(host)
+      } catch (error) {
+        close()
+        throw error
+      }
+      // Registration may synchronously stop or unload the extension.
+      if (stop !== close) teardown()
+      return close
     }
   })
-  context.onDispose(dispose)
 }

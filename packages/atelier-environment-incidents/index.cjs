@@ -376,12 +376,12 @@ function startObserver(host) {
       busy = false;
     }
   };
-  const timer = setInterval(() => {
-    void tick();
-  }, 5e3);
   const unsubscribe = host.onWorkflowUpdate(() => {
     void tick();
   });
+  const timer = setInterval(() => {
+    void tick();
+  }, 5e3);
   timer.unref();
   void tick();
   return () => {
@@ -392,18 +392,34 @@ function startObserver(host) {
   };
 }
 function activate(context) {
-  let stop = null;
-  const dispose = () => {
+  let stop;
+  let disposed = false;
+  context.onDispose(() => {
+    disposed = true;
     stop?.();
-    stop = null;
-  };
+  });
   context.features.register("environment-incidents", {
     start(host) {
-      stop ??= startObserver(host);
-      return dispose;
+      if (disposed) return () => {
+      };
+      if (stop) return stop;
+      let teardown;
+      const close = () => {
+        if (stop !== close) return;
+        stop = void 0;
+        teardown?.();
+      };
+      stop = close;
+      try {
+        teardown = startObserver(host);
+      } catch (error) {
+        close();
+        throw error;
+      }
+      if (stop !== close) teardown();
+      return close;
     }
   });
-  context.onDispose(dispose);
 }
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
