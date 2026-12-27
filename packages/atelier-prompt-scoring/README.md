@@ -38,3 +38,11 @@ uses the host's Intl locale data for script matching and retains label
 priorities only for the current workflow.
 
 Placement calibration now shares the compiled scorer with the paragraph reader. Rust defines the 26 placement fixtures, generates the judge inputs during the build, and computes the second ballot and outcome counters with one bit per fixture. The host keeps per-call ballots across asynchronous model calls. A missing second answer counts as missing, a disagreement does not flag a move, and alternate steps remain a separate question. Run `sh rust/build.sh` to regenerate the fixture JSON and kernel together.
+
+The Rust section reader buffers at most one 600-code-unit paragraph of
+group coordinates between chunks. Longer paragraphs stream groups as they
+close. Fenced rows remain visible but do not become clarity or scoring
+rules. The host keeps original source text and line numbers. The build
+also derives audience labels and run slots from the block kinds used to
+validate calibration fixtures. Scoring weights and verdict versions are
+unchanged.

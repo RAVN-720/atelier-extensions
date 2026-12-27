@@ -9,6 +9,56 @@ const BULLET: u32 = 1;
 const PROSE: u32 = 2;
 const TABLE: u32 = 3;
 const PARAGRAPH: u32 = 4;
+const ITEM: u32 = 5;
+const BREAK: u32 = 6;
+const JUDGED: u32 = 7;
+const IGNORED: u32 = 8;
+const FENCED: u32 = 9;
+const BUDGET: u32 = 600;
+
+// Rules always retain the complete group. Smaller paragraphs travel intact,
+// accompanied by the item spans for clarity. When a paragraph outgrows the
+// budget, stream its nonblank groups (one row per fenced line) instead.
+// At most one small paragraph's coordinates survive between input chunks.
+#[derive(Default)]
+struct Paragraph {
+    pending: Vec<[u32; 5]>,
+    wide: bool,
+}
+impl Paragraph {
+    fn widen(&mut self, out: &mut Vec<u32>) {
+        self.wide = true;
+        out.extend([BREAK, 0, 0, 0, 0]);
+        for row in self.pending.drain(..) {
+            out.extend(row);
+        }
+    }
+    fn row(&mut self, out: &mut Vec<u32>, start: u32, row: [u32; 5]) {
+        if !self.wide && row[2] - start > BUDGET {
+            self.widen(out);
+        }
+        if self.wide {
+            out.extend(row);
+        } else {
+            self.pending.push(row);
+        }
+    }
+    fn finish(&mut self, out: &mut Vec<u32>, start: u32, end: u32, base: u32) {
+        if !self.wide && end - start > BUDGET {
+            self.widen(out);
+        }
+        if self.wide {
+            out.extend([BREAK, 0, 0, 0, 0]);
+        } else {
+            out.extend([PARAGRAPH, start, end, base, 0]);
+            for mut row in self.pending.drain(..).filter(|row| row[0] == JUDGED) {
+                row[0] = ITEM;
+                out.extend(row);
+            }
+        }
+        self.wide = false;
+    }
+}
 
 #[derive(Default)]
 struct Line {
@@ -69,6 +119,7 @@ struct Reader {
     fence: bool,
     header: bool,
     open: Option<[u32; 5]>,
+    pack: Option<Paragraph>,
     paragraph: u32,
     base: u32,
     lf: Option<u32>,
@@ -78,17 +129,40 @@ struct Reader {
 impl Reader {
     fn flush(&mut self) {
         if let Some(group) = self.open.take() {
-            self.out.extend(group)
+            if let Some(pack) = &mut self.pack {
+                let mut row = group;
+                row[0] = if group[0] == SINGLE { IGNORED } else { JUDGED };
+                pack.row(&mut self.out, self.paragraph, row);
+            }
+            if group[0] != SINGLE || self.pack.is_none() {
+                self.out.extend(group)
+            }
+        }
+    }
+    fn finish_paragraph(&mut self, end: u32) {
+        if let Some(pack) = &mut self.pack {
+            pack.finish(&mut self.out, self.paragraph, end, self.base);
+        } else {
+            self.out
+                .extend([PARAGRAPH, self.paragraph, end, self.base, 0]);
         }
     }
     fn end_line(&mut self) {
         let l = std::mem::take(&mut self.line);
-        if l.is_fence() {
+        if self.fence || l.is_fence() {
             self.flush();
-            self.fence = !self.fence;
-            return;
-        }
-        if self.fence {
+            if l.is_fence() {
+                self.fence = !self.fence;
+            }
+            if l.length != 0 {
+                if let Some(pack) = &mut self.pack {
+                    pack.row(
+                        &mut self.out,
+                        self.paragraph,
+                        [FENCED, self.start, self.offset, self.row, 1],
+                    );
+                }
+            }
             return;
         }
         if l.length == 0 {
@@ -128,8 +202,7 @@ impl Reader {
     fn boundary(&mut self) {
         if let Some(first) = self.lf.take() {
             if self.last_lf != first {
-                self.out
-                    .extend([PARAGRAPH, self.paragraph, first, self.base, 0]);
+                self.finish_paragraph(first);
                 self.paragraph = self.last_lf + 1;
                 self.base = self.row;
             }
@@ -173,8 +246,7 @@ impl Reader {
             self.end_line();
             self.flush();
             self.boundary();
-            self.out
-                .extend([PARAGRAPH, self.paragraph, self.offset, self.base, 0]);
+            self.finish_paragraph(self.offset);
         }
     }
 }
@@ -191,10 +263,11 @@ pub extern "C" fn section_text(n: usize) -> *mut u16 {
     })
 }
 #[no_mangle]
-pub extern "C" fn section_feed(first: bool, done: bool) -> usize {
+pub extern "C" fn section_feed(first: bool, done: bool, pack: bool) -> usize {
     SCAN.with_borrow_mut(|r| {
         if first {
             *r = Reader {
+                pack: pack.then(Paragraph::default),
                 out: std::mem::take(&mut r.out),
                 ..Reader::default()
             }
@@ -272,6 +345,57 @@ mod tests {
         assert_eq!(out, [0, 4, 0]);
     }
     #[test]
+    fn packing_survives_every_chunk_split() {
+        let body: Vec<_> = format!(
+            "a\n\n  - Test this.\n    detail\n~~~\n{}\n~~~\n\n# x",
+            "x".repeat(610)
+        )
+        .encode_utf16()
+        .collect();
+        let scan = |chunk| {
+            let mut r = Reader {
+                pack: Some(Paragraph::default()),
+                ..Default::default()
+            };
+            let mut out = vec![];
+            for part in body.chunks(chunk) {
+                r.feed(part, false);
+                out.extend_from_slice(&r.out);
+            }
+            r.feed(&[], true);
+            out.extend_from_slice(&r.out);
+            out
+        };
+        let expected = scan(body.len());
+        for chunk in 1..=body.len() {
+            assert_eq!(scan(chunk), expected);
+        }
+        let kinds: Vec<u32> = expected.chunks_exact(5).map(|s| s[0]).collect();
+        assert_eq!(
+            kinds,
+            [
+                PROSE, PARAGRAPH, ITEM, BULLET, BREAK, JUDGED, FENCED, FENCED, FENCED, BREAK,
+                PARAGRAPH
+            ]
+        );
+        assert_eq!(section_join(PARAGRAPH, 596, 2), 2);
+        assert_eq!(section_join(PARAGRAPH, 597, 2), 0);
+        assert_eq!(section_join(JUDGED, 597, 2), 1);
+    }
+    #[test]
+    fn bounded_paragraph_bookkeeping() {
+        let mut r = Reader {
+            pack: Some(Paragraph::default()),
+            ..Default::default()
+        };
+        for _ in 0..1000 {
+            r.feed(&[64, 97, 10].repeat(256), false);
+            assert!(r.pack.as_ref().unwrap().pending.len() <= BUDGET as usize);
+            assert!(r.out.len() < 3000);
+        }
+        assert!(r.pack.unwrap().wide);
+    }
+    #[test]
     fn long_input() {
         let mut out = Vec::new();
         scan(&[65, 10, 10].repeat(200000), &mut out);
@@ -320,7 +444,23 @@ fn cut(window: &[u16], sentences: bool) -> u32 {
 }
 #[no_mangle]
 pub extern "C" fn section_cut(sentences: bool) -> u32 {
-    TEXT.with_borrow(|v| cut(v, sentences))
+    TEXT.with_borrow_mut(|v| {
+        let result = cut(v, sentences);
+        v.fill(0);
+        result
+    })
+}
+
+/// Number of newlines to insert. Zero starts a piece. Oversized groups
+/// start separately and every cut before the last fragment ends a piece.
+#[no_mangle]
+pub extern "C" fn section_join(kind: u32, used: u32, width: u32) -> u32 {
+    let gap = if kind == PARAGRAPH { 2 } else { 1 };
+    if used == 0 || used + gap + width > BUDGET {
+        0
+    } else {
+        gap
+    }
 }
 #[test]
 fn budget_cut() {
@@ -410,7 +550,10 @@ pub extern "C" fn outline_feed(first: bool, last: bool) -> usize {
                 ..Outline::default()
             }
         }
-        TEXT.with_borrow(|v| r.feed(v, last));
+        TEXT.with_borrow_mut(|v| {
+            r.feed(v, last);
+            v.fill(0)
+        });
         r.out.len()
     })
 }
