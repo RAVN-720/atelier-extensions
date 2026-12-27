@@ -241,11 +241,15 @@ export function shingles(text: string): Set<string> {
   if (!out.size && b) out.add(a ? a + ' ' + b : b)
   return out
 }
-export function jaccard(a: Set<string>, b: Set<string>): number {
-  if (!a.size || !b.size) return 0
+function overlap(a: Set<string>, b: Set<string>): number {
+  if (b.size < a.size) return overlap(b, a)
   let shared = 0
   for (const item of a) if (b.has(item)) shared++
-  return shared / (a.size + b.size - shared)
+  return shared
+}
+export function jaccard(a: Set<string>, b: Set<string>): number {
+  const shared = overlap(a, b)
+  return shared && shared / (a.size + b.size - shared)
 }
 
 const EMPHASIS = /\b(?:MUST|NEVER|ALWAYS|IMPORTANT|CRITICAL|REQUIRED|ONLY|BEFORE|AFTER|NOT|ALL|EVERY)\b|必須|禁止|絕對|不可|不得|務必/g
@@ -443,6 +447,8 @@ interface Kernel {
   exact_pairs(): number
   retention_statement(old: boolean, key: number, block: number): void
   retention_next(): number
+  retention_requirements(split: number): number
+  retention_ranges(clauses: boolean): number
   retention_reset(): void
   index_bundles(count: number, blocks: number): number
   largest_bundle(): number
@@ -1148,17 +1154,25 @@ export interface RuleSnapshot { h: string; t: string; s: string; sections?: stri
 /** Persist complete local rules, with the section home independent of budget chunk boundaries. */
 export function snapshotRules(units: CorpusUnit[]): RuleSnapshot[] {
   const snapshots = new Map<string, RuleSnapshot>()
+  // Index each section once. A long document may repeat its section key
+  // across many budget chunks; preserve encounter order and last value.
+  const bySection = new Map<string, Map<string, { t: string; s: string }>>()
+  for (const unit of units) for (const key of unit.sections ?? []) {
+    if (!unit.rules?.length) continue
+    const rules = bySection.get(key) ?? new Map()
+    for (const rule of unit.rules) rules.set(`${rule.source}:${rule.text}`, { t: rule.text, s: rule.source })
+    bySection.set(key, rules)
+  }
   for (const unit of units) for (const entry of unit.retention ?? [{ text: unit.text, source: first(unit), section: unit.sections?.[0] ?? sourceKey(first(unit)) }]) {
     if (!entry.text.trim()) continue
-    const rules = units.filter(other => other.sections?.includes(entry.section)).flatMap(other => other.rules ?? [])
     const context = 'context' in entry ? entry.context?.map(heading => ({ t: heading.text, s: heading.source })) : undefined
-    snapshots.set(entry.section, { h: hashText(JSON.stringify([entry.text, context])), t: entry.text, s: entry.source, sections: [entry.section], context,
-      rules: [...new Map(rules.map(rule => [`${rule.source}:${rule.text}`, { t: rule.text, s: rule.source }])).values()] })
+    snapshots.set(entry.section, { h: hashText(JSON.stringify([entry.text, context])), t: entry.text, s: entry.source, sections: [entry.section], context })
   }
+  for (const [key, snapshot] of snapshots) snapshot.rules = [...(bySection.get(key)?.values() ?? [])]
   return [...snapshots.values()]
 }
 
-const share = (need: Set<string>, have: Set<string>) => need.size ? [...need].filter(value => have.has(value)).length / need.size : 0
+const share = (need: Set<string>, have: Set<string>) => need.size && overlap(need, have) / need.size
 const lossTerms = (text: string) => new Set([...terms(text)].map(term => term.replace(/e$/, '')))
 const words = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean)
 
@@ -1172,71 +1186,46 @@ function retentionTokens(text: string): RetentionToken[] {
 }
 
 /** Token ranges for sentences/lines, including single-word commands and fenced command lines. */
-function retentionRanges(text: string, tokens: RetentionToken[], clauses = false): Array<[number, number]> {
-  // Mask punctuation inside commands before finding boundaries.
-  const prose = text.replace(/`[^`\n]+`/g, match => 'x'.repeat(match.length))
-  const separator = clauses ? /(?<=[.!?;,。！？；])\s+|\n+|\s+(?=(?:if|unless|except|only|before|after|until|without)\b)/gi : /(?<=[.!?;。！？；])\s+|\n+/g
-  const ends = [...prose.matchAll(separator)].map(match => match.index!)
-  ends.push(text.length)
-  const out: Array<[number, number]> = []
-  let at = 0
-  for (const end of ends) {
-    const start = at
-    while (at < tokens.length && tokens[at].start < end) at++
-    if (at > start) out.push([start, at])
-  }
-  return out
+function retentionRanges(guest: Kernel, text: string, tokens: RetentionToken[], clauses = false): Array<[number, number]> {
+  writeSentence(guest, text, text.length)
+  const ptr = guest.reserve(tokens.length)
+  const offsets = new Uint32Array(guest.memory.buffer, ptr, tokens.length)
+  tokens.forEach((token, i) => { offsets[i] = token.start })
+  return Array.from({ length: guest.retention_ranges(clauses) }, (_, i) => [i ? offsets[i - 1] : 0, offsets[i]])
 }
 
 /** Compare one requirement only with its assigned current text, including short commands. */
-function retainedRequirement(oldText: string, currentText: string): boolean {
+function retainedRequirement(oldText: string, currentText: string, guest?: Kernel): boolean {
   if (!oldText.trim()) return false
   if (oldText === currentText) return true
+  if (!guest) return withRetention(k => retainedRequirement(oldText, currentText, k))
   const old = retentionTokens(oldText), current = retentionTokens(currentText)
   if (!old.length) return false
-  const currentWords = new Set(words(currentText)), currentShingles = shingles(currentText)
-  // Both grammatical forms state an exception in this rule's own matched span.
-  const values = new Set(current.map(token => token.value === 'exception' ? 'except' : token.value))
-  for (const [start, end] of retentionRanges(oldText, old, true)) {
-    const needed = old.slice(start, end).map(token => token.value).join(' ')
-    // Joining punctuation may remove a connective; a one-word instruction still needs coverage.
-    if (/^(?:and|or|but)$/i.test(needed)) continue
-    // Symbol-only code spans (`>`, `- [ ]`) have no words to cover; each must reappear as the same span.
-    if (!words(needed).length) {
-      if (old.slice(start, end).some(token => !values.has(token.value))) return false
-      continue
+  let currentWords: Set<string> | undefined, currentShingles: Set<string> | undefined
+  let fallback: Set<string> | undefined
+  const clauses: string[] = []
+  for (const [start, end] of retentionRanges(guest, oldText, old, true)) {
+    const tokens = old.slice(start, end).map(token => token.value)
+    const needed = tokens.join(' '), required = words(needed)
+    if (required.length && !/^(?:and|or|but)$/i.test(needed)) {
+      const coverage = tokens.length < 3 ? share(new Set(required), currentWords ??= new Set(words(currentText))) : share(shingles(needed), currentShingles ??= shingles(currentText))
+      if (coverage < PROMPT_SCORE_LIMITS.duplicateJaccard && share(lossTerms(needed), fallback ??= lossTerms(currentText)) < PROMPT_SCORE_LIMITS.duplicateJaccard) return false
     }
-    const coverage = end - start < 3 ? share(new Set(words(needed)), currentWords) : share(shingles(needed), currentShingles)
-    if (coverage < PROMPT_SCORE_LIMITS.duplicateJaccard && share(lossTerms(needed), lossTerms(currentText)) < PROMPT_SCORE_LIMITS.duplicateJaccard) return false
+    // Code spans have normalized whitespace, so tokens never contain CR or LF.
+    clauses.push((required.length ? '.' : '!') + tokens.join('\n'))
   }
-  if (!old.every(token => !/^(?:\d|`)|^(?:if|unless|except|only|before|after|until|without)$/i.test(token.value) || values.has(token.value))) return false
-  // Within an edited statement, swapping equal-unit quantities changes their action binding.
-  // Complete reordered statements were already matched separately; splitting preserves this order.
-  const quantities = current.filter(token => /^\d/.test(token.value)).map(token => token.value)
-  let quantityAt = 0
-  for (const token of old.filter(token => /^\d/.test(token.value))) {
-    const index = quantities.indexOf(token.value, quantityAt)
-    if (index < 0) return false
-    quantityAt = index + 1
-  }
-  // Numeric quantities keep their unit/action neighbor even inside a compound sentence.
-  for (const [start, end] of retentionRanges(oldText, old, true)) for (let i = start; i < end; i++) {
-    if (!/^\d/.test(old[i].value)) continue
-    const neighbor = i + 1 < end ? i + 1 : i - 1 >= start ? i - 1 : undefined
-    if (neighbor === undefined) continue
-    const pair = old.slice(Math.min(i, neighbor), Math.max(i, neighbor) + 1).map(token => token.value)
-    if (!current.some((token, j) => token.value === pair[0] && current[j + 1]?.value === pair[1])) return false
-  }
-  return true
+  const before = clauses.join('\r')
+  const packet = before + current.map(token => token.value).join('\n')
+  writeSentence(guest, packet, packet.length)
+  return !!guest.retention_requirements(before.length)
 }
 
 let alignment: Kernel | undefined
 interface RetentionStatement { text: string; key: string; terms: Set<string>; block: number }
-function retentionStatements(text: string): RetentionStatement[] {
-  const tokens = retentionTokens(text)
+function retentionStatements(guest: Kernel, text: string, tokens = retentionTokens(text)): RetentionStatement[] {
   const blocks = [0, ...Array.from(text.matchAll(/\n(?:\s*\n|(?=\s*(?:[-*+]|\d+[.)])\s|\s*#))/g), match => match.index + 1)]
   let block = 0
-  return retentionRanges(text, tokens).map(([start, end]) => {
+  return retentionRanges(guest, text, tokens).map(([start, end]) => {
     while (block + 1 < blocks.length && blocks[block + 1] <= tokens[start].start) block++
     const value = text.slice(tokens[start].start, tokens[end - 1].end)
     const content = lossTerms(value)
@@ -1254,14 +1243,22 @@ function retentionStatements(text: string): RetentionStatement[] {
 function retained(oldText: string, currentText: string): boolean {
   if (!oldText.trim()) return false
   if (oldText === currentText) return true
-  const old = retentionStatements(oldText), current = retentionStatements(currentText)
-  if (!old.length) return false
-  if (share(shingles(oldText), shingles(currentText)) < PROMPT_SCORE_LIMITS.duplicateJaccard
-    && !splitUnits(currentText).some(rule => jaccard(terms(oldText), terms(rule.text)) >= PROMPT_SCORE_LIMITS.duplicateJaccard)
-    && retentionTokens(oldText).length >= 3) return false
+  return withRetention(guest => {
+    const tokens = retentionTokens(oldText)
+    if (!tokens.length) return false
+    if (tokens.length >= 3 && share(shingles(oldText), shingles(currentText)) < PROMPT_SCORE_LIMITS.duplicateJaccard) {
+      const original = terms(oldText)
+      if (!splitUnits(currentText).some(rule => jaccard(original, terms(rule.text)) >= PROMPT_SCORE_LIMITS.duplicateJaccard)) return false
+    }
+    return aligned(guest, retentionStatements(guest, oldText, tokens), retentionStatements(guest, currentText))
+  })
+}
+
+// Bound retained scratch space, including unusually long edited statements.
+function withRetention(check: (guest: Kernel) => boolean): boolean {
   const guest = alignment ?? kernel(() => false, () => 0)
   alignment = undefined
-  try { return aligned(guest, old, current) }
+  try { return check(guest) }
   finally {
     if (guest.memory.buffer.byteLength <= 1024 * 1024) {
       guest.retention_reset()
@@ -1288,17 +1285,19 @@ function aligned(guest: Kernel, old: RetentionStatement[], current: RetentionSta
   for (;;) {
     const count = guest.retention_next()
     if (count <= 0) return count === 0
-    const spans = new Float64Array(guest.memory.buffer, guest.result(), count)
-    const primary = spans[0]
+    const ptr = guest.result()
     for (let i = 0; i < count;) {
+      // Writing the last requirement can grow Wasm memory and detach the view.
+      const spans = new Float64Array(guest.memory.buffer, ptr, count)
+      const primary = spans[0]
       const index = spans[i++], length = spans[i++]
       const text = Array.from(spans.subarray(i, i + length), n => current[n].text).join('\n')
       i += length
       if (index === primary) {
         const requirement = old[index].text
         if (retentionTokens(requirement).length <= 2 && !text.toLowerCase().startsWith(requirement.toLowerCase())) return false
-        if (!retainedRequirement(requirement, text)) return false
-      } else if (!retainedRequirement(old[Math.min(index, primary)].text + '\n' + old[Math.max(index, primary)].text, text)) return false
+        if (!retainedRequirement(requirement, text, guest)) return false
+      } else if (!retainedRequirement(old[Math.min(index, primary)].text + '\n' + old[Math.max(index, primary)].text, text, guest)) return false
     }
   }
 }
