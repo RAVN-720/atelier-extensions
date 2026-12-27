@@ -20,7 +20,7 @@ type Kernel = {
   gate(version: boolean, observed: number, now: number, ...facts: boolean[]): number
   history_start(now: number): number
   can_retry(attempt: number): boolean
-  match_index(index: number, len: number): number
+  match_index(length: number, limit: number): number
   admit(rows: number, matched: boolean, resolved: boolean, shadow: boolean): number
 }
 // Preserve JS regexp semantics for Unicode, multiline commands and exact wait
@@ -29,6 +29,7 @@ const expressions = new Map<number, RegExp>()
 let current: ((pattern: RegExp, source: number) => boolean) | undefined
 type Snapshot = { same(i: number): boolean; count(i: number, window: number): number }
 let snapshot: Snapshot | undefined
+let selector = ''
 const kernel = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, 'base64')), {
   evidence: {
     matches(index: number, ptr: number, bytes: number, insensitive: boolean, source: number) {
@@ -39,10 +40,17 @@ const kernel = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm,
       }
       return current!(pattern, source)
     },
+    choice_unit: (i: number) => selector.charCodeAt(i),
     same: (index: number) => snapshot!.same(index),
     count: (index: number, window: number) => snapshot!.count(index, window)
   }
 }).exports as unknown as Kernel
+function matchIndex(value: unknown, limit: number) {
+  if (typeof value !== 'string') return -1
+  selector = value
+  try { return kernel.match_index(value.length, limit) }
+  finally { selector = '' }
+}
 const messageKinds: readonly string[] = ['command', 'tool', 'agent', 'error']
 export function assessIncidentEvidence(message: string, context?: IncidentContext | null, now = Date.now()): EvidenceGate {
   const previous = current
@@ -124,8 +132,7 @@ export async function decideIncident(db: Database.Database, observation: Inciden
     } })
     if (!valid()) return null
     if (second.match === 'uncertain') { save('needs_evidence', 'uncertain_identity', fingerprint); return null }
-    const match = second.match === 'new' ? null : /^i\d+$/.test(second.match)
-      ? candidates[kernel.match_index(Number(second.match.slice(1)), candidates.length)] : undefined
+    const match = second.match === 'new' ? null : candidates[matchIndex(second.match, candidates.length)]
     if (second.match !== 'new' && !match) throw new Error('Invalid incident match')
     const result = db.transaction(() => {
       if (!valid()) return { id: null }

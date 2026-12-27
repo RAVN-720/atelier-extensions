@@ -42,3 +42,21 @@ test('old observers cannot stop a replacement or restart after disposal', t => {
   start(host)
   assert.deepEqual(live(), [0,0])
 })
+
+test('choice indices use ASCII digits with the same bounds as workflow incidents', () => {
+  const {wasm} = require('../src/evidence-wasm.json')
+  let selector = '', reads = 0
+  const unused = () => assert.fail('selector read incident data')
+  const guest = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, 'base64')), {
+    evidence: {matches: unused, same: unused, count: unused, choice_unit(i) { reads++; return selector.charCodeAt(i) }}
+  }).exports
+  const choose = text => {
+    selector = text
+    reads = 0
+    return guest.match_index(text.length, 40)
+  }
+  assert.equal(choose('i' + '0'.repeat(8192) + '39'), 39)
+  assert.equal(choose('i40' + '0'.repeat(8192)), -1)
+  assert.equal(reads, 3)
+  for (const value of ['i', 'i-1', 'i0.5', 'i1\n', 'i０', 'i4294967296', 'i0x9']) assert.equal(choose(value), -1)
+})
