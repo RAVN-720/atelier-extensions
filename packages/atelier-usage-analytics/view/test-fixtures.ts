@@ -1,4 +1,5 @@
-import type { ProviderAccountList, UsageRanking, UsageRankingInput } from './contracts'
+import type { ProviderAccountList } from './accounts'
+import type { UsageRanking, UsageRankingInput } from '@atelier-shared/contracts/system'
 
 export const accounts: ProviderAccountList = { accounts: [
   { id: 'codex1', vendor: 'codex', name: 'Codex 1', color: 'teal', status: 'active', inUse: false },

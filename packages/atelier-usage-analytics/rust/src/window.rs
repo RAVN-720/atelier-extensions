@@ -18,13 +18,13 @@ const SUBAGENT_OVERHEAD: usize = 2;
 struct Window {
     total: f64,
     buckets: [Counts; 8],
-    overhead: Vec<(usize, f64)>,
+    overhead: Vec<[f64; 2]>,
 }
 impl Window {
     fn add(&mut self, kind: u32, task: bool, row: Counts) {
         self.total += row[6];
         if !task {
-            self.overhead.push((self.overhead.len(), row[6]));
+            self.overhead.push([self.overhead.len() as f64, row[6]]);
         }
         if let Some(i) = GROUPS.iter().position(|&group| group == (kind, task)) {
             for (total, n) in self.buckets[i].iter_mut().zip(row) {
@@ -35,13 +35,13 @@ impl Window {
     // Retain just the output position and headline for non-task groups.
     // Sum in display order, including kinds outside the named buckets.
     fn order_overhead(&mut self) -> f64 {
-        self.overhead.sort_unstable_by(|(i, a), (j, b)| {
+        self.overhead.sort_unstable_by(|[i, a], [j, b]| {
             b.partial_cmp(a)
                 .unwrap_or(std::cmp::Ordering::Equal)
-                .then(i.cmp(j))
+                .then_with(|| i.total_cmp(j))
         });
         let mut sum = 0.;
-        for (_, amount) in &mut self.overhead {
+        for [_, amount] in &mut self.overhead {
             sum += *amount;
             *amount = if self.total > 0. {
                 *amount / self.total
@@ -94,10 +94,23 @@ pub extern "C" fn window_usage(
         )
     });
 }
+// Leave the sorted slot/share pairs in their original allocation. Only the
+// eight fixed buckets and totals go through JSON. Each report owns its guest.
+#[unsafe(no_mangle)]
+pub extern "C" fn window_order(count: usize) -> *const f64 {
+    WINDOW.with_borrow(|w| {
+        if w.overhead.len() == count {
+            w.overhead.as_ptr().cast()
+        } else {
+            std::ptr::null()
+        }
+    })
+}
 pub fn run() -> Option<Vec<u8>> {
-    let mut w = WINDOW.with_borrow_mut(std::mem::take);
-    let overhead = w.order_overhead();
-    serde_json::to_vec(&(w.total, w.rows(), overhead, w.overhead)).ok()
+    WINDOW.with_borrow_mut(|w| {
+        let overhead = w.order_overhead();
+        serde_json::to_vec(&(w.total, w.rows(), overhead)).ok()
+    })
 }
 #[cfg(test)]
 mod tests {
@@ -107,16 +120,33 @@ mod tests {
         let mut w = Window::default();
         w.add(4, false, [0.; 7]);
         assert_eq!(w.order_overhead(), 0.);
-        assert_eq!(w.overhead, vec![(0, 0.)]);
+        assert_eq!(w.overhead, vec![[0., 0.]]);
         let mut w = Window::default();
         w.add(0, true, [1.; 7]);
         for amount in [1., 3., 3.] {
             w.add(4, false, [amount; 7]);
         }
         assert_eq!(w.order_overhead(), 7.);
-        assert_eq!(w.overhead, vec![(1, 0.375), (2, 0.375), (0, 0.125)]);
+        assert_eq!(w.overhead, vec![[1., 0.375], [2., 0.375], [0., 0.125]]);
     }
 
+    #[test]
+    fn large_windows_borrow_the_sorted_pairs_without_serializing_them() {
+        let mut w = Window::default();
+        for i in 0..16384 {
+            w.add(4, false, [(i % 2) as f64; 7]);
+        }
+        let initial = w.overhead.as_ptr().cast::<f64>();
+        WINDOW.set(w);
+        assert!(run().unwrap().len() < 1024);
+        assert!(window_order(16383).is_null());
+        assert_eq!(window_order(16384), initial);
+        WINDOW.with_borrow(|w| {
+            assert_eq!(w.overhead[0], [1., 1. / 8192.]);
+            assert_eq!(w.overhead[8192], [0., 0.]);
+        });
+        WINDOW.set(Window::default());
+    }
     #[test]
     fn subagents_preserve_order_and_partition() {
         let mut w = Window::default();

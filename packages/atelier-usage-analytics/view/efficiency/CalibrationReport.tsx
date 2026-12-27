@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { Button, Pressable } from '../../../../view-ui/Controls'
 import { messages, useLocale } from '../../../../view-ui/i18n'
-import type { Calibration } from './contracts'
-import type { EfficiencyCoverage } from './contracts'
+import type { Calibration } from '../../src/efficiency/report'
+import type { EfficiencyCoverage } from '@atelier-shared/contracts/efficiency'
 import { share, tokens, trim } from './format'
 
 type Task = Calibration['rows'][number]
