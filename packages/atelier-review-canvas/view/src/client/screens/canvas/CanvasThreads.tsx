@@ -14,8 +14,7 @@ import { NoteComposer } from '../NoteComposer'
 import { anchorExists, canvasPlace } from '../../../shared/canvas-doc'
 import { UnsentActions } from './UnsentWords'
 import { CanvasAgentMessage, CanvasAgentStatus, CanvasMessageText } from './CanvasAgent'
-import { useOwners } from '../../owners/useOwners'
-import type { OwnerSummary } from '../../../shared/contracts/owners'
+import { useOwners, type OwnerSummary } from '../../owners/useOwners'
 import { parseOwnerMentions } from '../../../shared/owner-mentions'
 
 /** A numbered badge: filled on a shot's pins and the rail, outlined for a whole-screen comment. */
@@ -234,4 +233,4 @@ export function CanvasComposer({ store, detail, pageId, sectionId = null, openId
 export const LengthNote = ({ text }: { text: string }) => { useUiLocale(); return tooLong(text) ? <p className="note-composer-status" role="alert">{uiText("最多")} {MAX_BODY} {uiText("字，現在")} {text.trim().length} {uiText("字")}</p> : null }
 
 /** Reserved canvas responder; the remaining candidates come from chat's owner source. */
-const CANVAS_AGENT: OwnerSummary = { id: 'canvas-agent', handle: 'agent', get name() { return uiText('這個畫布的 agent') }, kind: 'loop', scope: 'loop', status: 'active', loop: '', avatar: null, conversationId: '', running: false, lastMessageAt: null, lastMessagePreview: null, unread: 0 }
+const CANVAS_AGENT: OwnerSummary = { id: 'canvas-agent', handle: 'agent', get name() { return uiText('這個畫布的 agent') }, avatar: null }

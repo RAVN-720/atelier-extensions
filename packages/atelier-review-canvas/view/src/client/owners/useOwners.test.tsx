@@ -3,9 +3,12 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { WorkspaceTransport } from '../transport'
 import { useOwners } from './useOwners'
 
-const state = vi.hoisted(() => ({ ids: [] as string[] }))
+const state = vi.hoisted(() => ({ ids: [] as string[], read: null as null | ((signal: AbortSignal) => Promise<unknown>) }))
 vi.mock('../useConfirmedRead', () => ({
-  useConfirmedRead: () => ({ value: state.ids.map(id => ({ id, avatar: { id, status: 'ready' } })) })
+  useConfirmedRead: (_client: unknown, _key: string, read: typeof state.read) => {
+    state.read = read
+    return { value: state.ids.map(id => ({ id, avatar: { id, status: 'ready' } })) }
+  }
 }))
 afterEach(() => { cleanup(); vi.useRealTimers() })
 
@@ -31,4 +34,17 @@ it('retires queued, failed and in-flight avatars after the confirmed roster chan
   expect(signals.get('old')?.aborted).toBe(true)
   expect(signals.get('previous')?.aborted).toBe(true)
   expect(hook.result.current.owners?.[0].avatar?.dataUrl).toBe('data:image/png;base64,AA==')
+})
+
+it('keeps only mention fields in the confirmed roster, including inline avatars', async () => {
+  state.ids = []
+  const avatar = { id: 'a', status: 'ready', dataUrl: 'data:image/png;base64,AA==' }
+  const owner = { id: 'o', name: 'Example', handle: 'example', avatar }
+  const rows = [{ ...owner, avatar: { ...avatar, error: 'previous error' }, chats: [{ title: 'unused' }], interaction: { body: 'unused' } }]
+  const call = vi.fn().mockResolvedValue(rows)
+  renderHook(() => useOwners({ call } as unknown as WorkspaceTransport))
+  const signal = new AbortController().signal
+  expect(await state.read!(signal)).toStrictEqual([owner])
+  expect(call).toHaveBeenCalledWith('owners.list', {}, undefined, signal)
+  expect(rows[0].chats).toHaveLength(1)
 })
