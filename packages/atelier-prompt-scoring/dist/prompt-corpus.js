@@ -1,4 +1,7 @@
 "use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.reach = exports.WHERE_SHOWN = exports.SECTION_CHAR_BUDGET = exports.itemText = exports.normalizeUnit = exports.sectionHash = exports.hashText = exports.PROJECT_DESCRIPTION_BLOCK = exports.NO_PROJECT = exports.PLACEMENT_LAYER = exports.PROMPT_LAYERS = void 0;
 exports.splitUnits = splitUnits;
@@ -7,6 +10,7 @@ exports.splitSections = splitSections;
 exports.unitsOf = unitsOf;
 exports.sameRun = sameRun;
 exports.runBundles = runBundles;
+const block_index_json_1 = __importDefault(require("./block-index.json"));
 const scorer_wasm_json_1 = require("./scorer-wasm.json");
 const node_crypto_1 = require("node:crypto");
 const node_fs_1 = require("node:fs");
@@ -35,26 +39,8 @@ exports.PLACEMENT_LAYER = {
 };
 /** Stands for "runs with no project" in `UnitScope.projects`. */
 exports.NO_PROJECT = ':none';
-/** Who reads a block of each kind, as the contradiction judge is told beside the block's label. */
-const AUDIENCE = {
-    global_file: 'every agent run on this Mac',
-    header: 'every Atelier chat, stage and owner run',
-    core: 'every Atelier chat, stage and owner run',
-    chat_rules: 'Atelier chats only',
-    stage_rules: 'every workflow stage',
-    system_note: 'the stages the engine adds it to',
-    shared_goal: 'every stage built on it',
-    node_goal: 'that one stage',
-    node_role: 'that one stage',
-    workflow_prompt: 'every stage of that workflow',
-    skill: 'the stages it is bound to',
-    project_rules: "that project's chats and stages",
-    description: 'read when routing new work',
-    repo_file: 'chats and stages in that checkout',
-    doc: 'read on demand',
-    charter: 'that owner run only',
-    preamble: 'that subagent type only'
-};
+/** Audience labels and the numeric run slots both come from the calibration compiler. */
+const blocksByKind = block_index_json_1.default;
 exports.PROJECT_DESCRIPTION_BLOCK = 'routing:project:';
 const hashText = (text) => (0, node_crypto_1.createHash)('sha256').update(text).digest('hex').slice(0, 24);
 exports.hashText = hashText;
@@ -74,10 +60,7 @@ function splitUnits(text) {
 }
 /** Small enough for a pair plus question overhead at the 2k-token request floor, even in CJK. */
 exports.SECTION_CHAR_BUDGET = 600;
-const clarityItem = (text) => {
-    const value = (0, exports.itemText)(text);
-    return value.length >= MIN_UNIT_CHARS && !/^[^:]{1,40}:$/.test(value);
-};
+const judged = (text) => text.length >= MIN_UNIT_CHARS && !/^[^:]{1,40}:$/.test(text);
 let compiled;
 /** Both readers share a compiled scorer, with independent memories and callbacks. */
 function scorerModule() {
@@ -88,35 +71,72 @@ function getReader() {
     const unused = () => { throw new Error('Unexpected score callback during corpus scan'); };
     return reader ??= new WebAssembly.Instance(scorerModule(), { env: { idf: unused, compare: unused, together: unused } }).exports;
 }
-/** Consume group metadata before its paragraph. No Wasm view survives a feed. */
-function scanUnits(text, first, paragraph) {
+function writeChunk(guest, chunk) {
+    const ptr = guest.section_text(chunk.length);
+    Buffer.from(guest.memory.buffer, ptr, chunk.length * 2).write(chunk, 'utf16le');
+}
+const CHUNK = 4096;
+/** Rust emits intact rule spans and an optional plan for budgeted display pieces. */
+function scanUnits(text, first, pieces) {
     const rules = [];
-    const groups = new Map();
     const guest = getReader();
     reader = undefined;
-    const SINGLE = 0, PROSE = 2, TABLE = 3, PARAGRAPH = 4, CHUNK = 4096;
+    const SINGLE = 0, PROSE = 2, TABLE = 3, PARAGRAPH = 4, ITEM = 5, BREAK = 6, JUDGED = 7, FENCED = 9;
     const push = (raw, line) => {
         const value = (0, exports.itemText)(raw);
-        if (value.length >= MIN_UNIT_CHARS && !/^[^:]{1,40}:$/.test(value))
+        if (judged(value))
             rules.push({ text: value, line });
     };
+    let piece;
+    const emit = () => {
+        if (piece) {
+            piece.text = piece.text.trim();
+            pieces.push(piece);
+            piece = undefined;
+        }
+    };
+    const append = (kind, raw, line) => {
+        if (kind === BREAK)
+            return emit();
+        if (kind !== ITEM) {
+            if (raw.length > exports.SECTION_CHAR_BUDGET)
+                emit();
+            while (raw.length > exports.SECTION_CHAR_BUDGET) {
+                writeChunk(guest, raw.slice(0, exports.SECTION_CHAR_BUDGET + 1));
+                const result = guest.section_cut(kind !== FENCED), cut = result & 65535;
+                append(kind, raw.slice(0, cut), line);
+                emit();
+                line += result >>> 16;
+                raw = raw.slice(cut);
+            }
+            if (!raw.trim())
+                return;
+            const gap = guest.section_join(kind, piece?.text.length ?? 0, raw.length);
+            if (!gap) {
+                emit();
+                piece = { text: raw, line, items: [] };
+            }
+            else
+                piece.text += (gap === 2 ? '\n\n' : '\n') + raw;
+        }
+        if ((kind === ITEM || kind === JUDGED) && judged((0, exports.itemText)(raw)))
+            piece.items.push({ text: raw.trim(), line });
+    };
     for (let offset = 0; offset < text.length; offset += CHUNK) {
-        const chunk = text.slice(offset, offset + CHUNK);
-        const ptr = guest.section_text(chunk.length);
-        Buffer.from(guest.memory.buffer, ptr, chunk.length * 2).write(chunk, 'utf16le');
-        const size = guest.section_feed(offset === 0, offset + chunk.length === text.length);
+        writeChunk(guest, text.slice(offset, offset + CHUNK));
+        const size = guest.section_feed(offset === 0, offset + CHUNK >= text.length, !!pieces);
+        // A cut reuses the input buffer. A group longer than the budget implies
+        // at least one input chunk already reserved the necessary lookahead.
         const spans = new Uint32Array(guest.memory.buffer, guest.spans(), size);
         for (let i = 0; i < size; i += 5) {
             const kind = spans[i], line = first + spans[i + 3];
-            if (kind === PARAGRAPH) {
-                paragraph?.(text.slice(spans[i + 1], spans[i + 2]), line, groups);
-                groups.clear();
-                continue;
-            }
-            if (paragraph)
-                groups.set(line, { rows: spans[i + 4], line, judged: kind !== SINGLE });
             if (kind === SINGLE)
                 continue;
+            if (kind >= PARAGRAPH) {
+                if (pieces)
+                    append(kind, text.slice(spans[i + 1], spans[i + 2]), line);
+                continue;
+            }
             const raw = text.slice(spans[i + 1], spans[i + 2]).trim();
             if (kind === PROSE)
                 for (const sentence of raw.split(SENTENCE_END))
@@ -127,6 +147,7 @@ function scanUnits(text, first, paragraph) {
                 push(raw, line);
         }
     }
+    emit();
     if (guest.memory.buffer.byteLength <= 1024 * 1024)
         reader = guest;
     return rules;
@@ -148,62 +169,7 @@ function splitSections(text) {
         // Avoid retaining an entire file through one small section.
         const body = raw.length - leading < text.length / 2 ? Buffer.from(raw.slice(leading), 'utf16le').toString('utf16le') : raw.slice(leading);
         const pieces = [];
-        let chunk = '', chunkLine = start, chunkItems = [];
-        const emit = () => { if (chunk.trim())
-            pieces.push({ text: chunk.trim(), line: chunkLine, items: chunkItems }); chunk = ''; chunkItems = []; };
-        const append = (part, line, separator, items = []) => {
-            if (!part.trim())
-                return;
-            if (chunk && chunk.length + separator.length + part.length > exports.SECTION_CHAR_BUDGET)
-                emit();
-            if (!chunk)
-                chunkLine = line;
-            chunk += (chunk ? separator : '') + part;
-            chunkItems.push(...items);
-        };
-        const itemOf = (text, line) => clarityItem(text) ? [{ text: text.trim(), line }] : [];
-        /** Cuts an oversized part at its last sentence end within budget (`sentences`), else its last whitespace, else a codepoint. */
-        const cutAll = (part, line, sentences, judged) => {
-            emit();
-            let rest = part, restLine = line;
-            while (rest.length > exports.SECTION_CHAR_BUDGET) {
-                const window = rest.slice(0, exports.SECTION_CHAR_BUDGET + 1);
-                const guest = getReader(), ptr = guest.section_text(window.length);
-                Buffer.from(guest.memory.buffer, ptr, window.length * 2).write(window, 'utf16le');
-                const result = guest.section_cut(sentences), cut = result & 65535;
-                const fragment = rest.slice(0, cut);
-                append(fragment, restLine, '', judged ? itemOf(fragment, restLine) : []);
-                emit();
-                restLine += result >>> 16;
-                rest = rest.slice(cut);
-            }
-            append(rest, restLine, '', judged ? itemOf(rest, restLine) : []);
-        };
-        // Collect intact rules before the section budget can split a sentence.
-        const rules = scanUnits(body, start, (paragraph, line, groups) => {
-            const rows = paragraph.split('\n');
-            if (paragraph.length <= exports.SECTION_CHAR_BUDGET) {
-                const items = rows.flatMap((_, index) => {
-                    const group = groups.get(line + index);
-                    return group?.judged ? itemOf(rows.slice(index, index + group.rows).join('\n'), group.line) : [];
-                });
-                append(paragraph, line, '\n\n', items);
-                return;
-            }
-            // Oversized: pack whole items, cutting a long one at sentence ends; fence lines keep the row path.
-            emit();
-            for (let index = 0; index < rows.length;) {
-                const group = groups.get(line + index), count = group?.rows ?? 1;
-                const part = rows.slice(index, index + count).join('\n'), judged = group?.judged ?? false;
-                if (part.length <= exports.SECTION_CHAR_BUDGET)
-                    append(part, line + index, '\n', judged ? itemOf(part, line + index) : []);
-                else
-                    cutAll(part, line + index, group !== undefined, judged);
-                index += count;
-            }
-            emit();
-        });
-        emit();
+        const rules = scanUnits(body, start, pieces);
         // Both sequences are ordered by source line. An equal boundary
         // belongs to the later piece, including repeated starts on long rows.
         let nextRule = 0;
@@ -223,12 +189,9 @@ function splitSections(text) {
     };
     // Snapshot sparse coordinates before the shared Wasm buffer grows in flush.
     const outline = getReader();
-    const size = 4096;
-    for (let offset = 0; offset < text.length; offset += size) {
-        const chunk = text.slice(offset, offset + size);
-        const ptr = outline.section_text(chunk.length);
-        Buffer.from(outline.memory.buffer, ptr, chunk.length * 2).write(chunk, 'utf16le');
-        const count = outline.outline_feed(offset === 0, offset + chunk.length === text.length);
+    for (let offset = 0; offset < text.length; offset += CHUNK) {
+        writeChunk(outline, text.slice(offset, offset + CHUNK));
+        const count = outline.outline_feed(offset === 0, offset + CHUNK >= text.length);
         if (!count)
             continue;
         const spans = new Uint32Array(outline.memory.buffer, outline.outline_spans(), count).slice();
@@ -290,7 +253,7 @@ function unitsOf(blocks, repoRoot = null) {
         for (const piece of splitSections(block.rules ?? block.text)) {
             const section = [...(block.context ?? []).map(heading => heading.text), piece.section].filter(Boolean).join(' / ');
             const hash = (0, exports.sectionHash)(piece.text, section);
-            const entry = `${block.label}${piece.section ? ` / ${piece.section}` : ''}: ${AUDIENCE[block.kind]}`, entries = wheres.get(hash);
+            const entry = `${block.label}${piece.section ? ` / ${piece.section}` : ''}: ${blocksByKind[block.kind]?.audience}`, entries = wheres.get(hash);
             if (!entries)
                 wheres.set(hash, [entry]);
             else if (!entries.includes(entry))
@@ -372,7 +335,7 @@ function runBundles(blocks, nodes, projects) {
     const guest = getReader();
     reader = undefined;
     const runs = ['stage', 'chat', 'owner', 'subagent'];
-    const present = new Set(), kinds = ['global_file', 'header', 'core', 'project_rules', 'repo_file', 'chat_rules'];
+    const present = new Set();
     const ids = new Map();
     const projectId = (name) => {
         if (name === null)
@@ -382,7 +345,7 @@ function runBundles(blocks, nodes, projects) {
         return ids.get(name);
     };
     for (let i = 0; i < blocks.length; i++) {
-        const block = blocks[i], kind = kinds.indexOf(block.kind);
+        const block = blocks[i], kind = blocksByKind[block.kind]?.slot ?? -1;
         present.add(block.id);
         if (kind < 0)
             continue;

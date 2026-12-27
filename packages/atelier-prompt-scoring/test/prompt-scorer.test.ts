@@ -1155,3 +1155,13 @@ it('keeps term discovery order, Unicode word windows and astral token weights', 
   expect([...shingles('one.two')]).toEqual(['one two'])
   expect(estimateTokens('𠀀あ🙂abcd')).toBe(4)
 })
+
+it('packs split rules and fenced rows separately and keeps the original source line', () => {
+  const text = ['# Example', 'x'.repeat(599) + '🐱 word ends here.', '- Check the next row.', '~~~', 'n'.repeat(610),
+    '~~~', '', '@ignored', ' - ok', '- Save the whole report.'].join('\n')
+  const pieces = splitSections(text)
+  expect(pieces.map(p => [p.line, p.text.length, p.rules.map(r => r.line), p.items.map(i => i.line)])).toEqual([
+    [2, 599, [], [2]], [2, 44, [2, 3], [2, 3]], [5, 600, [], []], [5, 14, [], []], [8, 39, [10], [10]]
+  ])
+  expect(pieces[1].text.startsWith('🐱')).toBe(true)
+})

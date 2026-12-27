@@ -5,6 +5,37 @@ use std::collections::HashSet;
 
 const SOURCE: &str = include_str!("audit.json");
 
+// Slots match run_scope::Runs. Other kinds enter a run by explicit ID or
+// on demand. The same vocabulary validates audit fixtures and labels live units.
+const BLOCKS: &[(&str, i32, &str)] = &[
+    ("global_file", 0, "every agent run on this Mac"),
+    ("header", 1, "every Atelier chat, stage and owner run"),
+    ("core", 2, "every Atelier chat, stage and owner run"),
+    ("chat_rules", 5, "Atelier chats only"),
+    ("stage_rules", -1, "every workflow stage"),
+    ("system_note", -1, "the stages the engine adds it to"),
+    ("shared_goal", -1, "every stage built on it"),
+    ("node_goal", -1, "that one stage"),
+    ("node_role", -1, "that one stage"),
+    ("workflow_prompt", -1, "every stage of that workflow"),
+    ("skill", -1, "the stages it is bound to"),
+    ("project_rules", 3, "that project's chats and stages"),
+    ("description", -1, "read when routing new work"),
+    ("repo_file", 4, "chats and stages in that checkout"),
+    ("doc", -1, "read on demand"),
+    ("charter", -1, "that owner run only"),
+    ("preamble", -1, "that subagent type only"),
+];
+
+fn block_index() -> Value {
+    let mut index = json!({});
+    for &(kind, slot, audience) in BLOCKS {
+        assert!(index[kind].is_null());
+        index[kind] = json!({"audience": audience, "slot": slot});
+    }
+    index
+}
+
 fn run(value: &Value) -> bool {
     matches!(
         value.as_str(),
@@ -26,28 +57,7 @@ fn expand(unit: &mut Value, source: &Value) {
     );
     let mut row = json!({"block": id});
     row.as_object_mut().unwrap().extend(template.clone());
-    assert!(matches!(
-        row["kind"].as_str(),
-        Some(
-            "global_file"
-                | "header"
-                | "core"
-                | "chat_rules"
-                | "stage_rules"
-                | "system_note"
-                | "shared_goal"
-                | "node_goal"
-                | "node_role"
-                | "workflow_prompt"
-                | "skill"
-                | "project_rules"
-                | "description"
-                | "repo_file"
-                | "doc"
-                | "charter"
-                | "preamble"
-        )
-    ));
+    assert!(BLOCKS.iter().any(|&(kind, _, _)| row["kind"] == kind));
     assert!(matches!(
         row["placement"].as_str(),
         Some(
@@ -145,12 +155,23 @@ fn compile(mut source: Value) -> Value {
 }
 
 fn main() {
+    if let Some(path) = std::env::args_os().nth(1) {
+        std::fs::write(path, format!("{}\n", block_index())).unwrap();
+    }
     println!("{}", compile(serde_json::from_str(SOURCE).unwrap()));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn all_base_slots_have_one_audience() {
+        let index = block_index();
+        assert_eq!(index.as_object().unwrap().len(), 17);
+        for slot in 0..6 {
+            assert_eq!(BLOCKS.iter().filter(|row| row.1 == slot).count(), 1);
+        }
+    }
     #[test]
     fn resolves_both_inline_text_and_shared_rules() {
         let cases = compile(serde_json::from_str(SOURCE).unwrap());
