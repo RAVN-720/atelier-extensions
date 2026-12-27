@@ -77,25 +77,6 @@ export interface CanvasDoc {
 }
 /** Who last wrote a page: a workflow step, or the task's chat. */
 export interface TaskPageProducer { nodeId: string | null; name: string | null }
-/** `taskPage.put` (host only; agents call it through the task helper). */
-export interface TaskPagePutInput {
-  taskId: string
-  key: string
-  title: string
-  kind: TaskPageKind
-  markdown?: string
-  html?: string
-  data?: unknown
-  /** Kind `blocks`: the doc, or an absolute JSON file holding it. */
-  blocks?: import('../page-blocks').BlocksDoc
-  blocksPath?: string
-  /** Kind `canvas`: pages in the `canvasSources` page format. */
-  pages?: unknown[]
-  /** Required to update an existing page: its current revision. */
-  baseRev?: number
-  producer?: TaskPageProducer
-}
-export type TaskPagePutResult = { ok: true; canvasId: string; rev: number; changed: boolean } | { ok: false; error: string; currentRev?: number }
 /** `taskPage.arrange` (person only, kind `canvas`): frames written onto the current revision; `null` puts a page back in the grid. */
 export interface TaskPageArrangeInput { canvasId: string; frames: Record<string, CanvasFrame | null> }
 export type TaskPageArrangeResult = { ok: true; rev: number; wrote: boolean } | { ok: false; error?: string }
@@ -227,30 +208,6 @@ export interface CanvasReplyInput { id: string; itemId: string | null; threadId:
 export interface CanvasEditMessageInput { messageId: string; body: string; /** The wording this edit replaces; refused when the stored one differs, so a late retry never undoes a newer edit. */ expectedBody?: string }
 export interface CanvasReopenInput { itemId: string; messageId: string; newItemId: string; body: string }
 
-/** What `task.completeStage` output carries under `canvas`, for the stages after it. */
-export interface CanvasDecisionItem {
-  id: string
-  canvasId: string
-  canvas: string
-  page: string
-  /** The section of that page, when the agent put several together. */
-  section?: string
-  number: number
-  /** The user's own words, oldest first. */
-  quotes: string[]
-  text: string
-  /** Absolute path of the commented picture. */
-  picture: string | null
-  /** An earlier round sent it and the user was not satisfied. */
-  reopened: boolean
-}
-export interface CanvasDecision { revisions: Record<string, number>; items: CanvasDecisionItem[] }
-/** Reserved result key `canvasItems` of an agent stage. */
-export interface CanvasItemReport { id: string; state: 'done' | 'not_done'; note: string }
-
-/** Reserved result key `canvasPages`: the pages the agent wants its result reviewed on. */
-export interface CanvasPageRequest { title: string; key?: string; items: string[] }
-
 export interface CanvasChanged { canvasId: string; title: string; rev: number; pages: Array<{ id: string; title: string }> }
 
 /** Typed outcomes are proposals; only the host applies a user's selection. */
@@ -278,7 +235,6 @@ export interface CanvasEdit {
   createdAt: number
   restoredBy?: string
 }
-export interface CanvasRestoreInput { id: string; canvasId: string; editId: string; expectedVersion: number }
 /** Only accepted within a capability-bound canvas reply, never as a public procedure. */
 export interface CanvasPageEdit {
   pageId: string

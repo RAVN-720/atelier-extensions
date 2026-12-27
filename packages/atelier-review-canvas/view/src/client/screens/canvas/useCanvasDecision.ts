@@ -4,8 +4,7 @@ const { t: uiText } = compiledMessages(viewCatalog)
 import { useEffect, useMemo, useRef } from 'react'
 import type { CanvasChanged } from '../../../shared/contracts/canvas'
 import { returnOption, type DecisionOption } from '../../../shared/stage-decision'
-import type { TestReport } from '../../../shared/stage-review-content'
-import { placeOf } from '../../canvas/canvas-place'
+import { placeOf, type CaseReport } from '../../canvas/canvas-place'
 import { canvasStore, type CanvasChoice, type CanvasDecisionHandle, type CanvasState } from '../../canvas/canvas-store'
 import { useCanvasState } from '../../canvas/useCanvases'
 import type { WorkspaceClient } from '../../transport'
@@ -47,7 +46,7 @@ export function useCanvasDecision({ client, taskId, visitId, enabled, options, l
   feedback: string
   addFeedback: (text: string) => void
   notes: ScreenCommentsApi
-  report: TestReport | null
+  report: CaseReport | null
   /** The old report viewer is closed: its comments can move to the canvas. */
   importing: boolean
   /** This card is the one on screen; the viewer and the sheet are its. */

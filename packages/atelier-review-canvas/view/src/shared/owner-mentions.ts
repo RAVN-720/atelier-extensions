@@ -27,9 +27,3 @@ export function isMentionOnly(text: string): boolean {
   if (!parseOwnerMentions(text).length) return false
   return text.replace(MENTION, (_all, lead: string) => lead).trim() === ''
 }
-
-/** Suggest a handle from a display name (ascii lower, spaces to '-', strip others; fallback 'owner'). */
-export function suggestOwnerHandle(name: string): string {
-  const handle = name.toLowerCase().trim().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 24).replace(/-$/, '')
-  return isValidOwnerHandle(handle) ? handle : 'owner'
-}

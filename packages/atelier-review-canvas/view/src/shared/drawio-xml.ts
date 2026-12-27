@@ -159,13 +159,6 @@ export function writeDrawio(file: DrawioFile): string {
 /** The compact form the block stores: the same file however it was indented. */
 export const normalizeDrawio = (source: string): string => writeDrawio(parseDrawio(source))
 
-/** Null when `value` is a draw.io file a `drawio` block may hold, else why not. */
-export function drawioProblem(value: unknown): string | null {
-  if (typeof value !== 'string') return 'must be the text of a .drawio file'
-  if (new TextEncoder().encode(value).length > DRAWIO_LIMITS.bytes) return `is larger than ${DRAWIO_LIMITS.bytes / 1024} KB`
-  try { parseDrawio(value); return null } catch (error) { return error instanceof DrawioError ? error.message : 'is not a draw.io file' }
-}
-
 /**
  * Turns compressed pages (draw.io's older default: deflated, URI-encoded, base64) into plain XML so
  * agents and the merge can read the cells. `inflate` takes the base64 text and returns the inflated
@@ -194,20 +187,6 @@ function cellInfo(xml: string): CellInfo {
   const text = plain(attr(outer, 'label') ?? attr(outer, 'value') ?? attr(inner, 'value') ?? '')
   if (attr(inner, 'edge') === '1') return { kind: 'connector', text, source: attr(inner, 'source'), target: attr(inner, 'target') }
   return { kind: attr(inner, 'vertex') === '1' ? 'shape' : 'other', text, parent: attr(inner, 'parent') }
-}
-
-/** Readable outline for agents and tests: each page's shapes (with their text) and connectors. */
-export interface DrawioOutline { pages: { id: string; name: string; shapes: { id: string; text: string; parent?: string }[]; connectors: { id: string; text: string; source?: string; target?: string }[] }[] }
-export function outlineDrawio(source: string): DrawioOutline {
-  return { pages: parseDrawio(source).pages.map(page => {
-    const shapes: DrawioOutline['pages'][number]['shapes'] = [], connectors: DrawioOutline['pages'][number]['connectors'] = []
-    for (const cell of page.cells) {
-      const info = cellInfo(cell.xml)
-      if (info.kind === 'connector') connectors.push({ id: cell.id, text: info.text, source: info.source, target: info.target })
-      else if (info.kind === 'shape') shapes.push({ id: cell.id, text: info.text, ...(info.parent ? { parent: info.parent } : {}) })
-    }
-    return { id: page.id, name: page.name, shapes, connectors }
-  }) }
 }
 
 /**

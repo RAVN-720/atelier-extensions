@@ -1,16 +1,21 @@
 import type { CanvasDetail, CanvasPage, CanvasSection } from '../../shared/contracts/canvas'
-import type { TestReport } from '../../shared/stage-review-content'
 import { boundsOf, type ScreenComment } from '../screens/screen-comments'
 import { sectionBlockId } from '../../shared/canvas-doc'
 import { anchorImage, pageAnchor, rectOf, sectionAnchor } from './canvas-model'
 import type { Place } from './canvas-store'
+
+/** Only the source record and case labels participate in locating a comment. */
+export interface CaseReport {
+  recordId?: string
+  cases: readonly { id: string; group?: string; title: string }[]
+}
 
 /**
  * The canvas page of a report case. Case ids are positions, so they only hold
  * while the canvas was made from the very record the report shows; otherwise
  * the case is looked up by its group and title, and only a single match counts.
  */
-export function pageOfCase(detail: CanvasDetail, report: TestReport, caseId: string): { page: CanvasPage; section: CanvasSection | null } | null {
+export function pageOfCase(detail: CanvasDetail, report: CaseReport, caseId: string): { page: CanvasPage; section: CanvasSection | null } | null {
   const source = detail.revisions.find(revision => revision.rev === detail.canvas.rev)?.recordId ?? null
   const all = detail.doc.pages.flatMap((page): Array<{ page: CanvasPage; section: CanvasSection | null; thing: CanvasPage | CanvasSection }> =>
     page.sections ? page.sections.map(section => ({ page, section, thing: section })) : [{ page, section: null, thing: page }])
@@ -21,7 +26,7 @@ export function pageOfCase(detail: CanvasDetail, report: TestReport, caseId: str
 }
 
 /** Where a comment drawn on the old report viewer belongs; null when its page is on none of these canvases. */
-export function placeOf(details: CanvasDetail[], report: TestReport, comment: ScreenComment): Place | null {
+export function placeOf(details: CanvasDetail[], report: CaseReport, comment: ScreenComment): Place | null {
   for (const detail of details) {
     const found = pageOfCase(detail, report, comment.caseId)
     if (!found) continue

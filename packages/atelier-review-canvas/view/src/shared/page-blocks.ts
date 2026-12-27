@@ -10,7 +10,6 @@ import type { CanvasImage } from './contracts/canvas'
 import type { DrawioDiff } from './drawio-xml'
 import { ValidationError } from './validation'
 
-export type BlocksLayout = 'longform' | 'dashboard' | 'slides' | 'columns'
 export type BlocksDoc =
   | { layout: 'longform' | 'dashboard' | 'slides'; sections: BlocksSection[] }
   | { layout: 'columns'; columns: { id: string; title: string }[]; rows: { label: string; cells: Record<string, Block> }[] }
@@ -203,8 +202,6 @@ export const TEXT_FIELDS: Readonly<Record<BlockType | 'section' | 'column' | 'ro
 
 export interface TextField { kind: TextFieldKind; value: string }
 export interface TextFieldEntry extends TextField { path: string }
-/** A text the person changed: `where` says in a few Chinese words where it is on the page. */
-export interface TextChange { path: string; where: string; before: string; after: string }
 
 const INDEX = /^(0|[1-9]\d*)$/
 type Located =
@@ -376,24 +373,4 @@ export function pathWhere(doc: BlocksDoc, path: string | null): string {
     } else where += FIELD_NAMES[key] ?? ''
   }
   return where
-}
-
-/** What changed in the page's text from `before` to `after`, field by field (a field on one side only counts as empty on the other). */
-export function diffTextFields(before: BlocksDoc, after: BlocksDoc): TextChange[] {
-  const old = new Map(listTextFields(before).map(field => [field.path, field.value]))
-  const now = listTextFields(after)
-  const changes: TextChange[] = []
-  for (const field of now) {
-    const was = old.get(field.path) ?? ''
-    old.delete(field.path)
-    if (was !== field.value) changes.push({ path: field.path, where: pathWhere(after, field.path), before: was, after: field.value })
-  }
-  for (const [path, was] of old) if (was) changes.push({ path, where: pathWhere(before, path), before: was, after: '' })
-  return changes
-}
-
-/** The changes as `<where>：「before」→「after」`, at most `limit`, then how many more. */
-export function describeTextChanges(changes: TextChange[], limit = 12): string[] {
-  const parts = changes.slice(0, limit).map(change => `${change.where}：「${clip(change.before, 60)}」→「${clip(change.after, 60)}」`)
-  return changes.length > limit ? [...parts, msg`另外 ${changes.length - limit} 處`] : parts
 }
