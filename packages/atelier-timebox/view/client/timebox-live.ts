@@ -1,3 +1,4 @@
+import { cuts } from '../../src/shared/schedule.json'
 import viewCatalog from '../../messages.compiled.json'
 import { compiledMessages } from '../../../../view-ui/catalog'
 const { msg, t: uiText } = compiledMessages(viewCatalog)
@@ -7,10 +8,14 @@ import { minuteOfDay } from './timebox-format'
 /** Pure rules the screens share: the live countdown between reads, the planning
  * capacity and where blocks sit on the day axis. */
 
-export const HEADS_UP_MINUTES = 5
-/** 時間到 lasts this long past the end, then it reads 超時 (the host's rule). */
-export const TIME_UP_MINUTES = 2
 const FOCUS_ORDER: TimeboxNowState[] = ['focus', 'headsUp', 'timeUp', 'overrun']
+
+export function focusCountdown(left: number, floor: TimeboxNowState = 'focus', overrun = 0) {
+  const i = cuts.findIndex(limit => left > limit)
+  const state = FOCUS_ORDER[Math.max(FOCUS_ORDER.indexOf(floor), i < 0 ? cuts.length : i)]
+  return { state, minutesLeft: state === 'focus' || state === 'headsUp' ? Math.max(0, Math.ceil(left)) : 0,
+    overrunMinutes: state === 'overrun' ? Math.max(overrun, Math.floor(-left)) : null }
+}
 
 /**
  * `timebox.now` is computed on read; between reads the countdown runs locally.
@@ -23,14 +28,7 @@ export function liveNow(now: TimeboxNow, at: number): TimeboxNow {
   if (!block) return { ...now, at }
   const left = block.end - minuteOfDay(at)
   if (block.kind === 'focus' && FOCUS_ORDER.includes(now.state)) {
-    const local: TimeboxNowState = left > HEADS_UP_MINUTES ? 'focus' : left > 0 ? 'headsUp' : left > -TIME_UP_MINUTES ? 'timeUp' : 'overrun'
-    const state = FOCUS_ORDER[Math.max(FOCUS_ORDER.indexOf(now.state), FOCUS_ORDER.indexOf(local))]
-    const counting = state === 'focus' || state === 'headsUp'
-    return {
-      ...now, at, state,
-      minutesLeft: counting ? Math.max(0, Math.ceil(left)) : 0,
-      overrunMinutes: state === 'overrun' ? Math.max(now.overrunMinutes ?? 0, Math.floor(-left)) : null
-    }
+    return { ...now, at, ...focusCountdown(left, now.state, now.overrunMinutes ?? 0) }
   }
   if (block.kind === 'fragment' && now.state === 'fragment') return { ...now, at, minutesLeft: Math.max(0, Math.ceil(left)) }
   return { ...now, at }
@@ -40,14 +38,9 @@ export function liveNow(now: TimeboxNow, at: number): TimeboxNow {
  * the next one starting or the freed gap closing. Epoch ms, or null. */
 export function nextBoundary(now: TimeboxNow, at: number): number | null {
   const minute = minuteOfDay(at)
-  const candidates = [
-    now.state === 'fragment' ? now.block?.end : undefined,
-    now.state === 'free' ? now.next?.start : undefined,
-    now.state === 'earlyDone' ? now.freeUntil ?? undefined : undefined
-  ].filter((value): value is number => typeof value === 'number' && value > minute)
-  if (!candidates.length) return null
+  const end = now.state === 'fragment' ? now.block?.end : now.state === 'free' ? now.next?.start : now.state === 'earlyDone' ? now.freeUntil : null
   // Whole seconds keep the value stable between renders.
-  return Math.round((at + (Math.min(...candidates) - minute) * 60_000) / 1000) * 1000
+  return typeof end === 'number' && end > minute ? Math.round((at + (end - minute) * 60_000) / 1000) * 1000 : null
 }
 
 export interface FocusEdit { selected: boolean; estimateMinutes: number }

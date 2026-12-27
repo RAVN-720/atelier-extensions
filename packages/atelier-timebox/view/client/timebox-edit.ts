@@ -4,7 +4,10 @@ const { msg, t: uiText } = compiledMessages(viewCatalog)
 import type {
   DayBlock, DayPlan, ItemComplexity, ItemDeadline, ItemPriority, MovedItem, NewItem, RepeatRule, ReplanChange, ReplanProposal, Weekday
 } from '../../src/shared/contracts/timebox'
+import defaults from '../../src/shared/schedule.json'
+import { weekdayOf as dateWeekday, weekdayName } from '../../src/shared/timebox-time'
 import { calendarTime, clock, dayOfMonth, weekday } from './timebox-format'
+export { dateWeekday }
 
 /** Rules and wording for adding and editing from the overlay day panel (desktop screens 8–11).
  * Times of day are minutes from local midnight, as in the contract. */
@@ -13,13 +16,8 @@ import { calendarTime, clock, dayOfMonth, weekday } from './timebox-format'
 export type ItemFields = Omit<NewItem, 'title'>
 export type ItemField = keyof ItemFields
 
-/** 60 分、中、今天內、中、自動排、不重複. */
-export const DEFAULT_FIELDS: ItemFields = {
-  estimateMinutes: 60, priority: 'normal', deadline: { kind: 'today' }, complexity: 'medium', fixedStart: null, repeat: null
-}
-export const ITEM_FIELDS: readonly ItemField[] = ['estimateMinutes', 'priority', 'deadline', 'complexity', 'fixedStart', 'repeat']
-
-export const DURATION_CHOICES = [15, 30, 45, 60, 90, 120, 180] as const
+export const DEFAULT_FIELDS = { ...defaults.item, deadline: { ...defaults.item.deadline } } as ItemFields
+export const DURATION_CHOICES: readonly number[] = defaults.choices
 export const PRIORITY_LABEL: Record<ItemPriority, string> = { get high() { return uiText('高') }, get normal() { return uiText('中') }, get low() { return uiText('低') } }
 export const COMPLEXITY_LABEL: Record<ItemComplexity, string> = { get high() { return uiText('高') }, get medium() { return uiText('中') }, get low() { return uiText('低') } }
 /** Menu wording under each complexity level. */
@@ -27,7 +25,7 @@ export const COMPLEXITY_HINT: Record<ItemComplexity, string | null> = { get high
 
 /** Click-create: a 60-minute ghost on a 15-minute grid. */
 export const CREATE_STEP = 15
-export const CREATE_MINUTES = 60
+export const CREATE_MINUTES = defaults.item.estimateMinutes
 /** Dragged edges: 5-minute steps, at least 10 minutes. */
 export const RESIZE_STEP = 5
 export const RESIZE_MIN = 10
@@ -64,13 +62,8 @@ export function deadlineSentence(deadline: ItemDeadline, onToday = true): string
 
 // ─── Repeat ──────────────────────────────────────────────────────────────────
 
-const DAY_CHARS = ['日', '一', '二', '三', '四', '五', '六'] as const
 export const WEEKDAYS: readonly Weekday[] = [0, 1, 2, 3, 4, 5, 6]
-export const weekdayChar = (day: Weekday) => getLocale() === 'en' ? ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][day] : DAY_CHARS[day]
-export function dateWeekday(date: string): Weekday {
-  const [year, month, day] = date.split('-').map(Number)
-  return new Date(Date.UTC(year, month - 1, day)).getUTCDay() as Weekday
-}
+export const weekdayChar = (day: Weekday) => getLocale() === 'en' ? ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][day] : weekdayName(day)
 const sortedDays = (days: readonly Weekday[] | undefined) => [...new Set(days ?? [])].sort((a, b) => a - b)
 
 /** The short value on the repeat button: 每天, 每個工作日, 每週一, 每週一三五, 每 2 週二, 每月 9 日. */

@@ -120,8 +120,7 @@ export function formatClockRange(start: number, end: number): string {
   return `${formatClock(start)} – ${periodOf(start) === periodOf(end) ? twelve(end) : formatClock(end)}`
 }
 
-const WEEKDAY_NAMES = ['日', '一', '二', '三', '四', '五', '六'] as const
-export const weekdayName = (weekday: number) => WEEKDAY_NAMES[weekday]
+export const weekdayName = (weekday: number) => schedule.names[weekday]?.slice(1)
 
 /** 「11/10 週一」. */
 export function formatShortDate(date: string): string {
