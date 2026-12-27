@@ -123,21 +123,6 @@ export function quotaSettingsPatch(snapshot: QuotaSettings, keys: readonly (keyo
   return { ...snapshot, patchKeys: [...keys] }
 }
 
-/** Omitted fields are preserved. Complete legacy inputs can repair a bad file. */
-export function mergeQuotaSettings(input: QuotaSettingsUpdate, current: () => QuotaSettings): QuotaSettings {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Invalid quota settings')
-  let patch: Partial<QuotaSettings> = input
-  if (input.patchKeys !== undefined) {
-    if (!Array.isArray(input.patchKeys) || input.patchKeys.some(key => typeof key !== 'string' || !Object.hasOwn(DEFAULT_QUOTA_SETTINGS, key) || !Object.hasOwn(input, key)) || new Set(input.patchKeys).size !== input.patchKeys.length) throw new Error('Invalid quota settings patch')
-    patch = Object.fromEntries(input.patchKeys.map(key => [key, input[key as keyof QuotaSettings]]))
-  }
-  if (Object.hasOwn(patch, 'sprintAutoEnabled')) {
-    patch = { ...Object.fromEntries(QUOTA_SPRINT_AUTO_KEYS.map(key => [key, patch.sprintAutoEnabled])), ...patch }
-  }
-  const complete = Object.keys(DEFAULT_QUOTA_SETTINGS).every(key => Object.hasOwn(patch, key))
-  return validateQuotaSettings(complete ? patch as QuotaSettings : { ...current(), ...patch })
-}
-
 /**
  * Atelier's own Codex homes: Account 1 is the codex1 execution lane, Account 2
  * codex2. `~/.codex` is the person's personal home and is never a default, so

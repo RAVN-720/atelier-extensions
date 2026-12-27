@@ -7,13 +7,13 @@ import { useEffect, useRef, useState } from 'react'
 import { LoadingSkeleton } from '../../../view-ui/LoadingSkeleton'
 import type { QuotaSettings } from '../src/shared/quota'
 import { quotaSettingsPatch, validateQuotaSettings, type QuotaSettingsUpdate } from '../src/shared/quota'
-import type { ViewClient } from './bridge'
+import type { ExternalViewBridge } from '../../../view-ui/bridge'
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
-// Shared by the settings forms. A failed, uncertain write retains its
+// A failed, uncertain write retains its
 // receipt and payload; retry cannot accidentally submit a different operation.
-type SettingsHost = ViewClient
-function useSettings<T, Input = T>(client: SettingsHost, read: string, write: string) {
-  const [value, setValue] = useState<T | null>(null)
+type SettingsHost = Pick<ExternalViewBridge, 'call'>
+function useSettings(client: SettingsHost) {
+  const [value, setValue] = useState<QuotaSettings | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(true)
   const [saved, setSaved] = useState(false)
@@ -21,17 +21,17 @@ function useSettings<T, Input = T>(client: SettingsHost, read: string, write: st
   const [uncertain, setUncertain] = useState(false)
   const revision = useRef(0)
   const locked = useRef(false)
-  const pending = useRef<{ id: string; value: Input } | null>(null)
+  const pending = useRef<{ id: string; value: QuotaSettingsUpdate } | null>(null)
   useEffect(() => {
     const token = ++revision.current
     setBusy(true); setValue(null); setError(''); setSaved(false)
     pending.current = null; locked.current = false; setUncertain(false)
-    void client.call<T>(read).then(result => { if (token === revision.current) setValue(result) })
+    void client.call('system.quotaSettings').then(result => { if (token === revision.current) setValue(result as QuotaSettings) })
       .catch(error => { if (token === revision.current) setError(message(error)) })
       .finally(() => { if (token === revision.current) setBusy(false) })
     return () => { ++revision.current }
-  }, [client, read, retry])
-  async function save(next: Input) {
+  }, [client, retry])
+  async function save(next: QuotaSettingsUpdate) {
     if (locked.current) return
     locked.current = true
     const token = ++revision.current
@@ -39,7 +39,7 @@ function useSettings<T, Input = T>(client: SettingsHost, read: string, write: st
     pending.current = request
     setBusy(true); setError(''); setSaved(false)
     try {
-      const result = await client.call<T>(write, request.value, request.id)
+      const result = await client.call('system.saveQuotaSettings', request.value, request.id) as QuotaSettings
       if (token === revision.current) { setValue(result); setSaved(true); setUncertain(false); pending.current = null }
     } catch (error) {
       if (token === revision.current) {
@@ -57,9 +57,9 @@ function useSettings<T, Input = T>(client: SettingsHost, read: string, write: st
   </>
   return { value, busy: busy || uncertain, save, feedback }
 }
-export function MobileQuotaPreferences({ client }: { client: ViewClient }) {
+export function MobileQuotaPreferences({ client }: { client: SettingsHost }) {
   useUiLocale()
-  const settings = useSettings<QuotaSettings, QuotaSettingsUpdate>(client, 'system.quotaSettings', 'system.saveQuotaSettings')
+  const settings = useSettings(client)
   const { value } = settings
   return <section className="mobile-stack mobile-settings-section">
     {value && <>

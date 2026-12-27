@@ -8,20 +8,20 @@ import { MobileQuotaPreferences } from './MobileQuotaPreferences'
 import { QuotaReminders } from './QuotaReminders'
 import { QuotaSprintControls } from './QuotaSprintControls'
 import { LoadingSkeleton } from '../../../view-ui/LoadingSkeleton'
-import { useRefreshResource, noResourceSubscription } from './useRefreshResource'
+import { useRefreshResource } from './useRefreshResource'
 import type { BudgetSnapshot, QuotaSprintMode, QuotaSprintProvider } from '../src/shared/quota'
-import type { ViewBridge, ViewState } from './bridge'
+import type { ExternalViewBridge, ViewState } from '../../../view-ui/bridge'
 import './settings.css'
-declare global { var atelierView: ViewBridge }
+declare global { var atelierView: Omit<ExternalViewBridge, 'openExternal'> }
 const view = globalThis.atelierView
 function Sprint({ state }: { state: ViewState }) {
   useUiLocale()
-  const read = useCallback(() => view.call<BudgetSnapshot>('system.budget'), [])
-  const { value, error, refresh, commit } = useRefreshResource(read, noResourceSubscription, state.active)
+  const read = useCallback(() => view.call('system.budget') as Promise<BudgetSnapshot>, [])
+  const { value, error, refresh, commit } = useRefreshResource(read, state.active)
   useEffect(() => { if (state.active) refresh() }, [state.revision, state.active, refresh])
   const choose = async (mode: QuotaSprintMode, provider: QuotaSprintProvider) => {
-    const saved = await view.call<BudgetSnapshot>('system.setQuotaSprint', { mode, provider }, crypto.randomUUID())
-    commit(() => saved); view.emit('changed')
+    const saved = await view.call('system.setQuotaSprint', { mode, provider }, crypto.randomUUID()) as BudgetSnapshot
+    commit(saved); view.emit('changed')
   }
   return value ? <QuotaSprintControls snapshot={{ ...value, providers: value.accounts ?? value.providers }} scope={view} provider={state.params.provider === 'codex' || state.params.provider === 'claude' ? state.params.provider : undefined} onChange={choose}/>
     : error ? <p role="alert">{error}<Pressable onClick={refresh}>{uiText("重試")}</Pressable></p> : <LoadingSkeleton label={uiText("額度")}/>
