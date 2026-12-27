@@ -10,11 +10,11 @@ type VoiceKernel = {
   rpc_deadline_ms(): number
   append_result(failed: boolean, expired: boolean, current: boolean): number
   usage(fields: number): number
-  dispatch(method: number, addressed: boolean, active: boolean, waiting: boolean, sameWaiter: boolean): number
+  dispatch(method: number, addressed: boolean, active: boolean, metered: boolean, sameMeter: boolean, waiting: boolean): number
 }
 const protocol = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, 'base64'))).exports as unknown as VoiceKernel
 const methods = ['thread/realtime/error', 'thread/realtime/closed', 'thread/realtime/transcript/delta', 'thread/realtime/transcript/done', 'thread/realtime/sdp']
-const CLIENT = 1, ANSWER = 2, TERMINAL = 4, CLEAR_ACTIVE = 8, FAILED = 16
+const CLIENT = 1, ANSWER = 2, TERMINAL = 4, CLEAR_ACTIVE = 8, FAILED = 16, CANCEL_START = 32, COUNT_CURRENT = 64
 
 const deadline = protocol.rpc_deadline_ms()
 function ignoreLateError() { /* A stopped process can still report EPIPE. */ }
@@ -110,17 +110,22 @@ let lateEvents = 0
 function releaseThread(threadId: string) {
   if (meter?.threadId === threadId) { meter = null; partials.clear() }
 }
-type SdpWaiter = {
-  threadId: string
-  resolve: (sdp: string) => void
-  reject: (err: Error) => void
-  // Owned by the waiter so both settlement paths and voiceStart's failure
-  // catch can cancel it — leaving the timer running orphans a reject() call
-  // for 20s that surfaces as an unhandled rejection when the answerPromise
-  // has no awaiter (e.g. realtime/start rejected before we ever awaited it).
-  timer: ReturnType<typeof setTimeout> | null
+let sdpWaiter: ReturnType<typeof waitForAnswer> | null = null
+
+// The timer only captures this offer. It must never detach a replacement.
+function waitForAnswer() {
+  const { promise, resolve, reject } = Promise.withResolvers<string>()
+  const timer = setTimeout(() => fail(new Error('timed out waiting for SDP answer')), deadline)
+  function detach() {
+    clearTimeout(timer)
+    if (sdpWaiter === waiter) sdpWaiter = null
+  }
+  function fail(error: Error) { detach(); reject(error) }
+  // Disposal or a terminal event may precede the start RPC response.
+  void promise.catch(() => undefined)
+  const waiter = { promise, fail, detach, answer(sdp: string) { detach(); resolve(sdp) } }
+  return waiter
 }
-let sdpWaiter: SdpWaiter | null = null
 
 function resetServer(message = 'voice server exited'): void {
   if (activeThreadId) {
@@ -136,11 +141,7 @@ function resetServer(message = 'voice server exited'): void {
   partials.clear()
   for (const resolve of pending.values()) resolve({ error: { message } })
   pending.clear()
-  if (sdpWaiter) {
-    if (sdpWaiter.timer) clearTimeout(sdpWaiter.timer)
-    sdpWaiter.reject(new Error(message))
-    sdpWaiter = null
-  }
+  sdpWaiter?.fail(new Error(message))
 }
 
 function assertCurrentServer(proc: ChildProcessWithoutNullStreams | null, requireEnabled = true): asserts proc is ChildProcessWithoutNullStreams {
@@ -227,51 +228,26 @@ function ensureServer(): Promise<void> {
 
         const method = msg.method || ''
         if (typeof method !== 'string' || !method.startsWith('thread/realtime/')) continue
-        const id = msg.params?.threadId
-        const route = protocol.dispatch(methods.indexOf(method) + 1, !!id, id === activeThreadId, !!sdpWaiter, id === sdpWaiter?.threadId)
-        if (route & ANSWER) sdpWaiter!.resolve(String(msg.params?.sdp || ''))
-        const terminal = (route & TERMINAL) !== 0
-        const threadForUsage = (msg.params?.threadId as string | undefined) ?? activeThreadId
-        if (terminal) {
-          // Both events tear the session down on the backend; keep main state in
-          // sync so subsequent appendText calls short-circuit instead of racing.
-          if (threadForUsage) {
-            try {
-              finishVoiceSession({
-                threadId: threadForUsage,
-                status: route & FAILED ? 'failed' : 'ended'
-              })
-            } catch { /* ignore */ }
-          }
-          if (route & CLEAR_ACTIVE) {
-            activeThreadId = null
-          }
+        const id = msg.params?.threadId as string | undefined
+        const route = protocol.dispatch(methods.indexOf(method) + 1, !!id, !!activeThreadId, !!meter, id === meter?.threadId, !!sdpWaiter)
+        if (route & ANSWER) sdpWaiter!.answer(String(msg.params?.sdp || ''))
+        const threadId = route & COUNT_CURRENT ? meter!.threadId : id
+        if (route & CANCEL_START) sdpWaiter?.fail(new Error('voice session closed'))
+        if (threadId && (route & TERMINAL)) {
+          try { finishVoiceSession({ threadId, status: route & FAILED ? 'failed' : 'ended' }) } catch { /* best effort */ }
         }
-        // Realtime provider fires usage callbacks on response.done / turn
-        // boundaries; each one is APPENDED so multi-turn totals accumulate
-        // instead of the last event overwriting the whole session's numbers.
-        if (threadForUsage) {
+        if (route & CLEAR_ACTIVE) activeThreadId = null
+        // Account for each turn, including late provider reports, before teardown.
+        if (threadId) {
           const usage = extractRealtimeUsage(msg.params)
           if (usage) {
-            const counter = meter?.threadId === threadForUsage ? ++meter.count : null
+            const counter = route & COUNT_CURRENT ? ++meter!.count : null
             const eventId = usage.eventId ?? (counter === null ? `evt-late-${++lateEvents}` : `evt-${counter}`)
-            try {
-              recordRealtimeUsageEvent({
-                threadId: threadForUsage,
-                eventId,
-                inputTokens: usage.inputTokens,
-                outputTokens: usage.outputTokens,
-                cachedInputTokens: usage.cachedInputTokens,
-                audioInputTokens: usage.audioInputTokens,
-                audioOutputTokens: usage.audioOutputTokens,
-                reasoningTokens: usage.reasoningTokens
-              })
-            } catch { /* ignore */ }
+            try { recordRealtimeUsageEvent({ threadId, ...usage, eventId }) } catch { /* best effort */ }
           }
+          if (route & TERMINAL) releaseThread(threadId)
         }
-        if (terminal && threadForUsage) releaseThread(threadForUsage)
-        // Signaling and transcripts fan out to clients over SSE
-        if ((route & CLIENT) && (meter || terminal)) {
+        if (route & CLIENT) {
           const event = normalizeVoiceEvent(method, msg.params ?? {}, partials)
           if (event) emit(event)
         }
@@ -378,77 +354,33 @@ async function start(request: { input?: VoiceStartInput }): Promise<{ answer: st
   // recordUsage is an upsert by (source, refId) so the later ended/failed
   // finalize simply updates this same row.
   partials.clear()
-  meter = { threadId, count: 0 }
+  const session = { threadId, count: 0 }
+  meter = session
   try { startVoiceSession({ threadId, runtime: 'codex-realtime', label: request.input!.label ?? null }) } catch { /* non-fatal */ }
 
-  // Track the thread across the rest of the start sequence so a mid-start
-  // failure (realtime/start or SDP) tears down the backend session; without
-  // this, activeThreadId is only assigned after full success and the
-  // renderer's later api.voice.stop() would no-op, leaking the thread.
-  let pendingThreadId: string | null = threadId
-  // Hoisted out of the try so the catch can detach it from the module-level
-  // sdpWaiter — otherwise a later child exit fires reject() into an orphaned
-  // answerPromise nothing awaits, surfacing as an unhandled rejection.
-  const waiter: SdpWaiter = { threadId, resolve: () => undefined, reject: () => undefined, timer: null }
+  const waiter = waitForAnswer()
+  sdpWaiter = waiter
   try {
-    // Bind this SDP wait to a local waiter and only touch the shared
-    // sdpWaiter through an identity guard, so an earlier start's stale
-    // timeout can never reject a subsequent restart's waiter. The waiter
-    // also owns its 20s timeout timer so both settlement paths and the
-    // failure catch below can cancel it — leaving the timer live would
-    // fire reject() 20s later against a promise nobody awaits, surfacing
-    // as an unhandled rejection whenever realtime/start rejects.
-    const answerPromise = new Promise<string>((resolve, reject) => {
-      waiter.resolve = (sdp) => {
-        if (waiter.timer) { clearTimeout(waiter.timer); waiter.timer = null }
-        if (sdpWaiter === waiter) sdpWaiter = null
-        resolve(sdp)
-      }
-      waiter.reject = (err) => {
-        if (waiter.timer) { clearTimeout(waiter.timer); waiter.timer = null }
-        if (sdpWaiter === waiter) sdpWaiter = null
-        reject(err)
-      }
-      sdpWaiter = waiter
-      waiter.timer = setTimeout(() => {
-        waiter.timer = null
-        // Only clear sdpWaiter if this waiter is still the active one; a
-        // later restart may have replaced it and must not be cleared here.
-        if (sdpWaiter === waiter) sdpWaiter = null
-        reject(new Error('timed out waiting for SDP answer'))
-      }, deadline)
-    })
-
-    // Disposal can reject SDP while the start RPC is still pending.
-    void answerPromise.catch(() => undefined)
     const submitted = submitStart(proc, threadId, request.input!)
     request.input = undefined
     const started = await submitted
     if (started.error) throw new Error(started.error.message || 'realtime start failed')
 
-    const answer = await answerPromise
+    const answer = await waiter.promise
     assertCurrentServer(proc)
+    // A terminal event can invalidate the session even after SDP resolved.
+    if (meter !== session) throw new Error('voice session closed')
     activeThreadId = threadId
-    pendingThreadId = null
     return { answer, threadId }
   } catch (err) {
-    // Detach this start's SDP waiter if it is still the module-level one, and
-    // cancel its 20s timer, so a later child exit or stale timer cannot fire
-    // an unhandled rejection through an orphaned answerPromise (realtime/start
-    // failed before we ever awaited it).
-    if (waiter.timer) { clearTimeout(waiter.timer); waiter.timer = null }
-    if (sdpWaiter === waiter) sdpWaiter = null
-    if (pendingThreadId) {
-      // Finalize the session usage row that was reserved above so the failure
-      // stays visible in the dashboard instead of showing as an orphan
-      // 'started' row.
-      try { finishVoiceSession({ threadId: pendingThreadId, status: 'failed' }) } catch { /* ignore */ }
-      releaseThread(pendingThreadId)
-      // Fire-and-forget: the caller wants the original failure surfaced,
-      // and a secondary thread/stop failure would only mask the real error.
-      call('thread/stop', { threadId: pendingThreadId }, proc).catch(() => undefined)
-      pendingThreadId = null
+    waiter.detach()
+    // A terminal notification has already finalized its receipt. An exited
+    // process still needs one, but must not release a replacement's meter.
+    if (meter === session || proc !== child) {
+      try { finishVoiceSession({ threadId, status: 'failed' }) } catch { /* best effort */ }
     }
+    if (meter === session) releaseThread(threadId)
+    call('thread/stop', { threadId }, proc).catch(() => undefined)
     throw err
   }
 }
