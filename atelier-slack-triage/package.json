@@ -5,11 +5,11 @@
     "zh-TW": "Slack",
     "en": "Slack"
   },
-  "version": "1.13.5",
+  "version": "1.14.1",
   "description": "連接 Slack，搜尋訊息、管理頻道、同步私訊和標註，並審核任務提出的變更。",
   "main": "./index.cjs",
   "engines": {
-    "atelier": "^1.35.0",
+    "atelier": "^1.41.0",
     "node": ">=22.13.0"
   },
   "category": "integration",
@@ -21,6 +21,16 @@
   "icon": "icon.svg",
   "contributes": {
     "background": true,
+    "notifications": [
+      {
+        "id": "reconnect",
+        "title": "需要重新連線",
+        "titles": {
+          "zh-TW": "需要重新連線",
+          "en": "Reconnect account"
+        }
+      }
+    ],
     "commands": [
       "atelier-slack-triage.agent.operations",
       "atelier-slack-triage.agent.request",

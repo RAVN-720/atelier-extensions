@@ -35,12 +35,13 @@ function activateWorkspace(context, providers) {
   let closed = false, running = false
   context.onDispose(() => { closed = true; if (!running) db.close() })
   db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL')
-  const accounts = createAccounts({db,secrets:ws.secrets,credentials:ws.credentials,oauth:ws.oauth})
+  const notices = require('./reconnect.cjs').reconnect(context, 'atelier-outbox.panel')
+  const accounts = createAccounts({db,notices,secrets:ws.secrets,credentials:ws.credentials,oauth:ws.oauth})
   const slack = createSlackDM({accounts})
   const direct = createDirect({...providers,accounts})
   const talk = createConversation({accounts})
   const queue = createQueue({
-    db, intake:ws.intake, isClosed:()=>closed,
+    db, notifications:ws.notifications, secrets:ws.secrets, intake:ws.intake, isClosed:()=>closed,
     dmAccounts: () => accounts.all().filter(account => account.service === 'Slack'),
     validate: direct.validate,
     verifyReceipt(item, proof) {
@@ -98,7 +99,11 @@ function activateWorkspace(context, providers) {
   const rules = require('./skip-rules.cjs').skipRules(ws.serviceRequests, queue, core)
   const canIgnore = ['ignoreOptions','ignore','ignored','unignore'].every(name => typeof core?.[name] === 'function')
   // Only the person in Outbox can decide. Providers retain their own payload and single-use checks.
-  const requests = () => ws.serviceRequests?.list() ?? { items: [], failed: [] }
+  async function requests() {
+    const result = await ws.serviceRequests?.list() ?? { items: [], failed: [] }
+    if (!closed && ws.serviceRequests) await queue.reviews.observe(result.items)
+    return result
+  }
   view('reviewService', input => {
     if (!ws.serviceRequests) throw new Error('請更新 Atelier。')
     return ws.serviceRequests.review(input)
@@ -241,7 +246,7 @@ function activateWorkspace(context, providers) {
     const github = ws.credentials ? accounts.shared('atelier-github-pr').map(item => ({...item,account:accounts.link(item.id)?.account ?? null})) : []
     const discord = ws.credentials ? accounts.shared('atelier-discord') : []
     return {projects:offered, workspaces, github, discord, connections:[
-      ...picked.map(a => ({projectId:a.projectId,service:a.service,workspace:a.workspace,userId:a.userId,credential:accounts.describe(a),account:a.oauth ? accounts.link(a.credential)?.account ?? null : null})),
+      ...picked.map(a => ({projectId:a.projectId,service:a.service,workspace:a.workspace,userId:a.userId,connectionId:accounts.connectionId(a),credential:accounts.describe(a),account:a.oauth ? accounts.link(a.credential)?.account ?? null : null})),
       ...saved.filter(Boolean)]}
   })
   view('connect', async input => {
@@ -313,9 +318,16 @@ function activateWorkspace(context, providers) {
     // An unreadable vault item only costs the automatic approval, never the draft.
     const connectionId = isDM(input,origin.intakeProposal) ? await slack.bind(origin.projectId,origin.intakeProposal).catch(() => null) : null
     if (closed) throw new Error()
-    return queue.propose(origin,input,connectionId)
+    const draft = queue.propose(origin,input,connectionId)
+    await queue.reviews.flush()
+    return draft
   })
-  for (const op of ['claim','report','status','revise']) {
+  register('agent.revise', async input => {
+    const draft = queue.revise(ws.currentTask(),input)
+    await queue.reviews.flush()
+    return draft
+  })
+  for (const op of ['claim','report','status']) {
     register('agent.'+op, input => queue[op](ws.currentTask(),input))
   }
   // The host shows these to each run of their task and wakes it when related work finishes.

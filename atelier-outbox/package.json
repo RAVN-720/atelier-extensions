@@ -5,11 +5,11 @@
     "zh-TW": "待發送匣",
     "en": "Outbox"
   },
-  "version": "2.29.0",
+  "version": "2.30.1",
   "description": "依對話串審核所有待送訊息，包含任務草稿。Slack 私訊使用原工作區帳號送出。",
   "main": "./index.cjs",
   "engines": {
-    "atelier": "^1.30.0",
+    "atelier": "^1.41.0",
     "node": ">=22.13.0"
   },
   "category": "integration",
@@ -18,6 +18,32 @@
     "review"
   ],
   "contributes": {
+    "notifications": [
+      {
+        "id": "operation",
+        "title": "服務操作待核准",
+        "titles": {
+          "zh-TW": "服務操作待核准",
+          "en": "Service operations awaiting approval"
+        }
+      },
+      {
+        "id": "approval",
+        "title": "草稿待核准",
+        "titles": {
+          "zh-TW": "草稿待核准",
+          "en": "Drafts awaiting approval"
+        }
+      },
+      {
+        "id": "reconnect",
+        "title": "需要重新登入",
+        "titles": {
+          "zh-TW": "需要重新登入",
+          "en": "Sign-in required"
+        }
+      }
+    ],
     "features": [
       "github-outbox",
       "asana-outbox",

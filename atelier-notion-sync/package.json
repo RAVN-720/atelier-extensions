@@ -5,11 +5,11 @@
     "zh-TW": "Notion",
     "en": "Notion"
   },
-  "version": "1.7.6",
+  "version": "1.8.1",
   "description": "連接 Notion，搜尋或編輯頁面和資料庫、同步留言，並審核任務提出的變更。",
   "main": "./index.cjs",
   "engines": {
-    "atelier": "^1.35.0",
+    "atelier": "^1.41.0",
     "node": ">=22.13.0"
   },
   "category": "integration",
@@ -20,6 +20,16 @@
   ],
   "icon": "icon.svg",
   "contributes": {
+    "notifications": [
+      {
+        "id": "reconnect",
+        "title": "需要重新登入",
+        "titles": {
+          "zh-TW": "需要重新登入",
+          "en": "Sign in again"
+        }
+      }
+    ],
     "background": true,
     "commands": [
       "atelier-notion-sync.skipRules",

@@ -1,6 +1,6 @@
 'use strict'
 const { randomUUID } = require('node:crypto')
-const { createNotion } = require('./notion.cjs')
+const { createNotion, NotionError } = require('./notion.cjs')
 const { createStore, round, parseSource } = require('./sync.cjs')
 
 const { commentRules } = require('./comment-rules.cjs')
@@ -28,6 +28,7 @@ const matchesAccount = (stored, person) => {
 
 exports.activate = (context) => {
   const ws = context.workspace
+  const notices = require('./reconnect.cjs').reconnect(context)
   const db = ws.openStore()
   db.exec('CREATE TABLE IF NOT EXISTS connections(id TEXT PRIMARY KEY, data TEXT NOT NULL)')
   const controller = new AbortController()
@@ -38,17 +39,37 @@ exports.activate = (context) => {
 
   const client = async (credential) => createNotion({ token: await ws.credentials.read(credential), signal: controller.signal })
 
+  // Only a verified, current connection can lose its authorization. A denied
+  // page, unavailable vault or transport error stays on the settings page.
+  async function watchAccount(account, work, confirm = true) {
+    if (!ws.notifications?.post) return work()
+    const current = () => !closed && read(account.id)?.revision === account.revision
+    try {
+      const result = await work()
+      if (confirm && current()) await notices.healthy(account.id)
+      return result
+    } catch (error) {
+      if (((error instanceof NotionError && error.status === 401) || ['other_account', 'personal_token_required',
+        'credential_not_granted', 'credential_not_found'].includes(error?.code)) && current()) {
+        await notices.failed(account.id, 'account', {
+          title: 'Notion 需要重新登入', body: '請重新選擇這個帳號的 Notion 權杖，才能繼續同步。'
+        })
+      }
+      throw error
+    }
+  }
+
   const rules = commentRules({
     context, service: 'Notion', parseSource, every: 15 * 60_000,
     ws, db, controller, invalid, explain: e => ({ error: explain(e) }),
     release: credential => ws.credentials.release(credential),
     clear: (key, account) => createStore(db, key).clear(account),
-    open: async account => {
+    open: account => watchAccount(account, async () => {
       const api = await client(account.credential)
       const person = await api.identify()
       if (!matchesAccount(account, person)) throw { code: 'other_account' }
       return api
-    },
+    }, false),
     settings({ input, old, other, project }) {
       const workflowId = input.workflowId || null
       if (workflowId && !project.workflows.some(w => w.id === workflowId)) invalid('請選擇這個專案的工作流程。')
@@ -64,10 +85,10 @@ exports.activate = (context) => {
       return { pageId, workflowId }
     },
     sync({ account, rule, client, alive, deliver, route }) {
-      return round({
+      return watchAccount(account, () => round({
         client, store: createStore(db, rule.id, account.id), config: { ...account, ...rule },
         intake: ws.intake, alive, deliver, route,
-      })
+      }))
     },
   })
   const { all, read, settle } = rules
@@ -85,12 +106,12 @@ exports.activate = (context) => {
       return allowed(ws, origin, c.credential, c.rules.length ? c.rules.map(r => r.projectId) : [c.projectId])
     })
       .map(c => ({ ...c, projectId: origin.projectId, account: c.id, owner: c.account, label: [c.name, c.workspace].filter(Boolean).join(' · ') })),
-    async c => {
+    c => watchAccount(c, async () => {
       const token = await ws.credentials.read(c.credential)
       const person = await createNotion({ token, signal: controller.signal }).identify()
-      if (!matchesAccount(c, person)) invalid(reasons.other_account)
+      if (!matchesAccount(c, person)) throw { code: 'other_account' }
       return 'Bearer ' + token
-    }))
+    })))
 
   const commands = {
     list: () => ({
@@ -118,12 +139,17 @@ exports.activate = (context) => {
           ? { ...previous, ...person, credential, revision: previous.revision + 1 }
           : { id: randomUUID(), ...person, credential, projectId: project, workflowId: null, enabled: false, revision: 1 }
         rules.connect(next, previous)
+        await notices.healthy(next.id)
       } catch (e) {
         if (!closed) settle({ credential })
         invalid(explain(e))
       }
     },
     ...rules.commands,
+    async disconnect(input) {
+      await rules.commands.disconnect(input)
+      if (typeof input.id === 'string') await notices.remove(input.id)
+    },
   }
   for (const [name, handler] of Object.entries(commands))
     context.commands.register(context.id + '.' + name, async (input) => {

@@ -4,11 +4,11 @@
   "descriptions": {
     "en": "Connect a Discord announcement channel, route support and feedback to tasks, and review posts and replies in Outbox."
   },
-  "version": "1.0.2",
+  "version": "1.1.1",
   "description": "連接 Discord 公告頻道，將求助與意見轉為專案任務，透過訊息匣審核公告和回覆。",
   "main": "./index.cjs",
   "engines": {
-    "atelier": "^1.37.0",
+    "atelier": "^1.41.0",
     "node": ">=22.13.0"
   },
   "category": "integration",
@@ -20,6 +20,16 @@
   "icon": "icon.svg",
   "contributes": {
     "background": true,
+    "notifications": [
+      {
+        "id": "reconnect",
+        "title": "需要重新連線",
+        "titles": {
+          "zh-TW": "需要重新連線",
+          "en": "Reconnect account"
+        }
+      }
+    ],
     "shareCredentialsWith": [
       "atelier-outbox"
     ],

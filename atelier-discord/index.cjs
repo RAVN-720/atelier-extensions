@@ -1,10 +1,11 @@
 'use strict'
-const { skipChoices, Problem, check, start, link, snowflake, webhook, bot, channels, poll } = require('./discord.cjs')
+const { skipChoices, Problem, Reconnect, check, start, link, snowflake, webhook, bot, channels, poll } = require('./discord.cjs')
 const message = e => e instanceof Problem ? e.message : '無法同步，請檢查網路、專案授權和保管庫。'
 const storage = 'connections-v1'
 
 exports.activate = context => {
   const ws = context.workspace
+  const notices = require('./reconnect.cjs').reconnect(context)
   const controller = new AbortController()
   const { signal } = controller
   let servers, loading, running = false, timer
@@ -12,6 +13,7 @@ exports.activate = context => {
   const describe = id => id && ws.credentials.describe(id)
   function credential(id, projectId) {
     const item = describe(id)
+    if (!item) throw new Reconnect('請重新選擇保管庫憑證。')
     check(item?.scope === 'project' && item.projectId && item.available &&
       (!projectId || projectId === item.projectId), '請選擇同一個專案中可用的憑證。')
     return item
@@ -50,11 +52,32 @@ exports.activate = context => {
       ws.credentials.release(handle)
     }
   }
-  async function verify(s) {
-    const fresh = await webhook(await read(s.webhook, s.projectId), signal)
-    check(s.id === fresh.id && s.channel === fresh.channel && s.webhookId === fresh.webhookId,
-      '公告頻道已變更，請重新連線。')
-    return { guild: s.id, name: fresh.name, channel: s.channel, target: link(s.id, s.channel) }
+  // Only check saved destinations. A failed attempt to add or replace a
+  // credential has its own immediate feedback and leaves the old one intact.
+  async function verified(s, field, inspect) {
+    const current = () => !signal.aborted && servers.some(row => row.id === s.id && row[field] === s[field])
+    try {
+      const result = await inspect(await read(s[field], s.projectId))
+      if (current()) await notices.healthy(s.id, field)
+      return result
+    } catch (e) {
+      if (current() && (e instanceof Reconnect || ['credential_not_granted', 'credential_not_found'].includes(e?.code))) {
+        await notices.failed(s.id, field, {
+          title: 'Discord 需要重新連線 · ' + (s.name || s.id),
+          body: field === 'bot' ? '請重新選擇 Discord Bot 權杖。' : '請重新選擇公告頻道的 Webhook。'
+        })
+      }
+      throw e
+    }
+  }
+  const verifiedBot = s => verified(s, 'bot', token => bot(token, s, signal))
+  function verify(s) {
+    return verified(s, 'webhook', async value => {
+      const fresh = await webhook(value, signal)
+      if (s.id !== fresh.id || s.channel !== fresh.channel || s.webhookId !== fresh.webhookId)
+        throw new Reconnect('公告頻道已變更，請重新連線。')
+      return { guild: s.id, name: fresh.name, channel: s.channel, target: link(s.id, s.channel) }
+    })
   }
   async function update(server) {
     const s = structuredClone(server)
@@ -63,7 +86,7 @@ exports.activate = context => {
     try {
       if (!s.bot) await verify(s)
       else {
-        const { get } = await bot(await read(s.bot, s.projectId), s, signal)
+        const { get } = await verifiedBot(s)
         s.options = await channels(get, s)
         const threads = s.routes.length ? (await get('/guilds/' + s.id + '/threads/active')).threads : []
         check(Array.isArray(threads))
@@ -121,6 +144,7 @@ exports.activate = context => {
       const server = { routes: [], options: [], cursors: {}, roots: {}, ...current, ...hook,
         webhook: handle, projectId: item.projectId }
       await save([...servers.filter(s => s.id !== id), server])
+      await notices.healthy(hook.id, 'webhook')
       release(current?.webhook)
       health.delete(hook.id)
       return { id: hook.id }
@@ -137,7 +161,7 @@ exports.activate = context => {
       }
     } else if (method === 'routes') {
       check(s.bot && (!input.help || input.help !== input.feedback), '請選擇不同的求助和意見頻道。')
-      const { get } = await bot(await read(s.bot, s.projectId), s, signal)
+      const { get } = await verifiedBot(s)
       s.options = await channels(get, s)
       s.routes = []
       for (const kind of ['help', 'feedback']) {
@@ -162,6 +186,7 @@ exports.activate = context => {
     }
     if (current.routes.length && !next.some(row => row.projectId === s.projectId && row.routes.length))
       ws.intake.authorize(s.projectId, false)
+    if (method === 'bot' && handle) await notices.healthy(s.id, 'bot')
     release(current.bot)
     release(current.webhook)
     health.delete(id)

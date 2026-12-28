@@ -75,6 +75,7 @@ const disabled = '工作區或專案綁定衝突，已停止同步。請核對�
 
 exports.activate = (context) => {
   const ws = context.workspace
+  const notices = require('./reconnect.cjs').reconnect(context)
   const db = ws.openStore()
   db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL')
   db.exec('CREATE TABLE IF NOT EXISTS connections(id TEXT PRIMARY KEY, data TEXT NOT NULL)')
@@ -91,7 +92,7 @@ exports.activate = (context) => {
       if (!slots.some((s) => s.needs(project))) ws.intake.authorize(project, false)
   }
   function add(id) {
-    const slot = createSlot({ ws, db, id, release, revoke, others: () => slots.filter((s) => s !== slot) })
+    const slot = createSlot({ ws, notices, db, id, release, revoke, others: () => slots.filter((s) => s !== slot) })
     slots.push(slot)
     return slot
   }
@@ -145,9 +146,10 @@ exports.activate = (context) => {
     async route(selected, input) {
       await selected.route(input)
     },
-    disconnect(selected) {
+    async disconnect(selected) {
       drop(selected)
       selected.clear()
+      await notices.remove(selected.id)
       // What stopped the others may have been this connection.
       settle(slots.filter((s) => s.conflict()))
     },
@@ -196,7 +198,10 @@ exports.activate = (context) => {
 
 async function verifyApp(appToken, account) {
   const result = await api(globalThis.fetch, appToken, 'auth.test', {}, new AbortController().signal).catch(
-    () => valid(false, '無法驗證即時接收權杖所屬的 Slack 工作區。'),
+    e => {
+      if (e instanceof SlackError && refused[e.message]) throw e
+      valid(false, '無法驗證即時接收權杖所屬的 Slack 工作區。')
+    },
   )
   valid(
     result.team_id === account.teamId &&
@@ -206,7 +211,7 @@ async function verifyApp(appToken, account) {
   )
 }
 
-function createSlot({ ws, db: store, id, release, revoke, others }) {
+function createSlot({ ws, notices, db: store, id, release, revoke, others }) {
   const intake = ws.intake
   const old = legacy[id]
   const prefix = old ? old.table : id + '_'
@@ -314,23 +319,47 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
     const started = generation
     return async (socket = false) => {
       const fresh = {}
-      const part = socket ? 'app' : kind
+      // The DM and socket readers can share the same user credential.
+      const source = kind === 'dm' && !has('dm') ? 'user' : kind
+      let field = source
       try {
-        fresh[kind] = await token(kind)
-        if (socket) fresh.app = await token('app')
-        delete problems[part]
+        const read = async (part) => {
+          field = part
+          try {
+            const value = await token(part)
+            delete problems[part]
+            return value
+          } catch (e) {
+            if (!closed && started === generation) problems[part] = explain(e) || reasons.credential_vault_unavailable
+            throw e
+          }
+        }
+        fresh[kind] = await read(source)
+        const current = await identify(fresh[kind], globalThis.fetch, scopes)
+        if (closed || started !== generation) throw new SlackError('superseded')
+        if (!pin || !same(pin, descriptor(current))) {
+          mismatch = true
+          stopReaders()
+          throw new SlackError('invalid_identity')
+        }
+        await notices.healthy(id, source)
+        if (socket) {
+          fresh.app = await read('app')
+          await verifyApp(fresh.app, current)
+          if (!closed && started === generation) await notices.healthy(id, 'app')
+        }
       } catch (e) {
-        problems[part] = explain(e) || reasons.credential_vault_unavailable
+        const denied = e instanceof SlackError && (refused[e.message] || e.message === 'invalid_identity')
+        if (!closed && started === generation && pin && (denied || ['credential_not_granted', 'credential_not_found'].includes(e.code))) {
+          const label = { user: '使用者權杖', dm: '私訊專用權杖', app: '即時接收權杖' }[field]
+          await notices.failed(id, field, {
+            title: 'Slack 需要重新連線 · ' + pin.host,
+            body: '請為 ' + pin.userId + ' 重新選擇' + label + '。'
+          })
+        }
         throw e
       }
-      const current = await identify(fresh[kind], globalThis.fetch, scopes)
-      if (started !== generation) throw new SlackError('superseded')
-      if (!pin || !same(pin, descriptor(current))) {
-        mismatch = true
-        stopReaders()
-        throw new SlackError('invalid_identity')
-      }
-      if (socket) await verifyApp(fresh.app, current)
+      if (closed || started !== generation) throw new SlackError('superseded')
       Object.assign(tokens, fresh)
     }
   }
@@ -586,6 +615,7 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
     }
     recognize()
     generation++
+    if (picked) await notices.healthy(id, field)
     mismatch = false
     problems = {}
     dmError = null
