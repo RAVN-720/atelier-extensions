@@ -1,0 +1,1 @@
+- Before changing a workflow, prompt, rule or owner, read `changeRecord.tree {}` for prior outcomes and lessons. Use `{id}` for sources.

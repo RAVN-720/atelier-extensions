@@ -5,7 +5,7 @@ import { createMonitors, createAtelierOwnerSchedule, createOwnerLoop } from './o
 export function createOwnerAutomation(host: OwnerAutomationHost) {
   const context = createAtelierOwnerContext(host.policy)
   return {
-    ...context, ...createProjectOwners(host.policy),
+    ...context, ...createProjectOwners(host.policy, host.loop),
     ...createOwnerLoop(host.loop),
     ...createAtelierOwnerSchedule(host.atelier),
     ...createMonitors(host.monitors)
