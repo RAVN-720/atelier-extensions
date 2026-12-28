@@ -8,6 +8,8 @@ GitHub accepts pull request URLs and review comment links ending in `#discussion
 
 Enable the package and open 訊息匣 in the workspace activity bar or the mobile extension settings. The queue is for administrators. Approval belongs to that revision only. Cancel a scheduled item before editing.
 
+On a pending Outbox proposal, choose 交代原任務 to add an instruction of up to 4,000 characters. Only the task that wrote the draft receives it, after approval and verified delivery. Clear the reply and choose 核准並交給任務 to give the instruction without posting. Any existing actions still require their own receipts. Skipping or canceling the schedule withholds the instruction. If a handoff is uncertain, check the original task before choosing 重新交辦 in 已完成. Retrying the handoff does not resend the reply.
+
 In an active project task chat or workflow stage, run the workspace helper:
 
 ```

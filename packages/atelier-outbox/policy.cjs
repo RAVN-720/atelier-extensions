@@ -30,7 +30,7 @@ function classify(draft,key,at,proof,createdAt=at) {
     const workspace = notice ? base + ':notify:' + draft.actions[0].taskId : base
     const source = key + '/' + (slack ? Math.floor(Number(stamp)*1000) : createdAt)
     const category = notice ? 'notify' : knownCategory(draft.category)
-    const safe = (slack ? proof.packageId === 'atelier-slack-triage' && /^[CG][A-Z0-9]+$/.test(channel)
+    const safe = !draft.request && (slack ? proof.packageId === 'atelier-slack-triage' && /^[CG][A-Z0-9]+$/.test(channel)
         : proof.packageId === 'atelier-slides-sync' && !!resource && !!account)
       && fresh(key,source,at) && (notice || ['received','thanks'].includes(category))
       && draft.mode === 'agent' && draft.risk === 'low' && (notice || (replies[category].includes(draft.body) && !draft.actions?.length))
@@ -44,7 +44,7 @@ function classify(draft,key,at,proof,createdAt=at) {
   const {workspace, channel, stamp} = dm
   const source = workspace + '/' + channel + '/' + stamp
   const category = knownCategory(draft.category)
-  const safe = proof?.packageId === 'atelier-slack-triage' && proof.key === key && proof.target === draft.target
+  const safe = !draft.request && proof?.packageId === 'atelier-slack-triage' && proof.key === key && proof.target === draft.target
     && fresh(key,source,at) && draft.risk === 'low' && category !== 'other' && replies[category].includes(draft.body)
     && !draft.attachments.length
     && ![draft.title, draft.recipient, draft.context].some(s => review.test(s.normalize('NFKC')))

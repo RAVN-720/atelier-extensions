@@ -361,6 +361,15 @@ dialog footer { margin-top:16px }
 .inbox-top .icon-btn { min-width:36px; min-height:36px; border-radius:var(--r-full) }
 .inbox .bar { position:sticky; bottom:8px; z-index:4 }
 .inbox .review p { white-space:pre-wrap }
+.inbox [data-part="add-request"] { align-self:flex-start; max-width:100%; white-space:normal }
+[data-part="request"] { min-width:0; overflow-wrap:anywhere }
+[data-part="request"] .line { flex-wrap:wrap }
+[data-part="request"] strong { flex:1 1 10em; min-width:0 }
+[data-part="request"] p { white-space:pre-wrap }
+[data-part="request"] textarea { field-sizing:content; max-height:12lh; overflow:auto; resize:none; line-height:1.5 }
+[data-part="request"] small { display:block; color:var(--ink-2) }
+.inbox[data-phone] :is([data-part="add-request"],[data-part="request"] button) { min-height:44px; min-width:44px }
+.inbox[data-phone] [data-part="request"] textarea { font-size:max(16px,var(--text-lg)); min-height:48px }
 .inbox [role=alert] { white-space:pre-line }
 @media(max-width:740px){
   .inbox main { display:flex; flex-direction:column; gap:12px }

@@ -56,9 +56,15 @@ function actions(input) {
   })
 }
 
-function createQueue({ db, now = Date.now, dispatch, verifyReceipt, isClosed = () => false, validate, intake, dmAccounts = () => [] }) {
+const onlyRequest = draft => !!draft.request && !draft.body.trim() && !draft.actions?.length
+
+function createQueue({ db, now = Date.now, dispatch, relay, verifyReceipt, isClosed = () => false, validate, intake, dmAccounts = () => [] }) {
   const instance = randomUUID()
   db.exec(`
+    CREATE TABLE IF NOT EXISTS outbox_requests (
+      id TEXT PRIMARY KEY, state TEXT NOT NULL DEFAULT 'pending', claimed TEXT, reason TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS outbox_requests_pending ON outbox_requests(state) WHERE state='pending';
     CREATE TABLE IF NOT EXISTS outbox_delivery (
       id TEXT PRIMARY KEY, revision INTEGER NOT NULL, owner TEXT NOT NULL, resumed INTEGER NOT NULL,
       check_at INTEGER NOT NULL, proof TEXT, checks INTEGER NOT NULL DEFAULT 0
@@ -148,6 +154,9 @@ function createQueue({ db, now = Date.now, dispatch, verifyReceipt, isClosed = (
     for (const {row} of older) supersede(row)
   }
   transact(() => {
+    // An interrupted wake may already have reached its task. Only a person can retry it.
+    db.prepare(`UPDATE outbox_requests SET state='failed',reason='無法確認是否已交給原任務。'
+      WHERE state='pending' AND claimed IS NOT NULL`).run()
     const accounts = dmAccounts(), seen = new Set()
     for (const row of db.prepare(`SELECT origin FROM outbox_items WHERE state IN ('pending','scheduled','sending')
       AND claimed IS NULL AND json_extract(origin,'$.intakeProposal.packageId')='atelier-slack-triage'`).all()) {
@@ -170,9 +179,15 @@ function createQueue({ db, now = Date.now, dispatch, verifyReceipt, isClosed = (
       policy.failure(row.id)
     }
   }
+  function reviewerItem(row) {
+    const request = JSON.parse(row.payload).request || ''
+    const outcome = request && row.state === 'sent' && db.prepare('SELECT state,reason FROM outbox_requests WHERE id=?').get(row.id)
+    return {...item(row),request,requestState:outcome?.state || '',requestReason:outcome?.reason || ''}
+  }
+  // Agent status, revisions, claims and delivery providers never carry a reviewer instruction.
   function item(row) {
     const { project, projectId, task, taskId, intakeProposal } = JSON.parse(row.origin)
-    const draft = JSON.parse(row.payload)
+    const {request, ...draft} = JSON.parse(row.payload)
     if (isDM(draft,intakeProposal)) draft.mode = 'direct'
     return {
       id: row.id, project, projectId, task, taskId, ...draft, ...policy.describe(row),
@@ -199,7 +214,7 @@ function createQueue({ db, now = Date.now, dispatch, verifyReceipt, isClosed = (
       check(!files.length, 'Slack 私訊僅支援文字。')
     } else if (value.mode === 'direct') {
       check(!files.length, '直接送出僅支援文字。')
-      validate(value)
+      if (value.body.trim()) validate(value)
     }
     db.prepare('DELETE FROM outbox_files WHERE item=?').run(id)
     for (const f of files) db.prepare('INSERT INTO outbox_files VALUES(?,?,?)').run(id, f.id, f.data)
@@ -216,6 +231,7 @@ function createQueue({ db, now = Date.now, dispatch, verifyReceipt, isClosed = (
     check(row.state === 'pending' && row.claimed === null, '這則訊息已核准或已處理，內容不能再替換。')
     check(!sourceBound(JSON.parse(row.origin), JSON.parse(row.payload)) && !sourceBound(source, draft),
       '這則草稿綁定原訊息來源，不能直接替換，請由訊息匣的修改意見調整。')
+    draft.request = JSON.parse(row.payload).request || ''
     db.prepare(`UPDATE outbox_items SET origin=?,payload=?,fingerprint=?,created_at=?,revision=revision+1,
       due=NULL,attempted=NULL,token_hash=NULL,connection_id=NULL,reason='' WHERE id=?`)
       .run(JSON.stringify(source), payloadFor(row.id, draft, files), fingerprint, now(), row.id)
@@ -253,7 +269,11 @@ function createQueue({ db, now = Date.now, dispatch, verifyReceipt, isClosed = (
     }
     // Only uninterrupted intake revisions may replace the person's wording.
     const edited = row.revision !== (JSON.parse(row.origin).intakeRevision ?? 1)
-    if (edited) draft.body = JSON.parse(row.payload).body
+    if (edited) {
+      const prior = JSON.parse(row.payload)
+      draft.body = prior.body
+      draft.request = prior.request || ''
+    }
     else source.intakeRevision = row.revision + 1
     const payload = payloadFor(row.id,draft,files)
     const proof = source.intakeProposal
@@ -268,6 +288,7 @@ function createQueue({ db, now = Date.now, dispatch, verifyReceipt, isClosed = (
     return item(get(row.id))
   }
   function propose(origin, input, connectionId) {
+    check(input.request === undefined, '只有審核者可以交代原任務。')
     const source = {
       projectId: text(origin.projectId), project: text(origin.project), taskId: text(origin.taskId),
       task: text(origin.task, 4000), conversationId: origin.conversationId ?? null, recordId: origin.recordId ?? null
@@ -279,6 +300,7 @@ function createQueue({ db, now = Date.now, dispatch, verifyReceipt, isClosed = (
       body: text(input.body, 32000, !!input.actions?.length), mode: input.mode ?? 'agent'
     }
     check(['agent', 'direct'].includes(draft.mode))
+    if (draft.mode === 'direct') text(draft.body, 32000)
     // Keep fingerprints of existing proposals identical when classification is absent.
     if (['Slack','Google Slides'].includes(draft.service) && (input.category !== undefined || input.risk !== undefined)) {
       draft.category = knownCategory(input.category)
@@ -360,7 +382,13 @@ function createQueue({ db, now = Date.now, dispatch, verifyReceipt, isClosed = (
       const draft = JSON.parse(row.payload)
       const existing = storedFiles(row)
       const files = readFiles(input.attachments ?? draft.attachments, existing)
-      draft.body = text(input.body, 32000, draft.mode === 'agent')
+      if (input.request !== undefined) {
+        check(typeof input.request === 'string' && input.request.length <= 4000 && !input.request.includes('\0'),
+          '指示最多 4000 字，請移除無效字元。')
+        draft.request = input.request.trim()
+      }
+      draft.body = text(input.body, 32000, true)
+      if (!draft.body.trim()) draft.body = ''
       delete draft.mentions
       if (input.mentions !== undefined) {
         check(draft.mode === 'direct' && ['GitHub', 'Asana'].includes(draft.service))
@@ -376,7 +404,7 @@ function createQueue({ db, now = Date.now, dispatch, verifyReceipt, isClosed = (
       const payload = payloadFor(row.id, draft, files)
       db.prepare('UPDATE outbox_items SET payload=?,token_hash=NULL,revision=revision+1 WHERE id=?').run(payload, row.id)
       policy.edited(row.id)
-      return item(get(row.id))
+      return reviewerItem(get(row.id))
     })
   }
   function decide({ items, action, sendAt }) {
@@ -390,17 +418,17 @@ function createQueue({ db, now = Date.now, dispatch, verifyReceipt, isClosed = (
         const row = editable(ref, action === 'cancel' ? ['scheduled'] : ['pending', 'scheduled'])
         check(!seen.has(row.id))
         seen.add(row.id)
-        const value = item(row)
+        const value = reviewerItem(row)
         if (due !== null) {
           check(current(row), '來源已更新。')
-          if (!value.actions?.length) text(value.body, 32000)
+          if (!value.actions?.length && !value.request) text(value.body, 32000)
         }
         if (due !== null && /slack/i.test(value.service)) {
           domains.add(value.workspace || value.target.match(/^https:\/\/([a-z0-9-]+\.slack\.com)\//)?.[1] || 'unknown')
           check(domains.size === 1, '請分開核准不同 Slack 工作區的訊息。')
         }
         let connection = null
-        if (due !== null && value.mode === 'direct') {
+        if (due !== null && value.mode === 'direct' && !onlyRequest(value)) {
           if (isDM(value)) check(verified(value,JSON.parse(row.origin).intakeProposal,row.proposal_key), '無法核對原 Slack 私訊。')
           else validate(value)
           connection = text(ref.connectionId)
@@ -408,10 +436,11 @@ function createQueue({ db, now = Date.now, dispatch, verifyReceipt, isClosed = (
         }
         db.prepare('UPDATE outbox_items SET state=?,due=?,connection_id=?,token_hash=NULL,revision=revision+1 WHERE id=?')
           .run(due === null ? 'pending' : 'scheduled', due, connection, row.id)
+        if (action === 'send' && onlyRequest(value)) finishRequestOnly(row.id)
         return row
       })
       policy.decisions(rows, action)
-      return { items: rows.map(row => item(get(row.id))) }
+      return { items: rows.map(row => reviewerItem(get(row.id))) }
     })
   }
   function scoped(origin, id) {
@@ -445,7 +474,49 @@ function createQueue({ db, now = Date.now, dispatch, verifyReceipt, isClosed = (
     db.prepare(`UPDATE outbox_items SET state=?,receipt=?,reason=?,revision=revision+1,token_hash=NULL
       WHERE id=? AND state IN ('sending','attention')`).run(receipt ? 'sent' : 'attention', receipt, reason, id)
     if (!receipt) policy.failure(id)
+    else enqueueRequest(id)
     return item(get(id))
+  }
+  // Both completion paths enqueue in the same transaction as the receipt.
+  function enqueueRequest(id) {
+    db.prepare(`INSERT OR IGNORE INTO outbox_requests(id) SELECT id FROM outbox_items
+      WHERE id=? AND state='sent' AND json_extract(payload,'$.request')<>''`).run(id)
+  }
+  function finishRequestOnly(id) {
+    db.prepare(`UPDATE outbox_items SET state='sent',receipt=?,reason='' WHERE id=? AND state='scheduled'`)
+      .run(JSON.stringify({requestOnly:true}),id)
+    enqueueRequest(id)
+  }
+  function retryRequest({id}) {
+    return transact(() => {
+      const row = get(id)
+      check(row.state === 'sent' && current(row), '來源已更新。')
+      check(db.prepare(`UPDATE outbox_requests SET state='pending',claimed=NULL,reason=''
+        WHERE id=? AND state='failed'`).run(id).changes, '請重新確認交辦狀態。')
+      return reviewerItem(row)
+    })
+  }
+  async function relayRequests() {
+    const pending = db.prepare("SELECT id FROM outbox_requests WHERE state='pending' AND claimed IS NULL LIMIT 20").all()
+    for (const {id} of pending) {
+      if (isClosed()) return
+      // Fence a late completion from an earlier instance, including after a manual retry.
+      const claim = randomUUID()
+      if (!db.prepare(`UPDATE outbox_requests SET claimed=? WHERE id=? AND state='pending' AND claimed IS NULL`)
+        .run(claim,id).changes) continue
+      let reason = ''
+      try {
+        const row = get(id)
+        check(current(row), '來源已更新，未交給原任務。')
+        const {title,request} = JSON.parse(row.payload)
+        await relay(JSON.parse(row.origin), `審核者核准『${title}』時交辦：\n${request}\n\n訊息匣項目：${id}`)
+      } catch (error) {
+        reason = /^\p{Script=Han}/u.test(error?.message || '') && error.message.length < 140
+          ? error.message : '無法接續原任務，請確認任務狀態。'
+      }
+      db.prepare(`UPDATE outbox_requests SET state=?,reason=? WHERE id=? AND claimed=? AND state='pending'`)
+        .run(reason ? 'failed' : 'done',reason,id,claim)
+    }
   }
   function report(origin, input) {
     return transact(() => {
@@ -522,6 +593,11 @@ function createQueue({ db, now = Date.now, dispatch, verifyReceipt, isClosed = (
         .all(at - 10 * minute, at - 60 * minute)
       for (const {id} of expired) policy.failure(id)
       const row = db.prepare("SELECT * FROM outbox_items WHERE state='scheduled' AND due<=? ORDER BY due,created_at LIMIT 1").get(at)
+      if (row && onlyRequest(JSON.parse(row.payload))) {
+        if (current(row)) finishRequestOnly(row.id)
+        else invalidate()
+        return {stopped:true}
+      }
       if (row) return begin(row,at,false)
       const prior = db.prepare(`SELECT i.*,d.resumed,d.proof,d.checks ${recoverable} ORDER BY d.check_at LIMIT 1`).get(at,instance)
       if (!prior) return
@@ -541,6 +617,10 @@ function createQueue({ db, now = Date.now, dispatch, verifyReceipt, isClosed = (
     })
   }
   async function tick() {
+    await deliveries()
+    if (!isClosed()) await relayRequests()
+  }
+  async function deliveries() {
     const at = now()
     if (!db.prepare("SELECT 1 FROM outbox_items WHERE (state='scheduled' AND due<=?) OR (state='sending' AND attempted<=?) LIMIT 1").get(at,at-60*minute)
       && !db.prepare(`SELECT 1 ${recoverable} LIMIT 1`).get(at,instance)) return
@@ -589,7 +669,7 @@ function createQueue({ db, now = Date.now, dispatch, verifyReceipt, isClosed = (
     }
   }
   return {
-    propose, pending, save, decide, tick, claim, report, file,
+    propose, pending, save, retryRequest, decide, tick, claim, report, file,
     interrupted(id, token) {
       const row = get(id)
       if (!token || row.token_hash !== hash(token) || row.state!=='sending') return
@@ -602,7 +682,7 @@ function createQueue({ db, now = Date.now, dispatch, verifyReceipt, isClosed = (
     learning: input => transact(() => policy.learning(input)),
     list: () => transact(() => {
       invalidate()
-      return { learning: policy.list(), items: policy.items().map(item) }
+      return { learning: policy.list(), items: policy.items().map(reviewerItem) }
     }),
     dismiss(input) {
       return transact(() => {
@@ -625,6 +705,7 @@ function createQueue({ db, now = Date.now, dispatch, verifyReceipt, isClosed = (
       })
     },
     revise(origin,input) {
+      check(input.request === undefined, '只有審核者可以交代原任務。')
       return transact(() => {
         const row = scoped(origin,input.id)
         check(row.state==='pending' && current(row) && row.token_hash===hash(text(input.token)))
@@ -644,4 +725,4 @@ function createQueue({ db, now = Date.now, dispatch, verifyReceipt, isClosed = (
   }
 }
 
-module.exports = { createQueue }
+module.exports = { createQueue, onlyRequest }

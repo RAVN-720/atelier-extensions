@@ -175,6 +175,7 @@ function fromOutbox(item) {
     state: states.includes(item.state) ? item.state : 'pending', proposedAt: null,
     sendAt: item.state === 'scheduled' ? item.sendAt ?? null : null, createdAt: item.createdAt ?? 0,
     sentAt: item.state === 'sent' ? item.sentAt ?? item.sendAt ?? item.createdAt ?? 0 : null,
+    request:item.request || '', requestState:item.requestState || '', requestReason:item.requestReason || '',
     receipt: item.receipt || '', reason: item.reason || '', actions: item.actions, attachments: item.attachments || [],
     reschedulable: item.state === 'scheduled'
   }
@@ -271,7 +272,7 @@ const rank = state => states.indexOf(state)
 // conversation answers its messages. Edits, invitations and action-only runs do not.
 const replyActions = new Set(['slack.post', 'github.comment', 'github.reply', 'asana.comment'])
 function replyTime(d) {
-  if (d.state !== 'sent' || !Number.isFinite(d.sentAt)) return 0
+  if (d.state !== 'sent' || !Number.isFinite(d.sentAt) || (d.request && !d.body.trim())) return 0
   const reply = d.origin === 'core' ? replyActions.has(d.item?.action) : d.body?.trim() || d.attachments?.length
   return reply ? d.sentAt : 0
 }
