@@ -128,7 +128,7 @@ function activateWorkspace(context, providers) {
       canIgnore,canSkip:typeof core?.skip === 'function' && typeof core?.restore === 'function'}
   })
   // The page's badge (API 1.27): the number 需要我處理 shows, in conversations.
-  view('count', async () => (await requests()).items.length + groupThreads([...queue.list().items.map(fromOutbox),...(core ? core.list() : []).map(fromCore)]).filter(t => t.state === 'pending').length)
+  view('count', async () => (await requests()).items.length + groupThreads([...queue.list().items.map(fromOutbox),...(core ? core.list() : []).map(fromCore)], core?.messages?.({includeSynced:true}).items || []).filter(t => t.state === 'pending').length)
   // Original messages are read with the project or receiving account. Only conversations
   // this page lists qualify: a draft of either queue, or a message a task in progress handles. Nothing is stored.
   view('conversation', async input => {
