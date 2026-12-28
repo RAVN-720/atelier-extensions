@@ -4,6 +4,7 @@ const { service } = require('./requests.cjs')
 exports.register = (context, connections, authorize) => service(context, {
   base: 'https://api.notion.com/v1/', headers: { 'Notion-Version': '2025-09-03' },
   connections, authorize,
+  readPosts: ['search', 'dataSources.query'],
   routes: {
     search: 'POST search',
     'users.list': 'GET users',

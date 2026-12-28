@@ -5,8 +5,8 @@
     "zh-TW": "Slack",
     "en": "Slack"
   },
-  "version": "1.13.3",
-  "description": "連接 Slack，搜尋訊息、管理頻道、同步私訊和標註，並確認任務提出的操作。",
+  "version": "1.13.4",
+  "description": "連接 Slack，搜尋訊息、管理頻道、同步私訊和標註，並審核任務提出的變更。",
   "main": "./index.cjs",
   "engines": {
     "atelier": "^1.35.0",

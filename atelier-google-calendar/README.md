@@ -10,7 +10,9 @@ Use `atelier-google-calendar.agent.operations` for accounts and [Google Calendar
 node "$ATELIER_TASK_HELPER" extension atelier-google-calendar.agent.request '{"key":"next-events","operation":"events.list","path":{"calendarId":"primary"},"query":{"maxResults":5,"singleEvents":true,"orderBy":"startTime","fields":"items(id,summary,start,end)"}}'
 ```
 
-Specify `account` if multiple accounts are listed. The person reviews the exact request in Outbox before Google receives it, including reads. Check `atelier-google-calendar.agent.result` with the returned `id`. Keep the same key on retry and check Google before repeating an uncertain write. Use the Outbox invitation flow for invitations requiring message review. Only use accounts and calendars you have permission to access.
+Specify `account` if multiple accounts are listed.
+
+Read-only operations run immediately with the connected account and skip Outbox. On success, use the `result` returned with `state: "completed"`. Writes return `state: "pending"` and run once after approval in Outbox. Only the requesting task can retrieve the result. Check `atelier-google-calendar.agent.result` with the returned `id`. Keep the same key on retry and check Google before repeating an uncertain write. Use the Outbox invitation flow for invitations requiring message review. Only use accounts and calendars you have permission to access.
 
 ## Timebox
 

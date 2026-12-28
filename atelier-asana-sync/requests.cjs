@@ -4,12 +4,11 @@ const { randomUUID, createHash } = require('node:crypto')
 const ttl = 24 * 60 * 60 * 1000
 const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
-/**
- * A broad API request is a proposal, including reads. Outbox routes the decision to
- * the owning service to execute the exact payload that was shown. Never store a token or hand one to an agent.
- * Existing narrow tools (e.g. a project's PR reader) keep their own authorization.
- */
-exports.register = function register(context, { connections, operations, prepare, execute }) {
+// Only package-defined reads bypass review. Preserve the original operation digest
+// so existing account bindings remain valid across the policy upgrade.
+exports.register = function register(context, { connections, operations, prepare, execute, readPosts = [] }) {
+  const reads = new Set(operations.filter(op => op.method === 'GET' ||
+    (op.method === 'POST' && readPosts.includes(op.operation))).map(op => op.operation))
   const { workspace: ws, commands, id } = context
   let db, closed = false
   const check = (ok, message = '請確認操作內容與帳號。') => {
@@ -72,11 +71,16 @@ exports.register = function register(context, { connections, operations, prepare
       check(row.fingerprint === fingerprint, '這個識別碼已用於其他操作。')
       return result(row)
     }
-    check(store().prepare("SELECT COUNT(*) AS n FROM service_requests WHERE task=? AND state='pending'").get(origin.taskId).n < 20)
+    const read = reads.has(request.operation)
+    if (!read) check(store().prepare("SELECT COUNT(*) AS n FROM service_requests WHERE task=? AND state='pending'").get(origin.taskId).n < 20)
     const requestId = randomUUID()
     store().prepare("INSERT INTO service_requests VALUES (?,?,?,?,?,?,?,?,?,?,'pending',NULL,?)")
       .run(requestId, ...args, JSON.stringify(origin), payload, fingerprint, c.account, label(c), binding(c), Date.now())
-    return { id: requestId, state: 'pending' }
+    if (!read) return { id: requestId, state: 'pending' }
+    // Claim synchronously before yielding. Use the same statements as manual review
+    // so cloud stores can enforce the existing SQL allowlist.
+    check(store().prepare("UPDATE service_requests SET state='sending' WHERE id=? AND state='pending'").run(requestId).changes === 1)
+    return perform(requestId, origin, c, JSON.parse(payload), binding(c), label(c))
   })
   register('agent.result', ({ id }) => {
     const origin = current()
@@ -84,10 +88,62 @@ exports.register = function register(context, { connections, operations, prepare
     check(row)
     return result(row)
   })
+  async function perform(id, origin, account, request, expectedBinding, expectedLabel) {
+    let state = 'uncertain', output = null
+    try {
+      const response = await execute(account, request, async () => {
+        check((await visible(origin)).some(c => binding(c) === expectedBinding && label(c) === expectedLabel))
+        ws.verify(origin)
+      })
+      const text = JSON.stringify(response ?? null)
+      output = text.length <= 512000 ? text : JSON.stringify({ tooLarge: true })
+      state = 'completed'
+    } catch (error) {
+      // Provider error text can contain request headers. Do not echo it to the task.
+      if (Number.isInteger(error?.status) && error.status >= 400 && error.status < 500) {
+        state = 'refused'
+        output = JSON.stringify({ status: error.status })
+      }
+    }
+    store().prepare('UPDATE service_requests SET state=?, result=?, payload=NULL WHERE id=?').run(state, output, id)
+    return result({ id, state, result: output })
+  }
+  async function resume(origin, id, state) {
+    try { await ws.resume(origin, 'Service request ' + id + ' is ' + state + '. Read ' + context.id + '.agent.result with this id. Do not repeat the request.') }
+    catch { /* A closed conversation need not be reopened. The originating task can still poll. */ }
+  }
+  // Drain pre-upgrade reads serially without blocking inbox refresh or racing a manual decision.
+  let draining = false
+  async function drain(rows) {
+    draining = true
+    try {
+      for (const row of rows) {
+        if (closed) return
+        const origin = JSON.parse(row.origin)
+        const request = JSON.parse(row.payload)
+        if (!store().prepare("UPDATE service_requests SET state='sending' WHERE id=? AND state='pending'").run(row.id).changes) continue
+        let state
+        try {
+          const accounts = (await visible(origin)).filter(c => binding(c) === row.binding && label(c) === row.label)
+          check(accounts.length === 1 && digest([accounts[0].account, request]) === row.fingerprint)
+          ws.verify(origin)
+          state = (await perform(row.id, origin, accounts[0], request, row.binding, row.label)).state
+        } catch {
+          if (closed) return
+          state = 'refused'
+          store().prepare('UPDATE service_requests SET state=?, result=?, payload=NULL WHERE id=?').run(state, null, row.id)
+        }
+        await resume(origin, row.id, state)
+      }
+    } finally { draining = false }
+  }
   register('requests', () => {
     check(ws.fromOwnView(), '請從訊息匣操作。')
     if (!ws.openStore) return []
-    return store().prepare("SELECT * FROM service_requests WHERE state='pending' ORDER BY created").all().map(row => {
+    const pending = store().prepare("SELECT * FROM service_requests WHERE state='pending' ORDER BY created").all()
+    const legacy = pending.filter(row => reads.has(JSON.parse(row.payload).operation))
+    if (!draining && legacy.length) void drain(legacy).catch(() => { /* Retry unclaimed rows on the next refresh. */ })
+    return pending.filter(row => !reads.has(JSON.parse(row.payload).operation)).map(row => {
       const { project, task } = JSON.parse(row.origin)
       return { id: row.id, project, projectId: row.project, task, taskId: row.task, createdAt: row.created, account: row.label, request: JSON.parse(row.payload) }
     })
@@ -105,29 +161,11 @@ exports.register = function register(context, { connections, operations, prepare
       check(accounts.length === 1, '帳號或授權已改變，請重新提出要求。')
       ws.verify(origin)
       check(store().prepare("UPDATE service_requests SET state='sending' WHERE id=? AND state='pending'").run(id).changes === 1)
-      let output = null
-      state = 'uncertain'
-      try {
-        const response = await execute(accounts[0], JSON.parse(row.payload), async () => {
-          check((await visible(origin)).some(c => binding(c) === row.binding && label(c) === row.label))
-          ws.verify(origin)
-        })
-        const text = JSON.stringify(response ?? null)
-        output = text.length <= 512000 ? text : JSON.stringify({ tooLarge: true })
-        state = 'completed'
-      } catch (error) {
-        // Provider error text can contain request headers. Do not echo it to the task.
-        if (Number.isInteger(error?.status) && error.status >= 400 && error.status < 500) {
-          state = 'refused'
-          output = JSON.stringify({ status: error.status })
-        }
-      }
-      store().prepare('UPDATE service_requests SET state=?, result=?, payload=NULL WHERE id=?').run(state, output, id)
+      state = (await perform(id, origin, accounts[0], JSON.parse(row.payload), row.binding, row.label)).state
     } else {
       check(store().prepare("UPDATE service_requests SET state='rejected', payload=NULL WHERE id=? AND state='pending'").run(id).changes === 1)
     }
-    try { await ws.resume(origin, 'Service request ' + id + ' is ' + state + '. Read ' + context.id + '.agent.result with this id. Do not repeat the request.') }
-    catch { /* A closed conversation need not be reopened. The originating task can still poll. */ }
+    await resume(origin, id, state)
     return { id, state }
   })
   return () => { closed = true; db?.close() }
@@ -146,7 +184,7 @@ const record = value => !!value && typeof value === 'object' && !Array.isArray(v
 const invalid = () => { throw new Error('Invalid service operation') }
 
 /** Fixed service origin and routes. Headers, token, path templates and verbs come only from the package. */
-exports.service = function service(context, { base, headers, routes, connections, authorize, checkResponse, encode }) {
+exports.service = function service(context, { base, headers, routes, connections, authorize, checkResponse, encode, readPosts }) {
   const controller = new AbortController()
   const descriptors = new Map(Object.entries(routes).map(([operation, route]) => {
     const [method, template] = route.split(' ')
@@ -199,6 +237,6 @@ exports.service = function service(context, { base, headers, routes, connections
     checkResponse?.(result)
     return result
   }
-  const stop = exports.register(context, { connections, operations, prepare, execute })
+  const stop = exports.register(context, { connections, operations, prepare, execute, readPosts })
   return () => { controller.abort(); stop() }
 }

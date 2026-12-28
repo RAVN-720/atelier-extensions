@@ -43,7 +43,7 @@ function googleService(context, linkedAccounts) {
       return [{ account, credential, projectId: item.projectId ?? null }]
     })
   }
-  async function execute({ account, credential, projectId }, input) {
+  async function execute({ account, credential, projectId }, input, verify) {
     // Build from the reviewed payload and a package-owned origin. No generic URL, method or header overrides.
     const { operation, path, query, body } = prepare(input)
     const [method, template] = routes[operation]
@@ -55,6 +55,7 @@ function googleService(context, linkedAccounts) {
       const token = await oauth.accessToken(credential, { requiredScopes: [scope], ...(rejected && { rejected }) })
       if (!token?.token || !valid(token, account) || !connections().some(c => c.account === account && c.credential === credential && c.projectId === projectId))
         invalid('請重新連接 Google 帳號。')
+      if (verify) await verify()
       const res = await fetch(url, {
         method, redirect: 'error', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]),
         headers: { Authorization: 'Bearer ' + token.token, ...(body && { 'Content-Type': 'application/json' }) },
@@ -70,7 +71,7 @@ function googleService(context, linkedAccounts) {
       return text ? JSON.parse(text) : { ok: true }
     }
   }
-  const stop = register(context, { connections, operations, prepare, execute })
+  const stop = register(context, { connections, operations, prepare, execute, readPosts: ['freebusy.query'] })
   return {
     dispose() { controller.abort(); stop() },
     // A click can perform only the package-specific create action, never a task's arbitrary API request.
