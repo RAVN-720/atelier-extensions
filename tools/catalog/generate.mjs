@@ -111,7 +111,7 @@ write('workflow pages', join(pages, 'page-labels.compiled.json'), compiled)
 // persona text from the host are never parsed as another template.
 const owner = join(packages, 'atelier-owner-automation')
 const fields = {
-  ask: [], user: [], loop: ['ask'], project: ['name'], dispatch: [], prompts: [],
+  ask: [], user: [], loop: ['ask'], project: ['name'], dispatch: [], prompts: [], coo: [],
   envelope: ['id', 'name', 'handle', 'loop', 'persona', 'rules'],
   primary: ['window', 'extendedWindow', 'kpis', 'quotaCap', 'ask', 'changePercent', 'errors', 'minTasks']
 }

@@ -1,6 +1,6 @@
 {
   "name": "atelier-notion-sync",
-  "version": "1.7.6",
+  "version": "1.8.1",
   "displayName": "Notion",
   "displayNames": {"zh-TW": "Notion", "en": "Notion"},
   "tags": ["notion", "comments", "sync"],
@@ -9,11 +9,12 @@
   "private": true,
   "main": "./index.cjs",
   "engines": {
-    "atelier": "^1.35.0",
+    "atelier": "^1.41.0",
     "node": ">=22.13.0"
   },
   "icon": "icon.svg",
   "contributes": {
+    "notifications": [{ "id": "reconnect", "title": "需要重新登入", "titles": { "zh-TW": "需要重新登入", "en": "Sign in again" } }],
     "background": true,
     "commands": [
       "atelier-notion-sync.skipRules",
@@ -50,6 +51,7 @@
   },
   "files": [
     "requests.cjs",
+    "reconnect.cjs",
     "comment-rules.cjs",
     "source-skips.cjs",
     "operations.cjs",

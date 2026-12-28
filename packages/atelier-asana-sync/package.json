@@ -2,7 +2,7 @@
   "name": "atelier-asana-sync",
   "displayName": "Asana",
   "category": "integration",
-  "version": "2.6.9",
+  "version": "2.7.1",
   "private": true,
   "description": "Connect Asana to work with tasks, projects and teams, import tasks by rule and review changes before an agent runs them.",
   "engines": {
@@ -10,6 +10,7 @@
   },
   "files": [
     "requests.cjs",
+    "reconnect.cjs",
     "source-skips.cjs",
     "operations.cjs",
     "index.cjs",

@@ -13,7 +13,7 @@ const accounts = {
 const direct = { channel: '*', auto: true, enabled: true, days: 1, projectId: 'first' }
 const tick = () => new Promise((resolve) => setImmediate(resolve))
 
-function fixture(t, initial = {}, legacy) {
+function fixture(t, initial = {}, legacy, notifications) {
   const db = new DatabaseSync(':memory:')
   if (legacy) {
     db.exec('CREATE TABLE routes(channel TEXT PRIMARY KEY,data TEXT NOT NULL)')
@@ -75,6 +75,7 @@ function fixture(t, initial = {}, legacy) {
         ValidationError: Error,
       },
       workspace: {
+        notifications,
         fromOwnView: () => true,
         openStore: () => db,
         secrets: {
@@ -558,4 +559,44 @@ test('a channel can be removed and added again without overriding another active
   assert.deepEqual((await f.get(slot)).routes, [])
   await f.commands.route({ ...input, projectId: 'second' })
   assert.equal((await f.get(slot)).routes[0].projectId, 'second')
+})
+
+test('one credential loss across DM and mention checks opens the affected account, including after restart', async t => {
+  const posts = []
+  const f = fixture(t, {}, undefined, { post: item => posts.push(item) })
+  const slot = await f.add('alpha')
+  await f.commands.route({ ...direct, slot })
+  await f.commands.route({ ...direct, channel: 'dm', slot })
+  const read = async () => {
+    f.time += 120000
+    if (f.vault.alpha === 'alpha') await f.commands.sync({ slot })
+    else await assert.rejects(f.commands.sync({ slot }), /權杖|刪除/)
+    await tick()
+  }
+  f.results = () => [{
+    ts: ((f.time - 30000) / 1000).toFixed(6), type: 'message', user: 'UOTHER',
+    channel: { id: 'C111111' }, text: '<@UALPHA> Can you review this?'
+  }]
+  await read()
+  await read()
+  assert.ok(f.notices.length > 0)
+  assert.deepEqual(posts, [])
+  f.vault.alpha = 'revoked'
+  await read()
+  await read()
+  f.restart()
+  await f.commands.list()
+  await read()
+  assert.equal(posts.length, 1)
+  assert.deepEqual(posts[0].target, { kind: 'view', viewId: 'example.settings', params: { connectionId: slot } })
+  assert.equal(posts[0].kind, 'reconnect')
+  assert.match(posts[0].title, /alpha.slack.com/)
+  assert.match(posts[0].body, /使用者權杖/)
+  assert.doesNotMatch(JSON.stringify(posts), /revoked/)
+  f.vault.alpha = 'alpha'
+  await read()
+  delete f.vault.alpha
+  await read()
+  assert.equal(posts.length, 2)
+  assert.notEqual(posts[0].key, posts[1].key)
 })
