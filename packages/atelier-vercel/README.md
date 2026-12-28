@@ -81,15 +81,22 @@ hostname, project and deployment. A legacy URL-only target needs one team
 among its candidate statuses.
 
 If the alias has moved, the verifier looks up the project by the alias's
-project ID. Its production target must match the alias. The latest status for
-the selected project on the merge commit must be successful, and the original
-deployment must still be readable and published. Both deployments must have
-the same project ID and GitHub repository. Each deployment's team ID must
+project ID. Its production target must match the alias. If the merge status
+succeeded, the original deployment must still be readable and published.
+Both deployments must have the same project ID and GitHub repository. Each deployment's team ID must
 match the project owner's account ID. The new deployment must be
 published to production at a descendant of the merge commit. The verifier
 reads the alias again after the Git check and retries if the binding changed.
 The receipt preserves the original status and deployment IDs, the live
 deployment ID, both commits and the public alias identifiers.
+
+When Vercel blocks, cancels or fails the merge build, the verifier checks
+the current production deployment without relying on the failed build.
+It must be ready, promoted and assigned to its alias, match the project,
+team and repository, and contain the merge in a later commit on the default
+branch. For a saved target without a URL, the verifier checks the project's
+production deployment ID again after the Git checks. The receipt keeps the
+failed status ID and records the commit now in production.
 
 ## Merged target branch previews
 

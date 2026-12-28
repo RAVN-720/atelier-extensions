@@ -114,7 +114,7 @@ function fixture(t) {
   }
   input.respond = url => {
     const { pathname } = url
-    if (pathname === '/v4/aliases/site.example.test') return Response.json(input.alias)
+    if (pathname === '/v4/aliases/site.example.test' || pathname === '/v4/aliases/web.vercel.app') return Response.json(input.alias)
     if (pathname === '/v9/projects/project' || pathname === '/v9/projects/web') return Response.json(input.project)
     if (pathname === '/v9/projects') return Response.json({ projects: [input.project] })
     if (pathname === '/v7/deployments') return Response.json({ deployments: input.previewRows })
@@ -226,6 +226,10 @@ function useCurrentProduction(f, { ancestry = 0, status } = {}) {
   }
   f.context.run = async (repo, program, args) => {
     f.commands.push([repo, program, args])
+    if (args[2] === liveCommit) {
+      assert.deepEqual(args, ['merge-base', '--is-ancestor', liveCommit, 'refs/remotes/origin/' + f.context.proof.defaultBranch])
+      return ''
+    }
     assert.deepEqual(args, ['merge-base', '--is-ancestor', commit, liveCommit])
     if (ancestry) throw Object.assign(new Error('git'), { code: ancestry })
     return ''
@@ -241,6 +245,77 @@ function useDomainSuccessor(f, options) {
   useCurrentProduction(f, options)
   f.alias.deploymentId = f.alias.deployment.id = f.current.id
 }
+
+function useFailedMerge(f, options) {
+  useDomainSuccessor(f, options)
+  f.statuses[0].state = 'failure'
+}
+
+for (const state of ['failure', 'error', 'blocked', 'canceled', 'cancelled']) {
+  test('a later release proves a merge with status ' + state + ' without reading the failed build', async t => {
+    const f = fixture(t)
+    useFailedMerge(f, { status: 404 })
+    f.statuses[0].state = state
+    f.context.proof.defaultBranch = f.context.proof.targetBranch = 'master'
+    const [item] = await f.verify()
+    assert.equal(item.status, 'success')
+    assert.equal(item.statusId, newest.id)
+    assert.equal(item.liveCommit, liveCommit)
+    assert.equal(item.domainAlias.deploymentId, f.current.id)
+    assert.equal(item.supersededDeploymentId, f.production.id)
+  })
+}
+
+for (const [label, update] of [
+  ['no production deployment', f => { delete f.project.targets }],
+  ['unchanged alias', f => { f.alias.deploymentId = f.alias.deployment.id = f.production.id }],
+  ['unfinished build', f => { f.current.readyState = 'BUILDING' }],
+  ['unpromoted build', f => { f.current.readySubstate = 'STAGED' }],
+  ['different team', f => { f.current.team.id = 'another' }],
+  ['different project', f => { f.current.projectId = 'another' }],
+  ['different repository', f => { f.current.gitSource.repo = 'another' }],
+  ['preview', f => { f.current.target = 'preview' }],
+  ['same merge', f => { f.current.gitSource.sha = commit }],
+  ['untrusted creator', f => { f.statuses[0].creator = { login: 'other' } }]
+]) {
+  test('a failed merge remains blocked with ' + label, async t => {
+    const f = fixture(t)
+    useFailedMerge(f)
+    update(f)
+    await assert.rejects(f.verify(), InvalidDeployment)
+  })
+}
+
+test('a generated hostname must also serve the verified successor after failure', async t => {
+  const f = fixture(t)
+  useFailedMerge(f)
+  f.target.url = productionTarget.url
+  f.alias.alias = 'web.vercel.app'
+  const [item] = await f.verify()
+  assert.equal(item.status, 'success')
+  assert.equal(item.domainAlias.hostname, f.alias.alias)
+  f.alias.deploymentId = f.alias.deployment.id = 'dpl_other'
+  await assert.rejects(f.verify(), InvalidDeployment)
+})
+
+test('a project-only target must recheck production after an interrupted probe and a concurrent switch', async t => {
+  const f = fixture(t)
+  useFailedMerge(f)
+  delete f.target.url
+  const controller = new AbortController()
+  f.context.signal = controller.signal
+  const run = f.context.run
+  f.context.run = async (...args) => { await run(...args); controller.abort() }
+  await assert.rejects(f.verify(), { name: 'AbortError' })
+  f.context.signal = new AbortController().signal
+  f.context.run = async (...args) => { await run(...args); f.project.targets.production.id = 'dpl_next' }
+  await assert.rejects(f.verify(), PendingDeployment)
+  f.context.run = run
+  f.project.targets.production.id = f.current.id
+  const [item] = await activateVerifier().verifyTargets({ ...f.context, targets: [f.target] })
+  assert.equal(item.status, 'success')
+  assert.equal(item.liveCommit, liveCommit)
+})
 
 test('accepts the current production deployment that contains a deleted exact deployment', async t => {
   const f = fixture(t)
@@ -290,7 +365,7 @@ test('a 410 can be verified again after interruption through the legacy registra
   assert.equal(item.liveCommit, liveCommit)
 })
 
-for (const [label, setup] of [['custom domain successor', useDomainSuccessor], ['deleted original deployment', useDeletedExactDeployment]]) {
+for (const [label, setup] of [['custom domain successor', useDomainSuccessor], ['deleted original deployment', useDeletedExactDeployment], ['blocked merge', useFailedMerge]]) {
   test(label + ' keeps concurrent Git ancestry results independent', async t => {
     const f = fixture(t)
     setup(f)
@@ -307,6 +382,7 @@ for (const [label, setup] of [['custom domain successor', useDomainSuccessor], [
     const f = fixture(t)
     setup(f)
     f.current.aliasAssigned = false
+    if (setup === useFailedMerge) return assert.rejects(f.verify(), InvalidDeployment)
     const [item] = await f.verify()
     assert.equal(item.status, 'pending')
     assert.equal(item.liveCommit, undefined)
@@ -404,7 +480,10 @@ for (const [label, state, kind] of [
 }
 
 for (const [label, update, kind = InvalidDeployment] of [
-  ['an older success followed by failure', f => { f.statuses.push({ ...newest, id: 43, state: 'failure' }) }],
+  ['an older success followed by failure without a later release', f => {
+    f.statuses.push({ ...newest, id: 43, state: 'failure' })
+    f.current.gitSource.sha = commit
+  }],
   ['a conflicting state under the same status ID', f => { f.statuses.push({ ...newest, state: 'failure' }) }],
   ['a failure with no ordering data', f => { f.statuses.push({ ...newest, id: 41, created_at: null, state: 'failure' }) }],
   ['a newer Vercel status without a project URL', f => {
