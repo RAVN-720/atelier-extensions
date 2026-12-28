@@ -1,7 +1,7 @@
 'use strict'
 
 const { randomBytes } = require('node:crypto')
-const { createNotifications, watchedThreads } = require('./notifications.cjs')
+const { createNotifications, watchedThreads, eventKey } = require('./notifications.cjs')
 const { createHistory, earlier, taskStatus, valid } = require('./history.cjs')
 const { identify, createSlack, SlackError, api, assertOrigin } = require('./slack.cjs')
 const { createMentions } = require('./mentions.cjs')
@@ -152,12 +152,13 @@ exports.activate = (context) => {
       settle(slots.filter((s) => s.conflict()))
     },
   }
-  for (const name of ['list', 'channels', 'connect', 'disconnect', 'route', 'sync']) {
+  for (const name of ['list', 'channels', 'connect', 'disconnect', 'route', 'sync', 'skipRules']) {
     context.commands.register(context.id + '.' + name, async (input = {}) => {
       try {
         valid(ws.fromOwnView(), '請從 設定 → Slack 操作。')
         await ready
         valid(!closed)
+        if (name === 'skipRules') return require('./skip-rules.cjs').command(slots, ws.intake, input)
         const { slot } = input
         if (name === 'list') {
           // A connection whose first token is still being checked is not one yet.
@@ -336,6 +337,7 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
   let closed = false,
     generation = 0, // Counts token changes, so an older check cannot stop a newer token.
     items = {}, // Vault grants by field.
+    skipRules = [],
     saved = {},
     savedDm = {},
     tokens = {}, // Values of the current round, in memory only.
@@ -376,6 +378,7 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
       intake,
       ...account,
       dispatching,
+      skipRules: () => skipRules.concat(...others().map(s => s.rules())),
       channel: routed,
       groups: () => groups?.ids() || [],
       route: () => alive() && routes().find((r) => r.channel === channel),
@@ -486,10 +489,10 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
     transport.start()
   }
   const row = () => store.prepare('SELECT data FROM connections WHERE id=?').get(id)
-  const save = () =>
+  const save = (rules = skipRules) =>
     store
       .prepare('INSERT INTO connections VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data')
-      .run(id, JSON.stringify({ items }))
+      .run(id, JSON.stringify({ items, ...(rules.length && { skipRules: rules }) }))
   /** Forgets one token of version 1.5 and keeps the others of the same record. */
   async function forget(field) {
     if (field === 'dm') {
@@ -506,7 +509,7 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
     try {
       const guard = db.prepare('SELECT data FROM slot_guard WHERE id=1').get()
       if (guard) pin = JSON.parse(guard.data)
-      if (row()) ({ items } = JSON.parse(row().data))
+      if (row()) ({ items, skipRules = [] } = JSON.parse(row().data))
       if (old) {
         saved = (await ws.secrets.read(old.secret + 'connection')) || {}
         savedDm = (await ws.secrets.read(old.secret + 'dm-connection')) || {}
@@ -877,6 +880,27 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
     unknown: () => unknown,
     conflict: () => conflict || unknown,
     blocked,
+    rules: () => skipRules,
+    saveRules(rules) {
+      valid(!unknown && !closed)
+      save(rules)
+      skipRules = rules
+    },
+    skipSource(source) {
+      if (!pin || blocked() || !source?.taskId || !source.projectId || typeof source.target !== 'string') return
+      const match = /^https:\/\/([a-z0-9-]+\.slack\.com)\/archives\/([CDG][A-Z0-9]+)\/p(\d{10})(\d{6})(?:\?|$)/.exec(source.target)
+      if (!match || match[1] !== pin.host || !present('slack_notifications')) return
+      const channel = match[2], ts = match[3] + '.' + match[4], owner = dmOwner(pin)
+      const event = eventKey(owner, channel, ts)
+      const record = db.prepare("SELECT project,task,data FROM slack_notifications WHERE owner=? AND event=? ORDER BY task='' LIMIT 1")
+        .get(owner, event)
+      if (!record || record.project !== source.projectId || record.task !== source.taskId ||
+          JSON.parse(record.data).url !== source.target) return
+      const message = present('slack_messages') && db.prepare('SELECT * FROM slack_messages WHERE owner=? AND channel=? AND ts=?')
+        .get(owner, channel, ts)
+      const user = message?.batch === event && message.state === 'sent' ? JSON.parse(message.data).user : ''
+      return { team: pin.teamId, host: pin.host, projectId: record.project, channel, user: user === pin.userId ? '' : user }
+    },
     proposal(origin) {
       if (!pin || blocked() || !items.user) return null
       const saved = routes()

@@ -3,6 +3,12 @@ const { createHash } = require('node:crypto')
 const { dmPrompt } = require('./dm-prompt.cjs')
 const { earlier, taskStatus } = require('./history.cjs')
 
+/** One message's event key, as versions 1.6 and 1.7 delivered it; a batch takes its latest message's. */
+function eventKey(owner, channel, ts) {
+  const identity = [owner, channel, ts].join(':')
+  return channel.startsWith('D') ? 'slack-dm-' + createHash('sha256').update(identity).digest('hex') : 'slack:' + identity
+}
+
 const stamp = /^\d{10}\.\d{6}$/
 const command = 'atelier-outbox.agent.propose'
 /** Settings of one batch: new messages of one conversation or thread arrive together, and wait this long after the latest. */
@@ -112,6 +118,7 @@ function createNotifications({
   legacy,
   dispatching = new Set(),
   groups = () => [],
+  skipRules = () => [],
   channel: routed = false,
   now = () => Date.now(),
 }) {
@@ -204,11 +211,7 @@ function createNotifications({
   const base = (channel) => host + '/archives/' + channel + '/p'
   const link = (channel, ts, threadTs) =>
     base(channel) + ts.replace('.', '') + (ts === threadTs ? '' : '?thread_ts=' + threadTs + '&cid=' + channel)
-  /** One message's event key, as versions 1.6 and 1.7 delivered it; a batch takes its latest message's. */
-  function keyOf(channel, ts) {
-    const identity = [owner, channel, ts].join(':')
-    return channel.startsWith('D') ? 'slack-dm-' + createHash('sha256').update(identity).digest('hex') : 'slack:' + identity
-  }
+  const keyOf = (channel, ts) => eventKey(owner, channel, ts)
   /** What reached Atelier from a private conversation, or from a channel thread, newest first. */
   function related(together, channel, threadTs) {
     const rows = together
@@ -460,9 +463,11 @@ function createNotifications({
     const source = [teamId, channel, threadTs].join(':')
     const claimed = known && [r, ...earlier(r)].some((p) => p.projectId === known.project) && known.project
     const projectId = claimed || home(r, thread, bound, source)
-    if (intake.ignored) {
+    const rules = skipRules()
+    if (rules.length || intake.ignored) {
       const keep = members.filter(x => {
-        const ignored = intake.ignored({ projectId, url: link(x.channel, x.ts, x.data.threadTs), category: x.data.category })
+        const ignored = require('./skip-rules.cjs').matches(rules, projectId, teamId, x.channel, x.data.user) ||
+          intake.ignored?.({ projectId, url: link(x.channel, x.ts, x.data.threadTs), category: x.data.category })
         if (ignored) take.run('ignored', null, owner, x.channel, x.ts)
         return !ignored
       })
@@ -575,4 +580,4 @@ function createNotifications({
   return { deliver, threads, flush, stop, busy: () => !!flushing, failed: () => !!failure }
 }
 
-module.exports = { createNotifications, watchedThreads }
+module.exports = { createNotifications, watchedThreads, eventKey }

@@ -61,6 +61,7 @@ function slackRef(d) {
   const workspace = d.source === 'slack' && slackHost.exec(d.target)?.[1]
   if (!workspace) return null
   const ids = [d.body, d.context].flatMap(text => [...String(text ?? '').matchAll(slackId)].map(m => m[2]))
+  for (const option of d.item?.skipOptions ?? []) ids.push(...option.label.match(/\b[UW][A-Z0-9]+\b/g) ?? [])
   const place = slackLink.exec(d.target)?.[2]
   return { projectId: d.projectId, workspace, ids: [...new Set(place ? [place, ...ids] : ids)] }
 }
