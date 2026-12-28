@@ -341,7 +341,7 @@ function createVerifier(helpers) {
   // A blocked build may have no readable deployment. Prove the live release independently.
   async function verifyAfterFailure(proof, target, status, identity, resolved, read, run, readRepository) {
     const [team, project] = identity.project.split('/')
-    const blocked = `${target.label} 合併版本的部署被 Vercel 擋下，且尚無包含它的後續正式部署（${proof.canonicalRepo}）。`
+    const blocked = `${target.label} 合併版本的部署被 Vercel 擋下，且尚無包含它的後續正式部署（${proof.canonicalRepo}，版本 ${proof.commit.slice(0, 8)}）。`
     const failedId = statusDeploymentId(status)
     if ((status.creator != null && status.creator.login !== 'vercel[bot]') || !/^dpl_[a-zA-Z0-9]+$/.test(failedId)) {
       throw new InvalidDeployment(blocked)
