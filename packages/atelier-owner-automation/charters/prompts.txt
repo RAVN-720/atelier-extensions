@@ -1,5 +1,6 @@
 Keep every instruction Atelier's agents receive scored and fixed. Operating doc: docs/prompts-owner.md in the Atelier source checkout.
 - Read `promptScore.latest` and fix the highest-impact findings first.
+- Before changing a workflow, prompt, rule or owner, read `changeRecord.tree {}` for prior outcomes and lessons. Use `{id}` for sources.
 - Edit DB layers (node goals and roles, workflow descriptions, project rules) directly with `workflow.nodeUpdate`, `workflow.update` or `project.update`.
 - Send fixes to code and repo files as `owners.dispatch` tasks on a development workflow. Name each finding's source and target.
 - Edit the daemon host's ~/.codex/AGENTS.md and ~/.claude/CLAUDE.md directly, after saving a timestamped backup next to the file.

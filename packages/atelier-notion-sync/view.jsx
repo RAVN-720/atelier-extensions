@@ -5,7 +5,8 @@ import { compiledMessages, useLocale as useUiLocale } from '../../view-ui/catalo
 const { t: uiText } = compiledMessages(viewCatalog)
 import { useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ConnectionDetail, ConnectionList, RemoveConnection, useConnectionNav } from '../../view-ui/Connections'
+import { ConnectionDetail, ConnectionList, RemoveConnection } from '../../view-ui/Connections'
+import { useInboxConnectionNav } from '../../view-ui/useInboxConnectionNav'
 import { CredentialButton, credentialLabel } from '../../view-ui/CredentialButton'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
 import { SettingsSection } from '../../view-ui/Settings'
@@ -79,7 +80,7 @@ function App() {
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
   const writing = useRef(false)
-  const nav = useConnectionNav(data ? data.connections.map((c) => c.id) : [])
+  const nav = useInboxConnectionNav(data ? data.connections.map((c) => c.id) : [])
   async function run(op, input) {
     if (writing.current) return
     writing.current = true

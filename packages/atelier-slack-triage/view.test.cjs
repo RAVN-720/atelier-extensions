@@ -87,7 +87,7 @@ async function mount(t) {
     state({ active: false, revision: 2, params: {} })
     state({ active: true, revision: 3, params: {} })
   }
-  return { w, $, button, field, change, data, calls, picks, server, reactivate, openRow }
+  return { w, $, button, field, change, data, calls, picks, server, reactivate, openRow, state }
 }
 
 test('the list shows each workspace with its state and project; its page holds tokens, mentions, private messages and channels', async (t) => {
@@ -234,4 +234,17 @@ test('browsing a private source is scoped to this account and prevents duplicate
   change(field('Slack 頻道 ID'), 'C12345678')
   await waitFor(() => button('啟用', select.closest('[data-kind=channel]')).disabled)
   assert.equal(calls.filter(([m]) => m === 'route').length, 0)
+})
+
+test('a reconnect deep link selects only its own account and Back survives the next refresh', async t => {
+  const { $, data, state } = await mount(t)
+  data.connections.push({ ...connection(), id: 'two', connection: { ...account, url: 'https://studio.slack.com/' } })
+  const show = revision => state({ active: true, revision, params: { connectionId: 'two' } })
+  show(2)
+  await waitFor(() => $('[data-part=connection-detail] h1')?.textContent.includes('studio.slack.com'))
+  $('[data-part=connection-back]').click()
+  await waitFor(() => $('[data-part=connection-row]'))
+  show(3)
+  await new Promise(resolve => setTimeout(resolve, 30))
+  assert.ok($('[data-part=connection-list]'))
 })

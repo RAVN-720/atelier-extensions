@@ -8,7 +8,7 @@ import { dirname, join, posix, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { contentSha } from './content-sha.mjs'
 import { assertDistPath, assertPackageEntries, EXTENSION_ID, inventory, LIMITS, packagePathKey, readFiles } from './lib/rules.mjs'
-import { NORMALIZED_FIELDS, parseManifest, vendoredSdkVersion, viewList } from './lib/manifest.mjs'
+import { NORMALIZED_FIELDS, notificationList, parseManifest, vendoredSdkVersion, viewList } from './lib/manifest.mjs'
 import { compareManifestVersions, MANIFEST_FILE, parseExtensionManifest } from './lib/extension-manifest.mjs'
 import { verifyViewContracts } from './view-contract.mjs'
 import { checkIcon } from './lib/icon.mjs'
@@ -109,6 +109,7 @@ function verifyManaged(id, files, contents, byPath) {
   if (!manifest) return { problems }
   if (manifest.id !== id) problems.push(`extension.json id ${manifest.id} does not match its folder`)
   problems.push(...checkPackageIcon(manifest, byPath))
+  try { notificationList(manifest.contributes.notifications, id) } catch (error) { problems.push(error.message) }
   let views = []
   try { views = viewList(manifest.contributes.views, id) ?? [] } catch (error) { problems.push(error.message) }
   problems.push(...checkViewAssets({ contributes: { views } }, files))

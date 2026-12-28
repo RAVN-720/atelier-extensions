@@ -1395,3 +1395,46 @@ test('a phone keeps the same thread through a new question, a delayed original a
   assert.equal($('.timeline blockquote'),null)
   assert.equal(all('.thread-row').length,1)
 })
+
+test('a phone notice focuses the exact draft once and can switch to an affected connection',async t=>{
+  const items=['first','second','third'].map((id,index)=>({id,revision:1,projectId:'p',taskId:id,project:'Linden',
+    task:'Hours',title:id,service:'Desk',recipient:'Kai',target:index?'office':'studio',body:id,attachments:[],
+    mode:'agent',state:index?'scheduled':'pending',createdAt:200+index,sendAt:Date.now()+60000}))
+  const state={active:true,params:{mode:'mobile',draftId:'third'}}
+  const listeners=new Set()
+  const {w,$}=mount(t,{
+    onState(cb){listeners.add(cb);cb(state);return ()=>listeners.delete(cb)},
+    async call(method){
+      if(method==='atelier-outbox.list')return {items,timeZone:'UTC'}
+      if(method==='atelier-outbox.connections')return {projects:[{id:'p',name:'Linden'}],workspaces:[],connections:[
+        {projectId:'p',service:'GitHub',connectionId:'other'},{projectId:'q',service:'GitHub',connectionId:'account'}]}
+      assert.fail(method)
+    }
+  })
+  await waitFor(()=>w.document.activeElement?.id==='draft-third')
+  assert.equal($('main').dataset.pane,'detail')
+  assert.equal($('.draft').id,'draft-second')
+  $('.thread-back').click()
+  await waitFor(()=>$('main').dataset.pane==='list')
+  for(const cb of listeners)cb({...state,revision:1})
+  await new Promise(r=>setTimeout(r,180))
+  assert.equal($('main').dataset.pane,'list')
+  state.params={mode:'mobile',connectionId:'account'}
+  for(const cb of listeners)cb(state)
+  await waitFor(()=>w.document.activeElement?.getAttribute('aria-label')==='q · GitHub')
+})
+
+test('a phone service notice opens the named pending request without deciding it', async t => {
+  const packageId = 'atelier-slack-triage'
+  const items = ['first','second'].map(id => ({
+    packageId, id, project:'Harbor', task:'Reply', account:'Sample', request:{operation:id}
+  }))
+  const { $ } = mount(t, {
+    onState(cb) { cb({active:true, params:{mode:'mobile',packageId,requestId:'second'}}); return () => {} },
+    async call(path) {
+      assert.equal(path,'atelier-outbox.list')
+      return {items:[], requests:{items,failed:[]}}
+    }
+  })
+  await waitFor(() => $('.service-request h2')?.textContent === 'second')
+})

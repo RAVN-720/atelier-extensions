@@ -5,6 +5,8 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { OwnerPolicyHost } from '@atelier-main/owner-policy-host'
 import charters from './charters.compiled.json'
+import previous from './previous-charters.json'
+import type { OwnerAutomationHost } from '@atelier-main/owner-automation-host'
 
 export function renderOwnerText(parts: (string | number)[], ...values: (string | number)[]) {
   let out = ''
@@ -24,7 +26,10 @@ function ownerLoopContext(db: Database.Database, conversationId: string | null |
       AND (id IN (SELECT owner_id FROM owner_chats WHERE conversation_id=?) OR id IN (SELECT owner_id FROM owner_runs WHERE conversation_id=?))`)
     .get(conversationId, conversationId) as { id: string; handle: string; name: string; loop: string; persona: string; scope: string } | undefined
   if (!owner) return ''
-  const rules = owner.scope === 'user' ? OWNER_LOOP_CHARTER + '\n' + OWNER_USER_CHARTER : OWNER_LOOP_CHARTER
+  // COO is a loop role, not a seeded owner. Keep its stored loop and persona intact.
+  let rules = OWNER_LOOP_CHARTER
+  if (owner.scope === 'user') rules += '\n' + OWNER_USER_CHARTER
+  else if (owner.handle === 'coo') rules += '\n' + renderOwnerText(charters.coo)
   return renderOwnerText(charters.envelope, owner.id, owner.name, owner.handle, owner.loop, owner.persona, rules) + '\n\n'
 }
 
@@ -166,7 +171,7 @@ return { OWNER_ASK_RULE, OWNER_LOOP_CHARTER, OWNER_USER_CHARTER, ownerLoopContex
 }
 
 /** Project identities and both built-in charters share the same creation bindings. */
-export function createProjectOwners(host: OwnerPolicyHost) {
+export function createProjectOwners(host: OwnerPolicyHost, state: OwnerAutomationHost['loop']) {
   const { createLoopOwnerRows } = host.__owner_create
   const { defaultMetricsFor, insertBuiltinMetric } = host.__owner_metrics
   const { projectOwnerHandle, projectOwnerId } = host.__project_owners
@@ -198,7 +203,26 @@ export function createProjectOwners(host: OwnerPolicyHost) {
     return created
   }
 
+  // Reuse the approved owner statements. Even an existing @prompts whose
+  // opt-in file was removed still gets the exact-default upgrade.
+  function upgradeCharters(db: Database.Database, now: number) {
+    const marker = 'owner-charters:change-tree-v1'
+    if (state.readOwnerState(db, marker)) return
+    db.transaction(() => {
+      if (state.readOwnerState(db, marker)) return
+      const read = db.prepare('SELECT id, loop FROM owners WHERE handle=?')
+      for (const handle of [PROMPTS_HANDLE, DISPATCH_HANDLE] as const) {
+        const row = read.get(handle) as { id: string; loop: string } | undefined
+        if (row && previous[handle].includes(row.loop)) {
+          db.prepare(seed.revise).run(handle === PROMPTS_HANDLE ? PROMPTS_LOOP : DISPATCH_LOOP, now, row.id)
+        }
+      }
+      state.writeOwnerState(db, marker, true)
+    }).immediate()
+  }
+
   function upgradeDispatchMetrics(db: Database.Database, now = Date.now()) {
+    upgradeCharters(db, now)
     // Commit each migration separately so a restart resumes at the failed step.
     for (const points of [false, true]) db.transaction(() => {
       const owner = (points ? db.prepare(seed.points).get() : db.prepare(seed.metrics).get(LEGACY_DISPATCH_LOOP)) as

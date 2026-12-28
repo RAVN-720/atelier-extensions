@@ -1,6 +1,6 @@
 # Slack
 
-Slack messages become work in Atelier: a message that mentions you, a private message, or any message people post in a channel you route opens a task in its project, or follows up the task that already has its thread. Replies are proposed through 訊息匣 (atelier-outbox) and sent only after approval. Requires Atelier API 1.30 and an administrator. The package id stays `atelier-slack-triage`, so earlier installs update in place.
+Slack messages become work in Atelier: a message that mentions you, a private message, or any message people post in a channel you route opens a task in its project, or follows up the task that already has its thread. Replies are proposed through 訊息匣 (atelier-outbox) and sent only after approval. Requires Atelier API 1.41 and an administrator. The package id stays `atelier-slack-triage`, so earlier installs update in place.
 
 Setup: 設定 → Slack → 選擇 Slack 使用者權杖, pick the vault item with the person's Slack **user** token, then enable 標註我, 私訊 and any channels.
 

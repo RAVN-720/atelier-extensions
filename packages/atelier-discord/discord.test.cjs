@@ -6,7 +6,8 @@ const { webhook, poll } = require('./discord.cjs')
 const hook = 'https://discord.com/api/webhooks/100/' + 'example'.repeat(6)
 const token = ['example','not','real'].join('.')
 const metadata = { id:'100', guild_id:'10', channel_id:'11', type:1, name:'Demo' }
-function setup(t) {
+function setup(t, notifications) {
+  const records = new Map()
   const state = { own:true, user:'20', guild:'10', origin:'p', events:[], rooms:{}, calls:[], grants:[], releases:[] }
   const commands = {}, items = { hook, bot:token, alternate:token, global:hook }
   const original = globalThis.fetch
@@ -14,12 +15,14 @@ function setup(t) {
     assert.equal(options.method, 'GET')
     assert.equal(options.redirect, 'error')
     if (url === hook) {
+      if (state.hookStatus) return new Response(null, { status: state.hookStatus })
       assert.deepEqual(options.headers,{})
       return Response.json({ ...metadata, guild_id:state.guild })
     }
     assert.equal(options.headers.Authorization, 'Bot ' + token)
     const path = new URL(url).pathname.replace('/api/v10','')
     state.calls.push(path)
+    if (state.botStatus) return new Response(null, { status: state.botStatus })
     if (path === '/users/@me') return Response.json({ bot:true, id:state.user, username:'Example' })
     if (path === '/guilds/10/channels') return Response.json(['11','12','13'].map(id => ({id,type:0,guild_id:'10',name:'Room '+id})))
     if (path === '/guilds/10/threads/active') return Response.json({threads:state.threads || []})
@@ -29,13 +32,19 @@ function setup(t) {
     return Response.json(state.rooms[room] || [])
   }
   const ws = {
+    notifications,
     fromOwnView:()=>state.own, currentTask:()=>({projectId:state.origin}), verify:()=>{},
     credentials:{
       describe:id=>items[id] && {id,name:id,projectId:id==='alternate'?'q':'p',projectName:'Demo',scope:id==='global'?'global':'project',available:true},
       read:async id=>items[id], release:id=>state.releases.push(id), withdrawShared:()=>{}
     },
-    secrets:{ read:async key=>structuredClone(key==='connections-v1'?state.saved:state.rules),
-      write:async(key,v)=>{state[key==='connections-v1'?'saved':'rules']=structuredClone(v)} },
+    secrets:{
+      read:async key=>structuredClone(records.get(key)),
+      write:async(key,v)=>{
+        records.set(key, structuredClone(v))
+        if (key==='connections-v1') state.saved=records.get(key)
+      }
+    },
     intake:{ projects:()=>[{id:'p'}], authorize:(...args)=>state.grants.push(args),
       route:async input=>{ if (state.fail) throw Error(token); state.events.push(input); return {taskId:"task"} } }
   }
@@ -49,8 +58,8 @@ function setup(t) {
   state.mount()
   return state
 }
-async function configured(t) {
-  const s=setup(t)
+async function configured(t, notifications) {
+  const s=setup(t, notifications)
   await s.call('connect',{credential:'hook'})
   await s.call('bot',{id:'10',credential:'bot'})
   await s.call('routes',{id:'10',help:'12',feedback:'13'})
@@ -160,4 +169,38 @@ test('rules persist across restarts and match the parent channel and exact sende
   s.rooms[root]=[msg(root,after)]
   await s.call('sync',{id:'10'})
   assert.equal(s.events.length,4)
+})
+
+test('only an established bot or webhook losing access posts a notice for that server', async t => {
+  const posts = []
+  const s = await configured(t, { post: item => posts.push(item) })
+  const sync = () => s.call('sync', { id: '10' })
+  s.rooms['12'] = [msg('12', id(1))]
+  await sync()
+  assert.equal(s.events.length, 1)
+  s.botStatus = 503
+  await assert.rejects(sync())
+  assert.deepEqual(posts, [])
+  s.botStatus = 401
+  await assert.rejects(sync())
+  await assert.rejects(sync())
+  s.mount()
+  await assert.rejects(sync())
+  assert.equal(posts.length, 1)
+  assert.equal(posts[0].kind, 'reconnect')
+  assert.deepEqual(posts[0].target, { kind: 'view', viewId: 'atelier-discord.settings', params: { connectionId: '10' } })
+  assert.match(posts[0].body, /Bot/)
+  s.hookStatus = 404
+  await assert.rejects(s.call('agent.announcements'))
+  await assert.rejects(s.call('agent.announcements'))
+  assert.equal(posts.length, 2)
+  assert.match(posts[1].body, /Webhook/)
+  assert.notEqual(posts[1].key, posts[0].key)
+  for (const secret of [token, hook]) assert.ok(!JSON.stringify(posts).includes(secret))
+  s.botStatus = null
+  await sync()
+  s.botStatus = 401
+  await assert.rejects(sync())
+  assert.equal(posts.length, 3)
+  assert.notEqual(posts[2].key, posts[0].key)
 })
