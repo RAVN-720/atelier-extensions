@@ -37,6 +37,8 @@ Build with `npm run build` and run `npm test` from the package directory.
 
 ## Task operations
 
-Connect the account in Settings → Slack. From the task, call `atelier-slack-triage.agent.operations` to list operations and available accounts. Submit `atelier-slack-triage.agent.request` with the account identifier, operation, a unique key for that action and the listed parameters. Review the exact request in Outbox. Approval runs it once with the connected account and returns the result to this task only. The provider's existing grants still apply. Use `atelier-slack-triage.agent.result` with the returned id for up to 24 hours. If the outcome is uncertain, check the remote state before starting another request.
+Connect the account in Settings → Slack. From the task, call `atelier-slack-triage.agent.operations` to list operations and available accounts. Submit `atelier-slack-triage.agent.request` with the account identifier, operation, a unique key for that action and the listed parameters.
+
+Read-only operations run immediately with the connected account and skip Outbox. On success, use the `result` returned with `state: "completed"`. Writes return `state: "pending"` and run once after approval in Outbox. Only the requesting task can retrieve the result. The provider's existing grants still apply. Use `atelier-slack-triage.agent.result` with the returned id for up to 24 hours. If the outcome is uncertain, check the remote state before starting another request.
 
 Inbox ignore rules apply before delivery to a task. The queue keeps only a category label for a recognized short message. A muted event advances the read position without sending a reply.

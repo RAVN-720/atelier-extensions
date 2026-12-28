@@ -11,7 +11,7 @@ node "$ATELIER_TASK_HELPER" extension atelier-slides-sync.agent.request '{"key":
 node "$ATELIER_TASK_HELPER" extension atelier-slides-sync.agent.request '{"key":"first-page","operation":"presentations.batchUpdate","path":{"presentationId":"DECK_ID"},"body":{"requests":[{"createSlide":{"slideLayoutReference":{"predefinedLayout":"TITLE"}}}]}}'
 ```
 
-The person reviews the exact request in Outbox before Google receives it, including reads. Check `atelier-slides-sync.agent.result` with the returned `id`. Use the new `presentationId` in place of `DECK_ID` for the second request. Keep the same key on retry and check Google before repeating an uncertain write. Limit large reads with `query.fields`.
+Read-only operations run immediately with the connected account and skip Outbox. On success, use the `result` returned with `state: "completed"`. Writes return `state: "pending"` and run once after approval in Outbox. Only the requesting task can retrieve the result. Check `atelier-slides-sync.agent.result` with the returned `id`. Use the new `presentationId` in place of `DECK_ID` for the second request. Keep the same key on retry and check Google before repeating an uncertain write. Limit large reads with `query.fields`.
 
 ## Accounts and comment sync
 

@@ -4,9 +4,9 @@
   "displayNames": {"zh-TW": "Linear", "en": "Linear"},
   "tags": ["linear", "issues", "tasks"],
   "category": "integration",
-  "version": "1.9.5",
+  "version": "1.9.6",
   "private": true,
-  "description": "連接 Linear，管理工單、留言、專案與團隊，並確認任務提出的操作。",
+  "description": "連接 Linear，管理工單、留言、專案與團隊，並審核任務提出的變更。",
   "main": "./index.cjs",
   "engines": {
     "node": ">=18.19.0",

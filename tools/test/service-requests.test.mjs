@@ -15,15 +15,25 @@ function fixture(t, name = 'notion-sync') {
     verify(input) { if (f.stopped || input.projectId !== 'studio') throw new Error('task not active') },
     fromOwnView: () => f.view,
     resume: (who, text) => f.resumed.push({ who, text }),
-    openStore: () => new DatabaseSync(':memory:'),
+    openStore: () => f.db = new DatabaseSync(':memory:'),
   }
   const context = { id, workspace, commands: {
     ValidationError: class extends Error {},
     register: (name, fn) => { commands[name.slice(id.length + 1)] = fn },
   } }
-  const stop = require('../../packages/' + id + '/operations.cjs').register(context, () => [
+  const connections = () => [
     { account: f.account, label: f.label, credential: f.credential, projectId: 'studio' },
-  ], async () => 'Bearer private-key')
+  ]
+  const dir = '../../packages/' + id + '/'
+  let stop
+  if (['google-calendar', 'slides-sync'].includes(name)) {
+    const grant = { provider: 'google', account: f.account, scopes: [require(dir + 'operations.cjs').scope], token: 'private-key' }
+    workspace.credentials = { describe: () => ({ available: true, projectId: 'studio' }) }
+    workspace.oauth = { connection: () => grant, accessToken: async () => grant }
+    stop = require(dir + 'google-service.cjs').googleService(context, connections).dispose
+  } else {
+    stop = require(dir + 'operations.cjs').register(context, connections, async () => 'Bearer private-key')
+  }
   f.call = (name, input) => commands[name](input)
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     f.calls.push({ url: String(url), ...init })
@@ -136,4 +146,51 @@ for (const [name, operation, path, url] of [
   assert.equal(f.calls[0].url, url)
   assert.equal(f.calls[0].method, 'POST')
   if (name === 'linear-tools') assert.match(f.calls[0].body, /issueCreate/)
+})
+
+for (const name of ['asana-sync', 'github-pr', 'slack-triage', 'linear-tools', 'notion-sync', 'google-calendar', 'slides-sync']) {
+  test(name + ' runs only known reads immediately and never queues them', async t => {
+    const f = fixture(t, name)
+    const { operations } = await f.call('agent.operations')
+    const queries = ['viewer', 'teams', 'users', 'states', 'labels', 'cycles', 'issues.get', 'issues.list',
+      'projects.get', 'projects.list', 'search', 'dataSources.query', 'freebusy.query']
+    let reads = 0, writes = 0
+    for (const { operation, method, path, body } of operations) {
+      const input = { operation, key: operation, path: Object.fromEntries(path.map(key => [key, 'sample'])), ...(body && { body: {} }) }
+      const read = method === 'GET' || (method === 'POST' && queries.includes(operation))
+      f.view = false
+      const response = await f.call('agent.request', input)
+      f.view = true
+      if (read) {
+        reads++
+        assert.equal(response.state, 'completed', operation)
+        assert.equal(response.result.data.id, 'new')
+        assert.deepEqual(await f.call('agent.request', input), response)
+        assert.deepEqual(await f.call('requests'), [])
+      } else {
+        writes++
+        assert.equal(response.state, 'pending', operation)
+        await f.call('review', { id: response.id, approve: false })
+      }
+      assert.equal(f.calls.length, reads)
+      assert.equal(f.resumed.length, writes)
+    }
+    assert.ok(reads && writes)
+  })
+}
+
+for (const revoked of [false, true]) test('pre-upgrade Slack reads are claimed once, respecting revocation ' + revoked, async t => {
+  const f = fixture(t, 'slack-triage')
+  const request = { operation: 'conversations.replies', path: {}, query: { channel: 'C1', ts: '123.456' } }
+  const { id } = await f.call('agent.request', { ...request, key: 'thread' })
+  f.db.prepare("UPDATE service_requests SET state='pending', payload=?, result=NULL WHERE id=?").run(JSON.stringify(request), id)
+  f.calls.length = 0
+  const write = await f.call('agent.request', { operation: 'chat.postMessage', key: 'post', body: {} })
+  if (revoked) f.credential = 'changed'
+  f.view = true
+  for (const rows of await Promise.all([f.call('requests'), f.call('requests')])) assert.deepEqual(rows.map(r => r.id), [write.id])
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(f.resumed.length, 1)
+  assert.equal(f.calls.length, revoked ? 0 : 1)
+  assert.equal((await f.call('agent.result', { id })).state, revoked ? 'refused' : 'completed')
 })
