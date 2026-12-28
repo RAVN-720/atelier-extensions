@@ -855,6 +855,8 @@ function createEfficiencyMetrics(host, modules) {
 
 // src/work-plan.json
 var work_plan_default = { pageSize: 2048, rules: { backfillMs: 24192e5, batch: 3, maxAttempts: 5, backoffMs: 6e5, timeoutMs: 18e4, checksPerDay: 2, checkEveryMs: 864e5, driftWindowMs: 2592e6, failedRetryMs: 864e5, mainlineEveryMs: 216e5, mainlineWindowMs: 24192e5, mainlineBatch: 10 }, scale: [1, 2, 3, 5, 8, 13, 21, 34], limits: [300, 200, 1500, 8, 6, 10], stageTags: ["deployed", "deployed_needs_uat", "merged_no_deployment", "merged_no_deployment_needs_uat", "merged", "merged_needs_uat"], sql: {
+  adopt: "UPDATE work_points_v2 SET version=? WHERE instr(version, ?) = 1",
+  adoptChecks: "UPDATE work_points_v2_checks SET version=? WHERE instr(version, ?) = 1",
   attribution: "SELECT task_id AS id, state, points, evidence_key AS key, judged_key AS judgedKey, live_at AS liveAt, commits, covered_by AS coveredBy,\n    credited_points AS credited FROM work_points_v2 ORDER BY task_id",
   batch: "SELECT w.task_id AS taskId, w.attempts, w.evidence_key AS key FROM work_points_v2 w\n    WHERE w.state IN ('pending', 'failed') AND (w.next_assess_at IS NULL OR w.next_assess_at <= ?)\n      AND NOT EXISTS (SELECT 1 FROM work_points_v2 c WHERE c.parent_task_id = w.task_id AND c.state = 'pending')\n    ORDER BY w.state = 'failed', w.live_at DESC LIMIT ?",
   changed: "SELECT value FROM efficiency_meta WHERE key='work_points_v2_changed_at'",
@@ -943,7 +945,8 @@ function createWorkPointsV2(host, modules, env) {
     const value = env.profile().workPointAnchors;
     return value && typeof value.version === "string" && value.version && Array.isArray(value.anchors) && value.anchors.length && value.anchors.every(isAnchor) ? { version: value.version, anchors: value.anchors } : DEFAULT_WORK_POINT_ANCHORS;
   }
-  const workPointsVersion = () => `v2/${workPointAnchors().version}/${host.policyIdentity}`;
+  const RUBRIC = "v2";
+  const workPointsVersion = () => `${RUBRIC}/${workPointAnchors().version}`;
   const workPointsPrompt = () => `Judge how much work a delivered task actually took, from its evidence, on the Fibonacci scale ${FIBONACCI.join(", ")}. Compare with these anchors, real delivered tasks:
 ${workPointAnchors().anchors.map((a) => `- ${a.points}: "${a.title}": ${a.evidence}`).join("\n")}
 Size is scope and risk, not line count: how many layers or systems the change cuts across, whether it adds a capability other work builds on, and how hard it was to get right and verify. Use the diff to see that scope; its line count is secondary, and tests, generated fixtures, snapshots and lockfiles add little. Design reviews, rework rounds and long stage write-ups do not make the work bigger. Judge what was delivered, not what was asked or how long it took. Judge the whole delivery, including the work of any child tasks it carries: their own points are subtracted afterwards, so do not shrink the size for them. Return exactly one JSON object: {"points":5,"anchor":8,"reason":"one short sentence"} where anchor is the nearest anchor's points.`;
@@ -1087,7 +1090,11 @@ Size is scope and risk, not line count: how many layers or systems the change cu
     const upsert = db.prepare(sql.upsert);
     db.transaction(() => {
       const deleted = db.prepare(sql.exclude).run(now).changes;
-      let changed = deleted > 0;
+      const version = workPointsVersion();
+      const adopted = db.prepare(sql.adopt).run(version, `${version}/`).changes;
+      db.prepare(sql.adoptChecks).run(version, `${version}/`);
+      if (adopted) db.prepare(sql.markChanged).run(String(now));
+      let changed = deleted > 0 || adopted > 0;
       for (const rows of ledgerPages(db, first, later, "cursor", [horizon], work_plan_default.pageSize)) {
         changed = true;
         for (const { id, origin } of rows) {
@@ -1102,7 +1109,7 @@ Size is scope and risk, not line count: how many layers or systems the change cu
           )];
           upsert.run({
             id: task.id,
-            version: workPointsVersion(),
+            version,
             state,
             estimate: JSON.stringify({ v1Points: task.v1, complexity: task.complexity }),
             liveKind: live?.kind ?? null,
