@@ -178,7 +178,7 @@ test('requests keep their distance and wait as long as Notion asks', async () =>
 })
 
 /** The package with fake vault items: token `sample` is one person, `other` another. */
-function installed(t, w) {
+function installed(t, w, db = new DatabaseSync(':memory:'), before, notifications) {
   const people = { sample: ME, other: OTHER }
   t.mock.method(globalThis, 'fetch', async (address, init) => {
     const token = init.headers.Authorization.slice(7)
@@ -199,16 +199,17 @@ function installed(t, w) {
     c: { id: 'c', name: 'C_TOKEN', scope: 'global', projectId: null, projectName: null, value: 'sample' },
     bad: { id: 'bad', name: 'BAD_TOKEN', scope: 'global', projectId: null, projectName: null, value: 'expired' },
   }
-  const db = new DatabaseSync(':memory:')
   p.db = db
+  if (before) Object.assign(p, { secrets: before.secrets, grants: before.grants, routed: before.routed })
   activate({
-    id: 'sync',
+    id: 'atelier-notion-sync',
     onDispose: (fn) => (p.dispose = fn),
     commands: { register: (name, fn) => (p.commands[name.split('.')[1]] = fn), ValidationError: Error },
     workspace: {
+      notifications,
       fromOwnView: () => p.view,
       openStore: () => db,
-      secrets: { read: async k => p.secrets[k] ?? null, write: async (k, v) => { p.secrets[k] = v } },
+      secrets: { read: async k => p.secrets[k] ?? null, write: async (k, v) => { p.secrets[k] = v }, remove: k => delete p.secrets[k] },
       credentials: {
         describe: (k) => {
           if (!p.items[k]) return null
@@ -241,6 +242,47 @@ function installed(t, w) {
   }
   return p
 }
+
+test('a lost Notion sign-in opens its connection once, excluding history, comments and denied pages', async t => {
+  const w = world(t), posts = []
+  w.add(1)
+  w.say(id(1), id(1), 1, 1, 1)
+  const p = installed(t, w, undefined, undefined, { post: input => posts.push(input) })
+  await p.commands.connect({ credential: 'a' })
+  const [{ id: key }] = await p.list()
+  const sync = async () => { await p.commands.sync({ id: key }); await p.idle() }
+  p.secrets = {} // Existing account, before notices were supported.
+  p.items.a.value = 'expired'
+  await p.commands.configure({ id: key, projectId: 'one', enabled: true })
+  await p.idle()
+  await sync()
+  p.items.a.value = 'sample'
+  await sync()
+  assert.equal(p.routed.length, 1)
+  w.fail.search = [403, 'restricted_resource']
+  await sync()
+  assert.deepEqual(posts, [])
+  delete w.fail.search
+  p.items.a.value = 'expired'
+  await sync()
+  await sync()
+  assert.equal(posts.length, 1)
+  assert.equal(posts[0].kind, 'reconnect')
+  assert.equal(posts[0].memberId, 'member_admin')
+  assert.deepEqual(posts[0].target, {
+    kind: 'view', viewId: 'atelier-notion-sync.settings', params: { connectionId: key }
+  })
+  const [destination] = require('./package.json').contributes.views
+  assert.equal(destination.id, posts[0].target.viewId)
+  assert.equal(destination.slot, 'settings.page')
+  assert.doesNotMatch(JSON.stringify(posts), /private words|A_TOKEN|expired/)
+  await p.commands.connect({ id: key, credential: 'c' })
+  await p.idle()
+  delete p.items.c
+  await sync()
+  assert.equal(posts.length, 2)
+  assert.notEqual(posts[0].key, posts[1].key)
+})
 
 test('settings: each connection has its own vault item, account and destination project', async (t) => {
   const w = world(t)
@@ -450,4 +492,40 @@ test('auto-skip resolves the exact inbound author and page, consumes skipped com
   await p.idle()
   assert.equal(p.routed.length, 4)
   assert.equal(p.routed.at(-1).at, Date.parse(iso(5)))
+})
+
+test('a host restart keeps the last status and does not read the pages again until the round is due', async t => {
+  const w = world(t)
+  w.add(1)
+  w.say(id(1), id(1), 1, 1, 1)
+  const p = installed(t, w)
+  await p.commands.connect({ credential: 'a' })
+  const [{ id: key }] = await p.list()
+  await p.commands.configure({ id: key, projectId: 'one', workflowId: 'flow', enabled: true })
+  await p.idle()
+  const [{ rules: [{ status }] }] = await p.list()
+  assert.ok(status.at)
+
+  // The store outlives the process; the package closes its own handle on dispose.
+  const copy = () => {
+    const db = new DatabaseSync(':memory:')
+    for (const { name, sql } of p.db.prepare("SELECT name, sql FROM sqlite_master WHERE type='table'").all()) {
+      db.exec(sql)
+      for (const row of p.db.prepare(`SELECT * FROM "${name}"`).all()) {
+        db.prepare(`INSERT INTO "${name}" VALUES(${Object.keys(row).map(() => '?')})`).run(...Object.values(row))
+      }
+    }
+    return db
+  }
+  const soon = installed(t, w, copy(), p)
+  assert.equal((await soon.list())[0].busy, false)
+  assert.deepEqual((await soon.list())[0].rules[0].status, status)
+
+  const db = copy(), row = JSON.parse(db.prepare('SELECT data FROM connections').get().data)
+  for (const last of Object.values(row.last)) last.at -= 15 * 60_000
+  db.prepare('UPDATE connections SET data=?').run(JSON.stringify(row))
+  const later = installed(t, w, db, p)
+  assert.equal((await later.list())[0].busy, true)
+  await later.idle()
+  assert.ok((await later.list())[0].rules[0].status.at >= status.at)
 })

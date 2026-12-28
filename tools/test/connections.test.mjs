@@ -10,11 +10,12 @@ const root = resolve(import.meta.dirname, '../..')
 const harness = `
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ConnectionDetail, ConnectionList, RemoveConnection, useConnectionNav } from './view-ui/Connections'
+import { ConnectionDetail, ConnectionList, RemoveConnection } from './view-ui/Connections'
+import { useInboxConnectionNav } from './view-ui/useInboxConnectionNav'
 
 function App() {
   const [ids, setIds] = useState(globalThis.initial)
-  const nav = useConnectionNav(ids)
+  const nav = useInboxConnectionNav(ids)
   globalThis.page = { setIds, nav }
   if (nav.selected)
     return (
@@ -175,4 +176,22 @@ test('a host title avoids double headings and locale changes retain the account 
   assert.equal($('input').value, 'Edited')
   assert.ok(button('移除連線'))
   assert.match(w.document.getElementById(button('移除連線').getAttribute('aria-describedby')).textContent, /無法復原/)
+})
+
+test('an inbox link waits for its account without reopening it on refresh or overriding a manual choice', async t => {
+  const { w, heading, act, rows, button } = await mount(t, ['a'])
+  const link = connectionId => w.update({ params: { connectionId } })
+  await act(() => link('b'))
+  assert.equal(heading(), 'Sample sync')
+  await act(() => w.page.setIds(['a', 'b']))
+  assert.equal(heading(), 'Account b')
+  await act(() => button('連線帳號').click())
+  await act(() => link('b'))
+  assert.equal(heading(), 'Sample sync')
+  await act(() => link('c'))
+  await act(() => rows()[0].click())
+  await act(() => w.page.setIds(['a', 'b', 'c']))
+  assert.equal(heading(), 'Account a')
+  await act(() => link('b'))
+  assert.equal(heading(), 'Account b')
 })

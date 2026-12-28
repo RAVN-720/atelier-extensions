@@ -29,7 +29,7 @@ test('account and sync settings keep an edited project during refresh and langua
   ]
   const saves = []
   const listeners = new Set()
-  const state = (active, locale) => listeners.forEach((listener) => listener({ active, locale, params: {} }))
+  const state = (active, locale, params = {}) => listeners.forEach((listener) => listener({ active, locale, params }))
   w.atelierView = {
     onState(cb) {
       listeners.add(cb)
@@ -55,6 +55,10 @@ test('account and sync settings keep an edited project during refresh and langua
   const row = await waitFor(() => all('[data-part=connection-row]')[0])
   assert.ok(button('Select a Notion token'))
   row.click()
+  ;(await waitFor(() => all('[data-part=connection-back]')[0])).click()
+  await waitFor(() => all('[data-part=connection-row]')[0])
+  state(true, 'en', { connectionId: account.id })
+  await waitFor(() => all('[data-part=account-identity] h1')[0]?.textContent === 'Mei · Studio')
   const rule = await waitFor(() => all('[data-part=comment-rules] button')[0])
   assert.ok(button('Add sync rule'))
   assert.match(rule.textContent, /Harbor/)

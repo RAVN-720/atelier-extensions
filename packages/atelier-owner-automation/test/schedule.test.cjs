@@ -59,3 +59,44 @@ test('a pending wake keeps only the run identity and settles its original receip
   await new Promise(setImmediate)
   assert.deepEqual(settled, [['a', 'run']])
 })
+
+test('only exact built-in loops upgrade, even after the metric migrations have finished', () => {
+  const previous = require('../src/previous-charters.json')
+  let api
+  activate({ features: { register: (_, value) => { api = value } } })
+  const rule = 'Before changing a workflow, prompt, rule or owner, read `changeRecord.tree {}` for prior outcomes and lessons. Use `{id}` for sources.'
+  const { DatabaseSync } = require('node:sqlite')
+  for (const custom of [false, true]) {
+    const db = new DatabaseSync(':memory:')
+    try {
+      db.exec(`CREATE TABLE owners(id TEXT PRIMARY KEY, handle TEXT, loop TEXT, updated_at INTEGER);
+        CREATE TABLE efficiency_meta(key TEXT PRIMARY KEY, value TEXT);
+        INSERT INTO efficiency_meta VALUES ('dispatch_metrics_v2','1'),('dispatch_metrics_points_v2','1')`)
+      db.transaction = fn => Object.assign(fn, { immediate: fn })
+      const markers = new Map()
+      const service = api.createService({
+        policy: new Proxy({}, { get: () => ({}) }), atelier: {}, monitors: {},
+        loop: {
+          readOwnerState: (_, key) => markers.get(key),
+          writeOwnerState: (_, key, value) => markers.set(key, value)
+        }
+      })
+      const old = handle => previous[handle][0] + (custom ? ' ' : '')
+      for (const handle of ['dispatch', 'prompts']) db.prepare('INSERT INTO owners VALUES (?,?,?,0)').run(handle, handle, old(handle))
+      service.upgradeDispatchMetrics(db, 100)
+      service.upgradeDispatchMetrics(db, 200)
+      for (const { handle, loop, updated_at } of db.prepare('SELECT * FROM owners').all()) {
+        const current = service[handle.toUpperCase() + '_LOOP']
+        assert.ok(current.includes(rule))
+        assert.equal(loop, custom ? old(handle) : current)
+        assert.equal(updated_at, custom ? 0 : 100)
+      }
+      const context = handle => service.ownerLoopContext({ prepare: () => ({ get: () => ({
+        id: 'one', name: 'Example', handle, scope: 'loop', loop: 'My own loop', persona: 'Brief'
+      }) }) }, 'dialogue')
+      assert.ok(context('coo').includes(rule))
+      assert.ok(context('coo').includes('loop: My own loop'))
+      assert.ok(!context('shop').includes(rule))
+    } finally { db.close() }
+  }
+})

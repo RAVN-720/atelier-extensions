@@ -1,6 +1,6 @@
 {
   "id": "atelier-asana-sync",
-  "version": "2.6.8",
+  "version": "2.7.1",
   "engine": { "api": 2 },
   "name": {"zh-TW": "Asana", "en": "Asana"},
   "tags": ["asana", "tasks", "sync"],
@@ -12,6 +12,7 @@
   "permissions": ["network", "files:extension-data", "procedures", "hooks:handlers", "hooks:start"],
   "server": { "api": 1, "main": "index.cjs" },
   "contributes": {
+    "notifications": [{ "id": "reconnect", "title": "需要重新登入", "titles": { "zh-TW": "需要重新登入", "en": "Sign in again" } }],
     "views": [
       {
         "id": "atelier-asana-sync.settings",

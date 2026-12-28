@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.7.1
+
+- A working account that loses authorization gets one inbox notice with a link to reconnect it (Atelier API 1.41). Comments that tag you still go through their tasks.
+
+## 2.6.9
+
+- Check Asana every 15 minutes, counted from the last stored round, so a host restart neither repeats a round nor postpones the next one.
+
 ## 2.6.8
 
 - Skip future Asana mentions from one sender, on one task, or from that sender on that task. Assignment imports and writeback stay independent.

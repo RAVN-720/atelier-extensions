@@ -3,7 +3,8 @@ import viewCatalog from '../messages.compiled.json'
 import { compiledMessages, useLocale as useUiLocale } from '../../../view-ui/catalog'
 const { t: uiText, msg } = compiledMessages(viewCatalog)
 import { Button, Input } from '../../../view-ui/Controls'
-import { ConnectionList, ConnectionDetail, useConnectionNav } from '../../../view-ui/Connections'
+import { ConnectionList, ConnectionDetail } from '../../../view-ui/Connections'
+import { useInboxConnectionNav } from '../../../view-ui/useInboxConnectionNav'
 import { SettingRow } from '../../../view-ui/Layout'
 import { SettingsSection } from '../../../view-ui/Settings'
 import { CredentialButton, credentialLabel } from '../../../view-ui/CredentialButton'
@@ -28,7 +29,7 @@ export function ConnectionPanel({ sync, alerts, children, detail }: { detail: (a
   const data = sync.data!
   const { app, accounts } = data
   const vault = Boolean(data.supported.vault)
-  const nav = useConnectionNav(accounts.map(account => account.id))
+  const nav = useInboxConnectionNav(accounts.map(account => account.id), sync.view)
   const account = accounts.find(account => account.id === nav.selected)
   const [editingApp, setEditingApp] = useState(false)
   const [pickError, setPickError] = useState<string | null>(null)

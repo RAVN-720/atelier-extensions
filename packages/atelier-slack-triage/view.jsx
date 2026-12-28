@@ -7,7 +7,8 @@ import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ChevronRight } from 'lucide-react'
 import { Button, Input, Pressable } from '../../view-ui/Controls'
-import { ConnectionDetail, ConnectionList, RemoveConnection, syncTime, useConnectionNav } from '../../view-ui/Connections'
+import { ConnectionDetail, ConnectionList, RemoveConnection, syncTime } from '../../view-ui/Connections'
+import { useInboxConnectionNav } from '../../view-ui/useInboxConnectionNav'
 import { CredentialButton, credentialLabel } from '../../view-ui/CredentialButton'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
 import { SelectField } from '../../view-ui/SelectField'
@@ -342,7 +343,7 @@ function App() {
   const [data, load] = useConnectionRead(() => call('list', {}))
   const [notice, report] = useState('')
   const [busy, lock] = useState(false)
-  const nav = useConnectionNav(data ? data.connections.map((c) => c.id) : [])
+  const nav = useInboxConnectionNav(data ? data.connections.map((c) => c.id) : [])
   const writing = useRef(false)
   async function run(method, input, after) {
     if (writing.current) return

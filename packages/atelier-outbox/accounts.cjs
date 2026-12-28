@@ -8,7 +8,7 @@ const fingerprint = parts => createHash('sha256').update(JSON.stringify(parts)).
  * its value. A token saved before 2.10 stays in use under the same name until the person picks an item for it.
  * An account connected through Atelier (`oauth`, API 1.34) keeps its grant too; its short-lived token comes from the host.
  */
-function createAccounts({ db, secrets, credentials, oauth }) {
+function createAccounts({ db, secrets, credentials, oauth, notices }) {
   db.exec('CREATE TABLE IF NOT EXISTS outbox_accounts (name TEXT PRIMARY KEY, data TEXT NOT NULL)')
   const find = name => JSON.parse(db.prepare('SELECT data FROM outbox_accounts WHERE name=?').get(name)?.data ?? 'null')
   const all = () => db.prepare('SELECT data FROM outbox_accounts ORDER BY rowid').all().map(row => JSON.parse(row.data))
@@ -32,8 +32,11 @@ function createAccounts({ db, secrets, credentials, oauth }) {
   }
   /** The newest token of a connection. `rejected` is one GitHub just refused: a refresh ends the old token for everyone. */
   const accessToken = async (credential, rejected) => (await oauth.accessToken(credential, rejected ? { fresh: true, rejected } : undefined)).token
+  // One broker grant can send for several projects. Route to its settings
+  // without putting the grant or a token into a device notification.
+  const connectionId = account => account.oauth ? fingerprint([account.oauth,account.credential]) : undefined
   return {
-    all, known, link,
+    all, known, link, connectionId,
     /** Gives back an item that no account took, except one another package shared: the person did not pick it here. */
     discard(credential) {
       release({ credential })
@@ -51,7 +54,18 @@ function createAccounts({ db, secrets, credentials, oauth }) {
       const account = find(name)
       if (!account) return secrets.read(name)
       if (account.oauth) {
-        const token = await accessToken(account.credential, rejected)
+        let token
+        try {
+          token = await accessToken(account.credential, rejected)
+        } catch (error) {
+          if (error?.code === 'oauth_reauth') {
+            await notices?.failed(connectionId(account), 'account', {
+              title:'GitHub 需要重新登入', body:'請重新連接 GitHub 帳號，才能繼續直接送出訊息。'
+            })
+          }
+          throw error
+        }
+        await notices?.healthy(connectionId(account))
         return { ...account, token, id: fingerprint([account.id, account.credential, account.oauth, account.userId]) }
       }
       const token = await value(account.credential)
@@ -63,6 +77,7 @@ function createAccounts({ db, secrets, credentials, oauth }) {
         .run(name, JSON.stringify({ ...account, id: randomUUID() }))
       secrets.remove(name)
       release(previous)
+      if (account.oauth) void notices?.healthy(connectionId(account))
     },
     remove(name) {
       const previous = find(name)

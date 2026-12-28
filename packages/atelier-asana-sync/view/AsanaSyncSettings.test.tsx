@@ -56,12 +56,20 @@ function host(initial: SyncView, handlers: Record<string, Handler> = {}) {
   return { call, current: () => state }
 }
 
-function mount(call: ViewBridge['call']) {
+function mount(call: ViewBridge['call'], params: Record<string, string> = {}) {
   const openExternal = vi.fn()
-  const bridge: ViewBridge = { call, openExternal, emit: vi.fn(), onState(listener) { listener({ active: true, params: {}, revision: 1 }); return () => {} } }
+  const bridge: ViewBridge = { call, openExternal, emit: vi.fn(), onState(listener) { listener({ active: true, params, revision: 1 }); return () => {} } }
   render(<AsanaSyncSettings view={bridge}/>)
   return { openExternal }
 }
+
+it('opens only the account from the reconnect notice', async () => {
+  const target = { ...account, id: 'acct-2', name: 'Mina', email: 'mina@example.org', needsReconnect: true }
+  const { call } = host(view({ accounts: [account, target] }))
+  mount(call, { connectionId: target.id })
+  fireEvent.click(await screen.findByRole('button', { name: '重新連接' }))
+  await waitFor(() => expect(call).toHaveBeenCalledWith('atelier-asana-sync.startConnect', { accountId: target.id }, expect.any(String)))
+})
 
 async function openAccount(index = 0) {
   await waitFor(() => expect(document.querySelectorAll('[data-part=connection-row]').length).toBeGreaterThan(index))

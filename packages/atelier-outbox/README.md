@@ -8,6 +8,8 @@ GitHub accepts pull request URLs and review comment links ending in `#discussion
 
 Enable the package and open 訊息匣 in the workspace activity bar or the mobile extension settings. The queue is for administrators. Approval belongs to that revision only. Cancel a scheduled item before editing.
 
+On a pending Outbox proposal, choose 交代原任務 to add an instruction of up to 4,000 characters. Only the task that wrote the draft receives it, after approval and verified delivery. Clear the reply and choose 核准並交給任務 to give the instruction without posting. Any existing actions still require their own receipts. Skipping or canceling the schedule withholds the instruction. If a handoff is uncertain, check the original task before choosing 重新交辦 in 已完成. Retrying the handoff does not resend the reply.
+
 In an active project task chat or workflow stage, run the workspace helper:
 
 ```
@@ -28,6 +30,16 @@ For direct delivery specify mode "direct" with service "GitHub" or "Asana" and a
 A running coordinator checks due work every five seconds. Since 2.22.1 the queue records a claim immediately before a direct write. A restart can resume an unclaimed handoff once within the original ten-minute window. The previous callback and agent token expire before the new handoff. An interrupted agent wake can also use that single retry after 30 seconds. Claims never grant a replay. Acknowledged Slack DMs, GitHub and Asana comments retain their provider reference across restarts. Failed verification allows two further read-only checks with the original connection. Missing proof after a possible write requires manual review. Older attempts are never replayed.
 
 A late start over ten minutes or an unverified attempt after one hour goes to 需處理. Investigate the original destination before any manual resend. Disabling the extension stops new dispatches. It cannot recall an operation already handed off.
+
+## Inbox notices (API 1.41)
+
+The primary workspace administrator can pause each kind separately. Outbox posts `approval` when it commits a new local proposal that waits for review, a new Slack message advances that proposal, or the agent returns a requested rewrite. Its link selects the exact draft. Refreshing an existing proposal, editing, scheduling, automatic approval and delivery checks remain silent. Live Slack and GitHub conversation history stays in the page.
+
+When the host rate-limits a draft notice, Outbox saves its ID, revision and retry time in the same private record as service review history. The existing delivery check retries after a minute, including after a restart. It reads the draft again to verify it still needs review and drops replaced or handled revisions. The record contains no draft text, credentials or request contents.
+
+Core owns approval forms for task drafts and calendar invites, including invites forwarded by `agent.propose`. The Outbox page only displays them. Core also owns attention for tasks handling synced messages. The badge and page already read pending service operations. The first read establishes a baseline. Later reads post `operation` for each new write awaiting review and link to that provider’s exact request. Read-only operations run immediately and stay quiet.
+
+An existing GitHub connection that previously worked and now explicitly requires sign-in produces `reconnect` once per interruption. Its link opens the matching direct delivery account. Temporary failures and missing scopes do not indicate an expired sign-in.
 
 ## Connections (API 1.29)
 

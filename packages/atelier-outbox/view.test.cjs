@@ -224,9 +224,9 @@ test('sending during a pending save uses the revision returned for the last edit
   assert.deepEqual(decided,[{action:'send',items:[{id:'1',revision:2}]}])
 })
 
-test('a batch never approves a replacement message that arrived during review',async t=>{
+for (const field of ['body','request']) test('a batch never approves a replacement '+field+' that arrived during review',async t=>{
   const item={projectId:'p',project:'Sample',taskId:'t',task:'Docs',id:'1',revision:1,service:'Asana',recipient:'Example',
-    target:'https://app.asana.com/0/1/2',title:'Reply',body:'Reviewed draft',attachments:[],mode:'direct',state:'pending',createdAt:1}
+    target:'https://app.asana.com/0/1/2',title:'Reply',body:'Reviewed draft',request:'Reviewed instruction',attachments:[],mode:'direct',state:'pending',createdAt:1}
   const decided=[]
   let notify
   const {$,button}=mount(t,{
@@ -241,10 +241,11 @@ test('a batch never approves a replacement message that arrived during review',a
   ;(await waitFor(()=>button('立即送出'))).click()
   const dialog=await waitFor(()=>$('dialog'))
   assert.match(dialog.textContent,/Reviewed draft/)
-  item.body='Replacement draft'
+  assert.match(dialog.textContent,/Reviewed instruction/)
+  item[field]='Replacement draft'
   item.revision++
   notify({active:true,revision:2})
-  await waitFor(()=>$('.thread textarea.body').value===item.body)
+  await waitFor(()=>$(field==='body'?'.thread textarea.body':'[data-part=request] textarea').value===item[field])
   assert.doesNotMatch(dialog.textContent,/Replacement draft/)
   $('dialog footer .primary').click()
   await waitFor(()=>$('dialog [role=alert]')||decided.length)
@@ -1199,11 +1200,11 @@ test('phone restores only confirmed previews and reconciles them in place before
     async setDrafts(change) { Object.assign(store,change) }
   }
   const item = {projectId:'sample',project:'Sample',id:'a',task:'Review',taskId:'a',revision:1,service:'Desk',
-    recipient:'Desk',target:'Case A',title:'Saved row',body:'Hello',attachments:[],mode:'agent',state:'pending',createdAt:1}
+    recipient:'Desk',target:'Case A',title:'Saved row',body:'Hello',request:'private instruction',attachments:[],mode:'agent',state:'pending',createdAt:1}
   const first = mount(t,{...storage,async call(){return {items:[item],requests:{items:[{packageId:'test',id:'r',project:'Sample',
     task:'Check',request:{operation:'Check',payload:'must not persist'}}],failed:[]}}}})
   await waitFor(()=>Object.keys(store).length)
-  assert.doesNotMatch(JSON.stringify(store),/must not persist/)
+  assert.doesNotMatch(JSON.stringify(store),/must not persist|private instruction/)
   first.w.close()
   let resolve
   const {w,$} = mount(t,{...storage,call(){return new Promise(done=>{resolve=done})}})
@@ -1333,6 +1334,28 @@ test('GitHub originals are separate from notes and drafts, with matched receipts
   assert.equal($('.draft textarea.body').value,draft.body)
 })
 
+test('a matched GitHub reply with an instruction shows the reply once and keeps the instruction retry',async t=>{
+  const target='https://github.com/example/notes/pull/9'
+  const draft={...dmItem(),id:'next',service:'GitHub',target,recipient:'Reviewer',body:'Proposed reply'}
+  const sent={...draft,id:'first',state:'sent',receipt:target+'#issuecomment-1',body:'Old wording',
+    request:'Check source',requestState:'failed',requestReason:'Offline'}
+  const messages=[{id:'issuecomment-1',url:target+'#issuecomment-1',user:'Writer',text:'Published reply',ts:'1766200300.000000',mine:true,edited:true}]
+  const calls=[]
+  const {$,all}=mount(t,{async call(path,input){
+    if(path==='atelier-outbox.list')return structuredClone({items:[sent,draft],timeZone:'UTC'})
+    if(path==='atelier-outbox.conversation')return {kind:'github',messages}
+    if(path==='atelier-outbox.retryRequest'){calls.push(input.id);Object.assign(sent,{requestState:'pending',requestReason:''});return sent}
+    assert.fail(path)
+  }})
+  await waitFor(()=>all('.conversation .msg').length===1&&$('.deliveries [data-part=retry-request]'))
+  assert.equal($('.conversation .msg p').textContent,'Published reply')
+  assert.doesNotMatch($('.deliveries').textContent,/Old wording|已送出並核對|Sent and verified/)
+  assert.equal($('.deliveries [data-part=request] p').textContent,'Check source')
+  $('.deliveries [data-part=retry-request]').click()
+  await waitFor(()=>!$('[data-part=retry-request]'))
+  assert.deepEqual(calls,['first'])
+})
+
 test('Slack keeps every earlier reply visible even before the most recent outgoing message',async t=>{
   const messages=Array.from({length:18},(_,i)=>({...talk.messages[0],ts:'1766300400.'+String(100000+i),text:'Post '+i,mine:i===14}))
   const {all}=mount(t,{async call(path){
@@ -1382,9 +1405,9 @@ test('a phone keeps the same thread through a new question, a delayed original a
   assert.equal($('.thread .agent-notes'),null)
   assert.equal($('.thread .open-thread').href,link(next))
   phase=2;refresh(state(2))
-  await waitFor(()=>$('.thread > .draft .phone-preview')?.textContent.trim()==='New answer')
+  await waitFor(()=>$('.thread > .draft .phone-preview')?.textContent.trim()==='New answer'&&$('.thread .agent-notes')&&$('.thread-row .count'))
   assert.equal($('.thread'),detail)
-  assert.equal($('.thread-row .count').textContent,'1')
+  assert.equal((await waitFor(()=>$('.thread-row .count'))).textContent,'1')
   assert.equal($('.thread h2').textContent,'New topic')
   assert.match($('.thread .agent-notes').textContent,/New research/)
   assert.doesNotMatch($('.thread .agent-notes').textContent,/Old research/)
@@ -1394,4 +1417,146 @@ test('a phone keeps the same thread through a new question, a delayed original a
   assert.equal($('.conversation [data-target] p').textContent,message.text)
   assert.equal($('.timeline blockquote'),null)
   assert.equal(all('.thread-row').length,1)
+})
+
+test('switching threads before blur saves the instruction on its original draft',async t=>{
+  const items=[0,1].map(i=>({id:String(i),projectId:'p',taskId:'t',task:'Docs',project:'Example',
+    revision:1,service:'Desk',recipient:'Desk',target:'Case '+i,title:'Reply '+i,body:'Text '+i,
+    attachments:[],mode:'agent',state:'pending',createdAt:100-i}))
+  const {$,all,type}=mount(t,{
+    async call(path,input){
+      if(path==='atelier-outbox.list')return {items:structuredClone(items)}
+      if(path==='atelier-outbox.save'){
+        const row=items[input.id]
+        return {...Object.assign(row,{request:input.request,revision:row.revision+1})}
+      }
+      assert.fail(path)
+    }
+  })
+  ;(await waitFor(()=>$('[data-part=add-request]'))).click()
+  type(await waitFor(()=>$('[data-part=request] textarea')),'Review the copy')
+  all('.thread-row button[aria-current]').at(-1).click()
+  await waitFor(()=>$('.thread textarea.body')?.value==='Text 1')
+  await waitFor(()=>items[0].request==='Review the copy')
+  assert.equal(items[1].request,undefined)
+  assert.ok($('[data-part=add-request]'))
+})
+
+for (const locale of ['zh-TW','en']) test('a reviewer can add, retry, remove and approve instructions without a reply in '+locale,async t=>{
+  const row={projectId:'p',project:'Sample',taskId:'t',task:'Docs',id:'1',revision:1,service:'Desk',recipient:'Example',
+    target:'Case 1',title:'Reply',body:'',attachments:[],mode:'agent',state:'pending',createdAt:1}
+  const saves=[],decisions=[]
+  const {$,w,type}=mount(t,{
+    onState(cb){cb({active:true,locale});return ()=>{}},
+    async call(path,input){
+      if(path==='atelier-outbox.list')return structuredClone({items:[row]})
+      if(path==='atelier-outbox.save'){
+        saves.push(input)
+        if(saves.length===1)throw Error('Offline')
+        Object.assign(row,{request:input.request,revision:row.revision+1})
+        return {...row}
+      }
+      if(path==='atelier-outbox.decide'){decisions.push(input);return {items:[]}}
+      assert.fail(path)
+    }
+  })
+  const send=()=>$('.split-send button')
+  const add=()=> $('[data-part=add-request]')
+  const field=()=> $('[data-part=request] textarea')
+  const blur=()=>field().dispatchEvent(new w.FocusEvent('focusout',{bubbles:true}))
+  await waitFor(add)
+  assert.ok(send().disabled)
+  add().click()
+  await waitFor(field)
+  const task='Tell the editor'
+  type(field(),task)
+  blur()
+  await waitFor(()=>$('.draft [role=alert]'))
+  assert.equal(field().value,task)
+  assert.equal(saves[0].request,task)
+  $('.draft [role=alert] button').click()
+  await waitFor(()=>row.request===task && !$('.draft [role=alert]'))
+  $('[data-part=request] button').click()
+  await waitFor(()=>add()&&row.request==='')
+  assert.ok(send().disabled)
+  add().click()
+  await waitFor(field)
+  type(field(),'   ')
+  assert.ok(send().disabled)
+  type(field(),task)
+  await waitFor(()=>!send().disabled)
+  assert.ok($('[data-part=request]').textContent.includes(row.task))
+  assert.match($('[data-part=request] small').textContent,locale==='en'?/without replying/:/不回覆原串/)
+  assert.equal(send().textContent,locale==='en'?'Approve and pass to task':'核准並交給任務')
+  assert.equal(decisions.length,0)
+  send().click()
+  await waitFor(()=>decisions.length)
+  assert.equal(decisions[0].items[0].revision,row.revision)
+  assert.deepEqual([row.body,row.request],['',task])
+})
+
+test('the completed thread offers a retry only for the failed instruction, without sending the reply again',async t=>{
+  const items=['pending','done','failed'].map((requestState,i)=>({
+    projectId:'p',project:'Sample',taskId:'t',task:'Docs',id:String(i),revision:3,service:'Desk',recipient:'Example',
+    target:'Case 1',title:'Reply',body:'',attachments:[],mode:'agent',state:'sent',createdAt:1,sentAt:2,
+    request:'Instruction '+i,requestState,requestReason:requestState==='failed'?'Offline':''
+  }))
+  const calls=[]
+  const {$,all}=mount(t,{async call(path,input){
+    if(path==='atelier-outbox.list')return structuredClone({items})
+    calls.push([path,input.id])
+    items[2].requestState='done'
+    items[2].requestReason=''
+    return items[2]
+  }})
+  ;(await waitFor(()=>all('[role=tab]')[3])).click()
+  await waitFor(()=>$('[data-part=retry-request]'))
+  assert.equal(all('.deliveries [data-part=request]').length,3)
+  assert.equal(all('[data-part=retry-request]').length,1)
+  $('[data-part=retry-request]').click()
+  await waitFor(()=>!$('[data-part=retry-request]'))
+  assert.deepEqual(calls,[['atelier-outbox.retryRequest','2']])
+})
+
+test('a phone notice focuses the exact draft once and can switch to an affected connection',async t=>{
+  const items=['first','second','third'].map((id,index)=>({id,revision:1,projectId:'p',taskId:id,project:'Linden',
+    task:'Hours',title:id,service:'Desk',recipient:'Kai',target:index?'office':'studio',body:id,attachments:[],
+    mode:'agent',state:index?'scheduled':'pending',createdAt:200+index,sendAt:Date.now()+60000}))
+  const state={active:true,params:{mode:'mobile',draftId:'third'}}
+  const listeners=new Set()
+  const {w,$}=mount(t,{
+    onState(cb){listeners.add(cb);cb(state);return ()=>listeners.delete(cb)},
+    async call(method){
+      if(method==='atelier-outbox.list')return {items,timeZone:'UTC'}
+      if(method==='atelier-outbox.connections')return {projects:[{id:'p',name:'Linden'}],workspaces:[],connections:[
+        {projectId:'p',service:'GitHub',connectionId:'other'},{projectId:'q',service:'GitHub',connectionId:'account'}]}
+      assert.fail(method)
+    }
+  })
+  await waitFor(()=>w.document.activeElement?.id==='draft-third')
+  assert.equal($('main').dataset.pane,'detail')
+  assert.equal($('.draft').id,'draft-second')
+  $('.thread-back').click()
+  await waitFor(()=>$('main').dataset.pane==='list')
+  for(const cb of listeners)cb({...state,revision:1})
+  await new Promise(r=>setTimeout(r,180))
+  assert.equal($('main').dataset.pane,'list')
+  state.params={mode:'mobile',connectionId:'account'}
+  for(const cb of listeners)cb(state)
+  await waitFor(()=>w.document.activeElement?.getAttribute('aria-label')==='q · GitHub')
+})
+
+test('a phone service notice opens the named pending request without deciding it', async t => {
+  const packageId = 'atelier-slack-triage'
+  const items = ['first','second'].map(id => ({
+    packageId, id, project:'Harbor', task:'Reply', account:'Sample', request:{operation:id}
+  }))
+  const { $ } = mount(t, {
+    onState(cb) { cb({active:true, params:{mode:'mobile',packageId,requestId:'second'}}); return () => {} },
+    async call(path) {
+      assert.equal(path,'atelier-outbox.list')
+      return {items:[], requests:{items,failed:[]}}
+    }
+  })
+  await waitFor(() => $('.service-request h2')?.textContent === 'second')
 })

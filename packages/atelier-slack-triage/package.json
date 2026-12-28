@@ -1,6 +1,6 @@
 {
   "name": "atelier-slack-triage",
-  "version": "1.13.5",
+  "version": "1.14.1",
   "displayName": "Slack",
   "displayNames": {"zh-TW": "Slack", "en": "Slack"},
   "tags": ["slack", "messages", "sync"],
@@ -10,11 +10,12 @@
   "private": true,
   "main": "./index.cjs",
   "engines": {
-    "atelier": "^1.35.0",
+    "atelier": "^1.41.0",
     "node": ">=22.13.0"
   },
   "contributes": {
     "background": true,
+    "notifications": [{ "id": "reconnect", "title": "需要重新連線", "titles": { "zh-TW": "需要重新連線", "en": "Reconnect account" } }],
     "commands": [
       "atelier-slack-triage.agent.operations",
       "atelier-slack-triage.agent.request",
@@ -54,6 +55,7 @@
     ]
   },
   "files": [
+    "reconnect.cjs",
     "requests.cjs",
     "operations.cjs",
     "index.cjs",
