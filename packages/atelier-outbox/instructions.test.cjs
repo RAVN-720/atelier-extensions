@@ -14,7 +14,8 @@ test('chat instructions stay within their budget and keep both triggers', () => 
   const text = chat.join('\n\n')
   assert.equal(chat.length, 2)
   assert.ok(text.length <= BUDGET, `${text.length} characters, budget ${BUDGET}`)
-  // The prompt scorer reads each bullet as one instruction.
+  // The scorer checks section length separately from each bullet's clarity.
+  for (const section of chat) assert.ok(section.trim().split(/\s+/).length <= 45, section)
   const items = text.split(/^[-*] /m).map(item => item.trim()).filter(Boolean)
   const decisions = [
     item => item.includes('delivery wake') && item.includes('$ATELIER_TASK_HELPER') && pointers(item).length === 1,
@@ -22,7 +23,7 @@ test('chat instructions stay within their budget and keep both triggers', () => 
       /report.*missing.*incomplete.*blocker/i.test(item),
     item => item.includes('{"voiceOnly":true}'),
     item => item.includes('atelier-outbox.agent.propose @draft.json'),
-    item => item.includes('A proposal is not a send'),
+    item => /propos.*send.*nothing/i.test(item),
     item => item.includes('訊息匣') && /\bid\b/i.test(item)
   ]
   for (const matches of decisions) assert.equal(items.filter(matches).length, 1, String(matches))
