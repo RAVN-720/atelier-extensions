@@ -31,9 +31,9 @@ A late start over ten minutes or an unverified attempt after one hour goes to éœ
 
 ## Inbox notices (API 1.40)
 
-The primary workspace administrator can pause each kind separately. Outbox posts `approval` when it commits a new local proposal that waits for review, a new Slack message advances that proposal, or the agent returns a requested rewrite. Its link selects the exact draft. Reading the list, refreshing an existing proposal, editing, scheduling, automatic approval and delivery checks remain silent. Live Slack and GitHub conversation history stays in the page.
+The primary workspace administrator can pause each kind separately. Outbox posts `approval` when it commits a new local proposal that waits for review, a new Slack message advances that proposal, or the agent returns a requested rewrite. Its link selects the exact draft. Refreshing an existing proposal, editing, scheduling, automatic approval and delivery checks remain silent. Live Slack and GitHub conversation history stays in the page.
 
-Core owns approval forms for task drafts and calendar invites, including invites forwarded by `agent.propose`. The Outbox page only displays them. Core also owns attention for tasks handling synced messages. The badge continues to count waiting conversations and service requests.
+Core owns approval forms for task drafts and calendar invites, including invites forwarded by `agent.propose`. The Outbox page only displays them. Core also owns attention for tasks handling synced messages. The badge and page already read pending service operations. The first read establishes a baseline. Later reads post `operation` for each new write awaiting review and link to that providerâ€™s exact request. Read-only operations run immediately and stay quiet.
 
 An existing GitHub connection that previously worked and now explicitly requires sign-in produces `reconnect` once per interruption. Its link opens the matching direct delivery account. Temporary failures and missing scopes do not indicate an expired sign-in.
 
