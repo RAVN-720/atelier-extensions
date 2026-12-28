@@ -69,11 +69,26 @@ export function oauthList(value) {
 
 /** Mirrors core notificationList for both manifest formats. */
 export const NOTIFICATION_API = '1.40.0'
+const LOCALIZED_NOTIFICATIONS_API = '1.41.0'
+function notificationTitles(value) {
+  if (value === undefined) return true
+  if (!record(value) || !Object.keys(value).length || Object.keys(value).length > 20) return false
+  const seen = new Set()
+  for (const [tag, text] of Object.entries(value)) {
+    let locale
+    try { [locale] = Intl.getCanonicalLocales(tag) } catch { return false }
+    if (!locale || locale === 'und' || seen.has(locale) || typeof text !== 'string' || !text.trim()
+      || text.length > 80 || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text)) return false
+    seen.add(locale)
+  }
+  return true
+}
 export function notificationList(value, id) {
   if (value === undefined) return
   if (id === 'atelier' || !Array.isArray(value) || value.length > 32) invalid('expected up to 32 notification kinds')
   if (!value.every(row => record(row) && typeof row.id === 'string' && PROVIDER_ID.test(row.id)
-    && typeof row.title === 'string' && row.title.trim() && row.title.length <= 80 && Object.keys(row).length === 2)
+    && typeof row.title === 'string' && row.title.trim() && row.title.length <= 80 && notificationTitles(row.titles)
+    && Object.keys(row).every(key => ['id', 'title', 'titles'].includes(key)))
     || !unique(value.map(row => row.id))) invalid('expected a unique notification id and title')
   return value
 }
@@ -126,8 +141,10 @@ export function parseManifest(value, id, hostVersion) {
   if (raw.skills !== undefined && (!Array.isArray(raw.skills) || !raw.skills.every(s => record(s) && typeof s.key === 'string' && PROVIDER_ID.test(s.key)
     && typeof s.slug === 'string' && typeof s.text === 'string' && (s.icon === undefined || typeof s.icon === 'string')) || !unique(raw.skills.map(s => s.key)))) invalid('skill contributions must have unique keys, slugs and source text')
   viewList(raw.views, id)
-  if (notificationList(raw.notifications, id) && compareVersions(requested.join('.'), NOTIFICATION_API) < 0) {
-    invalid(`notifications need engines.atelier ^${NOTIFICATION_API} or later`)
+  const notifications = notificationList(raw.notifications, id)
+  const notificationApi = notifications?.some(row => row.titles) ? LOCALIZED_NOTIFICATIONS_API : NOTIFICATION_API
+  if (notifications && compareVersions(requested.join('.'), notificationApi) < 0) {
+    invalid(`notifications need engines.atelier ^${notificationApi} or later`)
   }
   profiles(raw.profiles)
   credentialShares(raw.shareCredentialsWith, id)
