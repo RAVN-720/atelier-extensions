@@ -2,7 +2,7 @@
 
 const { join } = require('node:path')
 const manifest = require('./extension.json')
-const intervalMs = 5 * 60_000
+const intervalMs = 15 * 60_000
 const writebackDelayMs = 10_000
 const id = manifest.id
 
@@ -106,8 +106,15 @@ function register(host) {
 
   host.hooks.start(() => {
     if (timer) return
-    timer = setInterval(() => { void load().then(current => current.run('scheduled')).catch(() => {}) }, intervalMs)
-    timer.unref()
+    const later = ms => { timer = setTimeout(round, ms); timer.unref() }
+    const round = () => { void load().then(current => current.run('scheduled')).catch(() => {}).finally(() => later(intervalMs)) }
+    later(intervalMs)
+    // The host restarts many times a day: count from the last stored round, not from this start.
+    void load().then(current => current.store.read()).then(state => {
+      const since = Date.now() - (+new Date(state?.lastRun?.at ?? 0) || 0)
+      if (since > 0 && since < intervalMs) { clearTimeout(timer); later(intervalMs - since) }
+      else { clearTimeout(timer); round() }
+    }).catch(() => {})
     // A task finishing moves its workflow; writeback follows within seconds instead of the next round.
     host.events.onEvent(event => { if (event?.channel === 'task:workflow_update') scheduleWriteback() })
   })

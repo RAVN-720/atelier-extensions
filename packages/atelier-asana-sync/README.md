@@ -31,7 +31,7 @@ Choose at least one active workflow for the destination project. Its first stage
 
 Rules are ordered. When a task matches several enabled rules, the top rule owns it for both import and writeback. If a higher rule could not read Asana this round, the task waits for it rather than going to a lower rule. 「預覽符合任務」 shows which tasks a rule would import, which are already linked and which a higher rule owns, without importing anything.
 
-Every five minutes, and on 「立即同步」, each enabled rule imports up to its limit of new tasks, oldest first. A task is imported once: the claim is saved before routing and checked against the Atelier link afterward, so a restart, a lost response or a concurrent run never creates a second task. A rule that cannot run stops alone; the others continue.
+Every 15 minutes, and on 「立即同步」, each enabled rule imports up to its limit of new tasks, oldest first. A task is imported once: the claim is saved before routing and checked against the Atelier link afterward, so a restart, a lost response or a concurrent run never creates a second task. A rule that cannot run stops alone; the others continue.
 
 ## Comments that tag you
 

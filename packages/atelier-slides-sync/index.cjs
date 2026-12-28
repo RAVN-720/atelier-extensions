@@ -108,7 +108,7 @@ exports.activate = (context) => {
     },
   })
   const { all, read, settle } = rules
-  rules.runAll()
+  rules.runDue()
   const service = googleService(context, () =>
     all().filter(c => c.kind === ACCOUNT).map(c => ({ credential: c.credential, account: c.email })))
   context.onDispose(() => {

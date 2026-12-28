@@ -39,7 +39,7 @@ exports.activate = (context) => {
   const client = async (credential) => createNotion({ token: await ws.credentials.read(credential), signal: controller.signal })
 
   const rules = commentRules({
-    context, service: 'Notion', parseSource,
+    context, service: 'Notion', parseSource, every: 15 * 60_000,
     ws, db, controller, invalid, explain: e => ({ error: explain(e) }),
     release: credential => ws.credentials.release(credential),
     clear: (key, account) => createStore(db, key).clear(account),
@@ -71,7 +71,7 @@ exports.activate = (context) => {
     },
   })
   const { all, read, settle } = rules
-  rules.runAll()
+  rules.runDue()
   context.onDispose(() => {
     closed = true
     rules.dispose()
