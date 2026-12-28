@@ -14,8 +14,17 @@ test('chat instructions stay within their budget and keep both triggers', () => 
   const text = chat.join('\n\n')
   assert.equal(chat.length, 2)
   assert.ok(text.length <= BUDGET, `${text.length} characters, budget ${BUDGET}`)
-  for (const part of ['{"voiceOnly":true}', 'atelier-outbox.agent.propose @draft.json', 'A proposal is not a send', '訊息匣', 'delivery wake'])
-    assert.ok(text.includes(part), part)
+  // The prompt scorer reads each bullet as one instruction.
+  const items = text.split(/^[-*] /m).map(item => item.trim()).filter(Boolean)
+  const decisions = [
+    item => item.includes('delivery wake') && item.includes('$ATELIER_TASK_HELPER') && pointers(item).length === 1,
+    item => item.includes('{"voiceOnly":true}'),
+    item => item.includes('atelier-outbox.agent.propose @draft.json'),
+    item => item.includes('A proposal is not a send'),
+    item => item.includes('訊息匣') && /\bid\b/i.test(item)
+  ]
+  for (const matches of decisions) assert.equal(items.filter(matches).length, 1, String(matches))
+  for (const item of items) assert.equal(decisions.filter(matches => matches(item)).length, 1, item)
 })
 
 test('the document they point to exists and ships with the package', () => {

@@ -1,6 +1,7 @@
 # Replies through Outbox, for agents
 
-Read this before you draft an external message as the user, or propose one through `atelier-outbox.agent.propose`. A person reviews proposals in 訊息匣. Use the field list in the original intake wake when it differs from the general fields below.
+- Use the original intake wake's field list when it differs from the general fields below.
+- If the guide is unavailable on a worker, follow the wake's own fields or report the blocker.
 
 Commands run as `node "$ATELIER_TASK_HELPER" extension atelier-outbox.agent.<command> '<JSON>'`, or with `@file.json` for long input.
 
