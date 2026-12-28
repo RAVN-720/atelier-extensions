@@ -5,7 +5,7 @@
     "zh-TW": "Vercel",
     "en": "Vercel"
   },
-  "version": "1.2.3",
+  "version": "1.2.4",
   "description": "Vercel deployment and preview status providers for Atelier",
   "main": "./index.cjs",
   "engines": {

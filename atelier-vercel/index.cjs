@@ -204,7 +204,7 @@ function createVerifier(helpers) {
     if (unknown.some(item => newest([item, status]) === item) || candidates.some(item => item !== status && item.id === status.id)) {
       throw new InvalidDeployment(`${target.label} 無法確認 Vercel 最新部署狀態的身分（${proof.canonicalRepo}）。`)
     }
-    if (['failure', 'error', 'inactive'].includes(status.state)) throw new InvalidDeployment(`${target.label} 的最新部署失敗或已停用（${proof.canonicalRepo}）。`)
+    if (status.state === 'inactive') throw new InvalidDeployment(`${target.label} 的最新部署已停用（${proof.canonicalRepo}）。`)
     if (status.context !== identity.context) {
       if (status.state === 'pending') throw new PendingDeployment(`${target.label} 的 Vercel 最新部署仍在進行。`)
       throw new InvalidDeployment(`${target.label} 的 Vercel 最新部署狀態與指定身分不符。`)
@@ -301,8 +301,8 @@ function createVerifier(helpers) {
       && (deployment.project?.id == null || deployment.project.id === projectId)
   }
 
-  async function currentProductionContaining(proof, target, team, project, settings, read, run, readRepository, original) {
-    const unconfirmed = `${target.label} 無法確認 Vercel 專案目前的正式版本。`
+  async function currentProductionContaining(proof, target, team, project, settings, read, run, readRepository, { original, blocked } = {}) {
+    const unconfirmed = blocked ?? `${target.label} 無法確認 Vercel 專案目前的正式版本。`
     const currentId = settings?.targets?.production?.id
     if (settings?.name !== project || !settings.id || typeof currentId !== 'string' || !/^dpl_[a-zA-Z0-9]+$/.test(currentId)) throw new InvalidDeployment(unconfirmed)
     const teamId = settings.accountId
@@ -312,18 +312,60 @@ function createVerifier(helpers) {
     if (typeof liveCommit !== 'string' || !/^[0-9a-f]{40}$/.test(liveCommit)
       || !belongsToProject(deployment, settings.id)
       || deployment.team?.id !== teamId
-      || (original && liveCommit === proof.commit)) throw new InvalidDeployment(unconfirmed)
+      || ((original || blocked) && liveCommit === proof.commit)) throw new InvalidDeployment(unconfirmed)
     if (original && Number.isFinite(original.createdAt) && Number.isFinite(deployment.createdAt) && deployment.createdAt <= original.createdAt) {
       throw new InvalidDeployment(`${target.label} 的網域指向較早的正式部署。`)
     }
     await assertProductionDeployment(proof, target, deployment, currentId, team, project, liveCommit, readRepository)
-    try { await run(proof.repo, 'git', ['merge-base', '--is-ancestor', proof.commit, liveCommit]) }
-    catch (error) {
-      if (error.code === 1) throw new InvalidDeployment(`${target.label} 目前正式環境的 Vercel 版本不包含此合併版本（可能已回滾或部署其他版本）；請確認後重試部署驗證（${proof.canonicalRepo}）。`)
+    if (blocked && !isPublished(deployment)) throw new InvalidDeployment(blocked)
+    try {
+      await run(proof.repo, 'git', ['merge-base', '--is-ancestor', proof.commit, liveCommit], proof.canonicalRepo)
+      if (blocked) await run(proof.repo, 'git', ['merge-base', '--is-ancestor', liveCommit, `refs/remotes/origin/${proof.defaultBranch}`], proof.canonicalRepo)
+    } catch (error) {
+      if (error.code === 1) throw new InvalidDeployment(blocked ?? `${target.label} 目前正式環境的 Vercel 版本不包含此合併版本（可能已回滾或部署其他版本）；請確認後重試部署驗證（${proof.canonicalRepo}）。`)
       if (error.code === 128) throw new PendingDeployment(`${target.label} 目前正式環境的 Vercel 版本尚未同步到本機，下一輪再確認（${proof.canonicalRepo}）。`)
       throw error
     }
     return { deployment, liveCommit }
+  }
+
+  async function confirmDomainAlias(target, team, domainAlias, read) {
+    // The domain can move while we read deployments and walk Git history.
+    const confirmed = await readDomainAlias(parseHttpsUrl(target.url), team, target, read)
+    if (confirmed.aliasId !== domainAlias.aliasId || confirmed.projectId !== domainAlias.projectId
+      || confirmed.deploymentId !== domainAlias.deploymentId) {
+      throw new PendingDeployment(`${target.label} 的網域在核對期間變更，下一輪重新確認。`)
+    }
+  }
+
+  // A blocked build may have no readable deployment. Prove the live release independently.
+  async function verifyAfterFailure(proof, target, status, identity, resolved, read, run, readRepository) {
+    const [team, project] = identity.project.split('/')
+    const blocked = `${target.label} 合併版本的部署被 Vercel 擋下，且尚無包含它的後續正式部署（${proof.canonicalRepo}，版本 ${proof.commit.slice(0, 8)}）。`
+    const failedId = statusDeploymentId(status)
+    if ((status.creator != null && status.creator.login !== 'vercel[bot]') || !/^dpl_[a-zA-Z0-9]+$/.test(failedId)) {
+      throw new InvalidDeployment(blocked)
+    }
+    let { domainAlias } = resolved
+    if (!domainAlias && target.url) domainAlias = await readDomainAlias(parseHttpsUrl(target.url), team, target, read)
+    if (domainAlias?.deploymentId === failedId) throw new InvalidDeployment(blocked)
+    const projectPath = `v9/projects/${encodeURIComponent(domainAlias?.projectId ?? project)}?slug=${encodeURIComponent(team)}`
+    const settings = resolved.successor ?? await read(projectPath, blocked)
+    const currentId = settings?.targets?.production?.id
+    if (!currentId || currentId === failedId || (domainAlias && (settings.id !== domainAlias.projectId || currentId !== domainAlias.deploymentId))) {
+      throw new InvalidDeployment(blocked)
+    }
+    const current = await currentProductionContaining(proof, target, team, project, settings, read, run, readRepository, { blocked })
+    if (domainAlias) {
+      await confirmDomainAlias(target, team, domainAlias, read)
+    } else {
+      // A saved target without a URL is bound to the project's production pointer.
+      const confirmed = await read(projectPath, blocked)
+      if (confirmed?.id !== settings.id || confirmed.accountId !== settings.accountId || confirmed.targets?.production?.id !== currentId) {
+        throw new PendingDeployment(`${target.label} 的正式部署在核對期間變更，下一輪重新確認。`)
+      }
+    }
+    return { ...current, domainAlias }
   }
 
   async function readProductionDeployment(proof, target, status, identity, { domainAlias, successor }, read, run, readRepository) {
@@ -350,13 +392,8 @@ function createVerifier(helpers) {
     await assertProductionDeployment(proof, target, deployment, deploymentId, team, project, proof.commit, readRepository)
     if (successor) {
       if (!isPublished(deployment)) throw new InvalidDeployment(`${target.label} 的原部署缺少正式發布證明。`)
-      const current = await currentProductionContaining(proof, target, team, project, successor, read, run, readRepository, deployment)
-      // The domain can move while we read two deployments and walk Git history.
-      const confirmed = await readDomainAlias(parseHttpsUrl(target.url), team, target, read)
-      if (confirmed.aliasId !== domainAlias.aliasId || confirmed.projectId !== domainAlias.projectId
-        || confirmed.deploymentId !== current.deployment.id) {
-        throw new PendingDeployment(`${target.label} 的網域在核對期間變更，下一輪重新確認。`)
-      }
+      const current = await currentProductionContaining(proof, target, team, project, successor, read, run, readRepository, { original: deployment })
+      await confirmDomainAlias(target, team, domainAlias, read)
       return current
     }
     return { deployment, liveCommit: proof.commit }
@@ -392,7 +429,7 @@ function createVerifier(helpers) {
       } else if (!target.url && !target.identity) {
         resolved = projectMatches(proof, target, statuses) ?? { matches: [] }
       }
-      const { matches, domainAlias } = resolved
+      const { matches } = resolved
       const identities = new Set(matches.map(item => JSON.stringify(item.identity)))
       if (identities.size > 1) throw new InvalidDeployment(`無法將 ${target.provider} 目標 ${target.label} 唯一對應至 repository 的部署身分（${proof.canonicalRepo}）。`)
       if (!identities.size) {
@@ -401,8 +438,10 @@ function createVerifier(helpers) {
       }
       const { identity } = matches[0]
       const status = latestProjectStatus(proof, target, identity, statuses)
-      const { deployment, liveCommit } = await readProductionDeployment(proof, target, status, identity, resolved, read, run, readRepository)
-      const published = status.state === 'success' && isPublished(deployment)
+      const failed = ['failure', 'error', 'blocked', 'canceled', 'cancelled'].includes(status.state)
+      const verify = failed ? verifyAfterFailure : readProductionDeployment
+      const { deployment, liveCommit, domainAlias = resolved.domainAlias } = await verify(proof, target, status, identity, resolved, read, run, readRepository)
+      const published = (failed || status.state === 'success') && isPublished(deployment)
       evidence.push({
         ...publication, provider: target.provider, label: target.label, status: published ? 'success' : 'pending',
         identity, ...(domainAlias ? { domainAlias } : {}), deploymentId: deployment.id, deploymentStatusId: deployment.id, statusId: status.id,
