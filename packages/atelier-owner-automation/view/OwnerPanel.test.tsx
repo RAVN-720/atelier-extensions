@@ -17,7 +17,7 @@ it('shows the owner state and each bet with Chinese counter, status and verdict 
   const section = await screen.findByRole('region', { name: 'Owner' })
   expect(await within(section).findByText('目標：KPI 持續提升')).toBeVisible()
   const facts = within(section).getByRole('list', { name: 'Owner 狀態' })
-  expect(within(facts).getByText('2/4')).toBeVisible()
+  expect(within(facts).getByText('2')).toBeVisible()
   expect(within(facts).getByText(/· 手動$/)).toBeVisible()
   expect(within(facts).getByText('5')).toBeVisible()
   const landed = within(section).getByRole('listitem', { name: /改善項目：退役孤兒 workflow/ })

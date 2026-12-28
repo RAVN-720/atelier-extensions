@@ -113,7 +113,7 @@ const owner = join(packages, 'atelier-owner-automation')
 const fields = {
   ask: [], user: [], loop: ['ask'], project: ['name'], dispatch: [], prompts: [],
   envelope: ['id', 'name', 'handle', 'loop', 'persona', 'rules'],
-  primary: ['window', 'extendedWindow', 'kpis', 'betLimit', 'quotaCap', 'fixLimit', 'ask', 'changePercent', 'errors', 'minTasks']
+  primary: ['window', 'extendedWindow', 'kpis', 'quotaCap', 'ask', 'changePercent', 'errors', 'minTasks']
 }
 const charters = {}
 for (const [name, keys] of Object.entries(fields)) {

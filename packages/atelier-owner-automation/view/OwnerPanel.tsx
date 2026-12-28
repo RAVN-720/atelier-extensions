@@ -108,7 +108,7 @@ export function OwnerPanel({ owner, disabled, revision, onOpenChat }: { owner: O
     </PageHeader>
     {openError && <p role="alert">{openError}</p>}
     {settings.enabled ? <List className="owner-facts" aria-label={uiText("Owner 狀態")}>
-      <ListItem><span>{uiText("今日喚醒")}</span><strong>{status.wakesToday}/{settings.maxDailyWakes}</strong></ListItem>
+      <ListItem><span>{uiText("今日喚醒")}</span><strong>{status.wakesToday}</strong></ListItem>
       <ListItem><span>{uiText("上次喚醒")}</span><strong>{lastWake ? `${ownerDateTime(lastWake.at)} · ${label(panel.reasons, lastWake.reason)}${lastWake.outcome === 'sent' ? '' : ` · ${label(panel.outcomes, lastWake.outcome)}`}` : uiText('尚未喚醒')}</strong></ListItem>
       <ListItem><span>{uiText("未處理訊號")}</span><strong>{status.openSignals}</strong></ListItem>
       {status.ownerAsks > 0 && <ListItem><span>{uiText("Owner 工作的提問")}</span><strong>{status.ownerAsks}</strong></ListItem>}
