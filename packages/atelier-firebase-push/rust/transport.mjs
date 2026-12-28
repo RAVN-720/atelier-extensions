@@ -49,6 +49,9 @@ export function register(context, load) {
     message.token = token
     message.notification.title = title
     message.notification.body = body
+    // iOS stacks what belongs together: an owner's or chat's messages, or one task's notices.
+    const thread = target.conversationId || target.taskId
+    if (thread) message.apns.payload.aps['thread-id'] = thread
     await client.send(message)
   }
   context.features.register('mobile-push', {

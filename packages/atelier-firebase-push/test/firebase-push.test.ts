@@ -31,6 +31,16 @@ it('requires an explicit project and initializes the named app with it, keeping 
   expect(mock.send.mock.calls[0][0].notification).toEqual({ title: '修正推播', body: '請選擇部署環境' })
 })
 
+it('groups by conversation, then task, and leaves a notice without either ungrouped', async () => {
+  const thread = async (target: Record<string, string>) => {
+    await transport.send('token', target, 'body')
+    return mock.send.mock.lastCall![0].apns.payload.aps
+  }
+  expect(await thread({ taskId: 'task', conversationId: 'chat' })).toEqual({ sound: 'default', 'mutable-content': 1, 'thread-id': 'chat' })
+  expect(await thread({ taskId: 'task' })).toMatchObject({ 'thread-id': 'task' })
+  expect(await thread({ notice: 'quota' })).toEqual({ sound: 'default', 'mutable-content': 1 })
+})
+
 it('redacts arbitrary diagnostics and retires only exact invalid tokens', () => {
   for (const code of ['app/', 'messaging/unavailable\n', 'messaging/中', 'app/abc1', null, 7, 'private/id']) {
     expect(transport.failure({ code })).toEqual({ code: 'delivery-failed', invalidToken: false })
