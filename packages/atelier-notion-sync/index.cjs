@@ -1,7 +1,7 @@
 'use strict'
 const { randomUUID } = require('node:crypto')
 const { createNotion } = require('./notion.cjs')
-const { createStore, round } = require('./sync.cjs')
+const { createStore, round, parseSource } = require('./sync.cjs')
 
 const { commentRules } = require('./comment-rules.cjs')
 const reasons = {
@@ -39,6 +39,7 @@ exports.activate = (context) => {
   const client = async (credential) => createNotion({ token: await ws.credentials.read(credential), signal: controller.signal })
 
   const rules = commentRules({
+    context, service: 'Notion', parseSource,
     ws, db, controller, invalid, explain: e => ({ error: explain(e) }),
     release: credential => ws.credentials.release(credential),
     clear: (key, account) => createStore(db, key).clear(account),
@@ -62,10 +63,10 @@ exports.activate = (context) => {
       if (other.some(r => (r.pageId ?? null) === pageId)) invalid('這個來源已有同步規則。')
       return { pageId, workflowId }
     },
-    sync({ account, rule, client, alive, deliver }) {
+    sync({ account, rule, client, alive, deliver, route }) {
       return round({
         client, store: createStore(db, rule.id, account.id), config: { ...account, ...rule },
-        intake: ws.intake, alive, deliver,
+        intake: ws.intake, alive, deliver, route,
       })
     },
   })

@@ -166,7 +166,7 @@ function install(t, { github = createGitHub(), db = new DatabaseSync(':memory:')
     if (!h.access.has(projectId) || !h.projects.some((p) => p.id === projectId)) throw deny('intake_not_authorized')
   }
   /** Calls from the page act as the person; the package's own timers do not, and a personal connection is the person's alone. */
-  const caller = new AsyncLocalStorage()
+  const caller = new AsyncLocalStorage(), secrets = new Map()
   const usable = (id) => h.items.has(id) && (!h.personal.has(id) || caller.getStore() === 'person')
   h.current = { projectId: 'one' }
   let dispose
@@ -184,6 +184,11 @@ function install(t, { github = createGitHub(), db = new DatabaseSync(':memory:')
       commands: { ValidationError: Error, register: (name, fn) => (h.commands[name.replace('atelier-github-pr.', '')] = (input) => caller.run('person', () => fn(input))) },
       workspace: {
         fromOwnView: () => h.view,
+        secrets: {
+          read: async key => secrets.get(key) ?? null,
+          write: async (key, value) => { secrets.set(key, value) },
+          remove: key => secrets.delete(key),
+        },
         currentTask: () => h.current,
         openStore: () => new Proxy(db, { get: (o, k) => (k === 'close' ? () => {} : (o[k].bind?.(o) ?? o[k])) }),
         credentials: {

@@ -41,7 +41,7 @@ const workspacesOf = user => (user?.workspaces ?? []).filter(row => gid(row?.gid
  * reads the version 1 token from the project vault. `intake` is the host's grant-checked
  * way to add to existing work, absent on hosts without it.
  */
-export function createEngine({ dir, secrets, credentials = null, legacyToken, call, intake = null, network = fetch, now = Date.now }) {
+export function createEngine({ dir, secrets, credentials = null, skips, legacyToken, call, intake = null, network = fetch, now = Date.now }) {
   const store = createStore(dir)
   const refreshing = new Map()
 
@@ -202,7 +202,7 @@ export function createEngine({ dir, secrets, credentials = null, legacyToken, ca
         result.totals.imported += counts.imported
       }
       if (intake) {
-        await importMentions({ rules: enabled, accounts: (await store.read()).accounts, clientFor: accountId => clientOf(state, accountId), call, intake, store, now,
+        await importMentions({ skips, rules: enabled, accounts: (await store.read()).accounts, clientFor: accountId => clientOf(state, accountId), call, intake, store, now,
           countsFor: rule => result.rules[rule.id] })
         for (const row of Object.values(result.rules)) result.totals.mentions += (row.mentioned ?? 0) + (row.mentionsMerged ?? 0)
       }

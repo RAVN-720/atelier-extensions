@@ -532,3 +532,84 @@ test('a pull request that is gone while its repository can be read is given up; 
   await h.read(minutes(600))
   assert.ok(!g.calls.some((path) => path.includes('/pulls/6')))
 })
+
+async function skipFixture(t) {
+  const { g, repo, h } = world(t)
+  const other = g.repo(2, 'harbor/boat')
+  g.pull(other, 5, mei)
+  g.pull(repo, 7, mei)
+  const id = await h.enabled()
+  g.comment(repo, 5, kai, 'first')
+  await h.read()
+  const { projectId, routedTo: taskId, target, key } = h.routed[0]
+  const source = { projectId, taskId, target, key }
+  const request = input => h.commands.skipRules(input)
+  const [choices] = await request({ op: 'options', sources: [source] })
+  return { g, repo, other, h, id, source, request, choices }
+}
+
+test('GitHub skip rules verify the exact inbound comment and task before accepting a sender', async t => {
+  const { h, source, request, choices } = await skipFixture(t)
+  assert.deepEqual(choices.map(c => c.kind), ['sender', 'pull', 'pullSender', 'repository', 'repositorySender'])
+  assert.match(choices[0].label, /@kai-lin/)
+  assert.equal(choices[2].label, 'PR harbor/ship#5 中的 @kai-lin')
+  assert.equal(choices[4].label, '儲存庫 harbor/ship 中的 @kai-lin')
+  assert.equal(choices[4].labelEn, '@kai-lin in repository harbor/ship')
+  const [core] = await request({ op: 'options', sources: [{ ...source, key: undefined }] })
+  assert.deepEqual(core.map(c => c.kind), ['pull', 'repository'])
+  const sources = [{ projectId: 'two' }, { taskId: 'different' }, { target: url + '7' }, { key: 'github:1001:comment:0' }]
+    .map(patch => ({ ...source, ...patch }))
+  assert.deepEqual(await request({ op: 'options', sources }), [[], [], [], []])
+  await assert.rejects(request({ op: 'add', source, ...choices[0], subject: 'other' }))
+  h.view = false
+  await assert.rejects(request({ op: 'add', source, ...choices[0] }))
+})
+
+for (const [kind, expected] of [['sender', [1]], ['pull', [2, 3]], ['pullSender', [1, 2, 3]], ['repository', [3]], ['repositorySender', [1, 3]]]) {
+  test('GitHub auto-skip by ' + kind + ' survives restart, preserves the owner’s answers and is reversible', async t => {
+    const { g, repo, other, h, source, request, choices } = await skipFixture(t)
+    const input = { op: 'add', source, ...choices.find(c => c.kind === kind) }
+    const { id, created } = await request(input)
+    assert.equal(created, true)
+    assert.deepEqual(await request(input), { id, created: false })
+    h.restart()
+    await h.settle()
+    const [rule] = await request({ op: 'list' })
+    assert.equal(rule.id, id)
+    assert.equal(rule.service, 'GitHub')
+    const renamed = { ...kai, login: 'new-name' }
+    const events = [
+      g.comment(repo, 5, renamed, 'same ID'),
+      g.comment(repo, 5, { ...kai, id: 1099 }, 'same name, different ID'),
+      g.comment(repo, 7, renamed, 'another PR'),
+      g.comment(other, 5, renamed, 'same PR number elsewhere')
+    ]
+    await h.read()
+    assert.deepEqual(h.keys().slice(1).sort(), expected.map(i => comment(events[i])).sort())
+    const mine = g.comment(repo, 5, mei, 'done')
+    await h.read()
+    assert.ok(h.invalid.some(e => e.key === comment(mine)))
+    await request({ op: 'remove', id })
+    assert.deepEqual(await request({ op: 'list' }), [])
+    const fresh = g.comment(repo, 5, renamed, 'new reply')
+    await h.read()
+    assert.equal(h.keys().at(-1), comment(fresh))
+  })
+}
+
+test('a GitHub review thread keeps its sender separate and skip rules stay in the original project', async t => {
+  const { g, repo, h, id, request, source, choices } = await skipFixture(t)
+  const author = { id: 1099, login: 'luna' }
+  g.inline(repo, 5, author, 'please check this line')
+  await h.read()
+  const { projectId, routedTo: taskId, target, key } = h.routed.at(-1)
+  const [discussion, general] = await request({ op: 'options', sources: [{ projectId, taskId, target, key }, source] })
+  assert.equal(discussion[0].subject, String(author.id))
+  assert.deepEqual(general, choices)
+  await request({ op: 'add', source, ...choices[0] })
+  await h.configure(id, { projectId: 'two', workflowId: null })
+  const fresh = g.comment(repo, 5, kai, 'another destination')
+  await h.read()
+  assert.equal(h.keys().at(-1), comment(fresh))
+  assert.equal(h.routed.at(-1).projectId, 'two')
+})

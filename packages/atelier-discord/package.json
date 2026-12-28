@@ -1,6 +1,6 @@
 {
   "name": "atelier-discord",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "displayName": "Discord",
   "category": "integration",
   "description": "連接 Discord 公告頻道，將求助與意見轉為專案任務，透過訊息匣審核公告和回覆。",
@@ -16,7 +16,7 @@
     "commands": [
       "atelier-discord.list", "atelier-discord.connect", "atelier-discord.bot",
       "atelier-discord.routes", "atelier-discord.sync", "atelier-discord.disconnect",
-      "atelier-discord.agent.announcements"
+      "atelier-discord.skipRules", "atelier-discord.agent.announcements"
     ],
     "views": [{
       "id": "atelier-discord.settings",
@@ -33,9 +33,9 @@
       "text": "For a Discord maintenance, incident, update or recovery announcement, run node \"$ATELIER_TASK_HELPER\" extension atelier-discord.agent.announcements '{}' to discover the current project's verified channels. Select the intended server by ID. Use node \"$ATELIER_TASK_HELPER\" extension atelier-outbox.agent.propose with JSON fields mode=direct, service=Discord, target=the exact returned channel URL, key=a stable event and phase identifier, recipient=the channel, title, context and body. Include verified times with zone, affected features, impact and next update if known. Never guess a cause or claim resolution without evidence. Include any requested delivery time and time zone in context and ask the reviewer to schedule it in Outbox. Confirm the draft ID and state. Never post directly, disclose credentials, or duplicate an automated notice."
     }]
   },
-  "files": ["index.cjs", "discord.cjs", "dist/view.js", "dist/view.css", "README.md", "CHANGELOG.md", "icon.svg"],
+  "files": ["index.cjs", "skip-rules.cjs", "discord.cjs", "dist/view.js", "dist/view.css", "README.md", "CHANGELOG.md", "icon.svg"],
   "scripts": {
-    "build": "esbuild view.jsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --minify --legal-comments=eof --outfile=dist/view.js",
+    "build": "esbuild view.jsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --minify --legal-comments=eof --outfile=dist/view.js && node ../../service/build.cjs",
     "test": "node --test *.test.cjs"
   },
   "devDependencies": {"esbuild": "^0.25.12", "jsdom": "^26.1.0"}

@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mentions, plainText } from '../mentions.mjs'
-import { SECTIONS, USERS, asanaTask, installation, ruleA } from './fake.mjs'
+import { createSkipRules } from '../skip-rules.cjs'
+import { mentions, plainText, skipOptions } from '../mentions.mjs'
+import { SECTIONS, USERS, asanaTask, installation, ruleA, fakeSecrets } from './fake.mjs'
 
 const tag = (gid, name) => `<a data-asana-gid="${gid}" data-asana-type="user" data-asana-accessible="true" href="https://app.asana.com/0/profile/${gid}">@${name}</a>`
 const alex = tag(USERS.alex, 'Alex')
@@ -246,4 +247,64 @@ test('an ignored task cannot be imported by assignment or promoted to writeback 
   assert.equal(next.rule.imported, 1)
   assert.deepEqual(e.atelier.routes.map(route => route.externalSource.externalId), ['20', '22'])
   assert.deepEqual(e.asana.puts, [])
+})
+
+async function skipFixture(t) {
+  const secrets = fakeSecrets()
+  let request, e
+  const provider = () => createSkipRules({
+    id: 'atelier-asana-sync',
+    commands: { ValidationError: Error, register(_, handler) { request = handler } },
+    workspace: { fromOwnView: () => true, secrets, intake: { projects: () => [{ id: 'atelier-a', name: 'Course' }] } }
+  }, 'Asana', async source => skipOptions(await e.engine.store.read(), source))
+  e = await env(t, {}, { secrets, skips: provider() })
+  e.add('20')
+  e.asana.comment('20', USERS.mina, alex + ' first', at(-5))
+  await e.run()
+  const source = { projectId: 'atelier-a', taskId: e.atelier.taskFor('20').id, target: 'https://app.asana.com/1/10/project/100/task/20', createdAt: e.clock.now }
+  const [choices] = await request({ op: 'options', sources: [source] })
+  return { e, source, choices, request, provider }
+}
+
+for (const [kind, allowOtherAuthor, allowOtherTask] of [
+  ['sender', true, false], ['task', false, true], ['taskSender', true, true]
+]) {
+  test('auto-skip ' + kind + ' checks each incoming mention and resumes after removal', async t => {
+    const { e, source, choices, request, provider } = await skipFixture(t)
+    assert.deepEqual(choices.map(c => c.kind), ['sender', 'task', 'taskSender'])
+    assert.match(choices[0].label, /Mina/)
+    const { id } = await request({ op: 'add', source, ...choices.find(c => c.kind === kind) })
+    const persisted = provider()
+    assert.equal(await persisted.matches('atelier-b', choices), false)
+    assert.equal(await persisted.matches('atelier-a', choices), true)
+    e.add('21')
+    e.asana.comment('20', USERS.mina, alex + ' skip me', at(6))
+    e.asana.comment('20', USERS.other, alex + ' someone else', at(7))
+    e.asana.comment('21', USERS.mina, alex + ' another task', at(8))
+    await e.run()
+    assert.equal(e.atelier.submits.length, Number(allowOtherAuthor))
+    if (allowOtherAuthor) {
+      assert.match(e.atelier.submits[0].notes, /someone else/)
+      assert.doesNotMatch(e.atelier.submits[0].notes, /skip me/)
+    }
+    assert.equal(e.atelier.links.has('21'), allowOtherTask)
+    await request({ op: 'remove', id })
+    e.asana.comment('20', USERS.mina, alex + ' after removal', at(11))
+    await e.run()
+    assert.match(e.atelier.submits.at(-1).notes, /after removal/)
+    assert.doesNotMatch(e.atelier.submits.at(-1).notes, /skip me/)
+  })
+}
+
+test('Asana limits scopes to verified tasks, senders and the batch preceding the draft', async t => {
+  const { e, source, choices, request } = await skipFixture(t)
+  const changed = [{ projectId: 'atelier-b' }, { taskId: 'other' }, { target: source.target.replace('/10/', '/11/') },
+    { target: source.target + '/oops' }, { target: 'https://example.org/0/100/20' }]
+  assert.deepEqual(await request({ op: 'options', sources: changed.map(patch => ({ ...source, ...patch })) }), changed.map(() => []))
+  await assert.rejects(request({ op: 'add', source, kind: 'sender', subject: '10:902' }))
+  e.asana.comment('20', USERS.mina, alex + ' third', at(6))
+  e.asana.comment('20', USERS.other, alex + ' fourth', at(7))
+  await e.run()
+  assert.deepEqual(await request({ op: 'options', sources: [source, { ...source, target: 'https://app.asana.com/0/100/20/f', createdAt: e.clock.now }] }),
+    [choices, [choices[1]]])
 })

@@ -27,7 +27,7 @@ function register(host) {
     if (engine) return engine
     const [{ createEngine }, { daemonClient }] = await Promise.all([import('./engine.mjs'), import('./client.mjs')])
     engine ??= createEngine({
-      dir, secrets, credentials, call: daemonClient(process.env), intake: host.intake ?? null,
+      dir, secrets, credentials, skips, call: daemonClient(process.env), intake: host.intake ?? null,
       legacyToken: account => host.projects.loadProjectEnvironment(account.atelierProjectId)[account.credentialName]
     })
     return engine
@@ -57,6 +57,12 @@ function register(host) {
   const { allowed } = require('./requests.cjs')
   const context = { id, workspace: host.caller,
     commands: { ValidationError, register(name, handler) { serviceCommands[name] = handler } } }
+  const skips = require('./skip-rules.cjs').createSkipRules({
+    ...context, workspace: { fromOwnView, secrets, intake: host.intake }
+  }, 'Asana', async source => {
+    const { skipOptions } = await import('./mentions.mjs')
+    return skipOptions(await (await load()).store.read(), source)
+  })
   const stop = require('./operations.cjs').register(context, async origin => {
     const { accounts, rules } = await (await load()).load()
     return accounts.filter(c => {
