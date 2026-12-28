@@ -13,7 +13,7 @@ const ts = n => '1700000000.' + String(n).padStart(6, '0')
 const link = (id, n, thread) => 'https://' + host + '/archives/' + id + '/p' + ts(n).replace('.', '') + (thread ? '?thread_ts=' + ts(thread) + '&cid=' + id : '')
 const dmKey = n => 'slack-dm-' + createHash('sha256').update([owner.teamId, owner.userId, dmChannel, ts(n)].join(':')).digest('hex')
 
-function fixture(t) {
+function fixture(t, page) {
   const reader = { id: 'atelier-slack-triage', name: 'Slack 同步' }
   const vault = { owner: owner.token, colleague: colleague.token }
   let shared = [{ id: 'colleague', sharedBy: reader }, { id: 'owner', sharedBy: reader }]
@@ -56,6 +56,8 @@ function fixture(t) {
     if (method === 'conversations.info') return Response.json({ ok: true, channel: args.channel.startsWith('D') ? { id: args.channel, is_im: true, user: 'UMIYA01' } : { id: args.channel } })
     if (method === 'users.info') return Response.json({ ok: false, error: 'missing_scope' })
     const all = history[args.channel]
+    const custom = page?.(method, args, all)
+    if (custom) return Response.json({ ok: true, ...custom })
     if (method === 'conversations.history') {
       const kept = all.filter(m => (args.latest ? (args.inclusive === 'true' ? m.ts <= args.latest : m.ts < args.latest) : true) &&
         (args.oldest ? (args.inclusive === 'true' ? m.ts >= args.oldest : m.ts > args.oldest) : true)).reverse()
@@ -92,7 +94,7 @@ function fixture(t) {
     return item
   }
   return {
-    call, calls, errors, propose, setShared: list => { shared = list }, asOutsider: () => { person = false },
+    call, calls, errors, propose, core, setShared: list => { shared = list }, asOutsider: () => { person = false },
     async dm(n = 4) {
       const target = link(dmChannel, n)
       return propose({ key: dmKey(n), service: 'Slack', recipient: 'Slack 私訊', title: '回覆私訊', target, body: '好喔謝謝你', category: 'thanks', risk: 'low' },
@@ -182,4 +184,82 @@ test('the account connected in 直接送出設定 reads before any shared one', 
   const talk = await f.call('conversation', { origin: 'outbox', id: item.id })
   assert.equal(talk.messages.length, 4)
   assert.ok(f.calls.slice(start).every(c => c.token === owner.token))
+})
+
+test('thread history keeps long text and all files across overlapping cursor pages, excluding unrelated replies', async t => {
+  const text = '原始留言'.repeat(1800) + '！'
+  const files = Array.from({ length: 12 }, (_, i) => ({ name: 'notes-' + i }))
+  const f = fixture(t, (method, args, all) => {
+    if (method !== 'conversations.replies') return
+    const [root, first, second] = all
+    if (!args.cursor) return { messages: [root, first], response_metadata: { next_cursor: 'opaque+=/' } }
+    return { messages: [root, first, { ...second, text, files, edited: {} }, { ...second, ts: ts(13), thread_ts: ts(9) }] }
+  })
+  const talk = await f.call('conversation', { origin: 'core', id: 'core-1' })
+  assert.deepEqual(talk.messages.map(m => m.ts), [ts(10), ts(11), ts(12)])
+  assert.equal(talk.messages[2].text, text)
+  assert.equal(talk.messages[2].edited, true)
+  assert.deepEqual(talk.messages[2].files, files.map(f => f.name))
+  assert.deepEqual(f.calls.filter(c => c.method === 'conversations.replies').map(c => [c.args.ts, c.args.cursor]),
+    [[ts(10), undefined], [ts(10), 'opaque+=/']])
+})
+
+test('has_more without a cursor pages replies forward and newer DM history back to the target without gaps', async t => {
+  const f = fixture(t, (method, args, all) => {
+    if (method === 'conversations.replies') return args.oldest
+      ? { messages: all.slice(2) } : { messages: all.slice(0, 2), has_more: true }
+    if (method === 'conversations.history' && args.oldest) return args.latest
+      ? { messages: [all[4]] } : { messages: [{ ...all[4], ts: ts(6) }], has_more: true }
+  })
+  const thread = await f.call('conversation', { origin: 'core', id: 'core-1' })
+  assert.deepEqual(thread.messages.map(m => m.ts), [ts(10), ts(11), ts(12)])
+  const replies = f.calls.filter(c => c.method === 'conversations.replies').at(-1).args
+  assert.equal(replies.oldest, ts(11))
+  assert.equal(replies.inclusive, 'false')
+  const item = await f.dm(4)
+  const talk = await f.call('conversation', { origin: 'outbox', id: item.id })
+  assert.deepEqual(talk.messages.map(m => m.ts), [ts(1), ts(2), ts(4), ts(5), ts(6)])
+  const later = f.calls.filter(c => c.method === 'conversations.history').at(-1).args
+  assert.equal(later.oldest, ts(4))
+  assert.equal(later.latest, ts(6))
+  assert.equal(later.inclusive, 'false')
+})
+
+test('a channel URL without a message uses history and earlier pages skip administration-only events', async t => {
+  const f = fixture(t, (method, args, all) => {
+    if (method !== 'conversations.history') return
+    if (!args.latest) return { messages: [all[0]], has_more: true }
+    if (!args.cursor) return { messages: [{ ...all[0], ts: ts(9), subtype: 'channel_join' }], response_metadata: { next_cursor: 'older' } }
+    return { messages: [{ ...all[0], ts: ts(8) }] }
+  })
+  f.core.list = () => [{ id: 'core-1', projectId: 'example', action: 'slack.post', target: 'https://' + host + '/archives/' + channel }]
+  const ref = { origin: 'core', id: 'core-1' }
+  const talk = await f.call('conversation', ref)
+  assert.equal(talk.threaded, false)
+  assert.equal(talk.earlier, true)
+  assert.deepEqual(talk.messages.map(m => m.ts), [ts(10)])
+  const page = await f.call('conversation', { ...ref, before: ts(10) })
+  assert.deepEqual(page.messages.map(m => m.ts), [ts(8)])
+  assert.equal(page.earlier, false)
+})
+
+test('a repeated cursor fails safely instead of returning a partial thread or looping', async t => {
+  const f = fixture(t, (method, args, all) => method === 'conversations.replies' &&
+    { messages: all, response_metadata: { next_cursor: 'same' } })
+  await assert.rejects(f.call('conversation', { origin: 'core', id: 'core-1' }), e => e.code === 'slack_unavailable')
+  assert.equal(f.calls.filter(c => c.method === 'conversations.replies').length, 2)
+})
+
+test('a DM requires a message link and an explicit DM thread stays scoped to its root', async t => {
+  const f = fixture(t)
+  const bare = 'https://' + host + '/archives/' + dmChannel
+  f.core.list = () => [{ id: 'core-1', projectId: 'example', action: 'slack.post', target: bare }]
+  const ref = { origin: 'core', id: 'core-1' }
+  await assert.rejects(f.call('conversation', ref), /找不到這段對話/)
+  assert.equal(f.calls.length, 0)
+  f.core.list = () => [{ id: 'core-1', projectId: 'example', action: 'slack.post', target: link(dmChannel, 4, 4) }]
+  const talk = await f.call('conversation', ref)
+  assert.equal(talk.threaded, true)
+  assert.deepEqual(talk.messages.map(m => m.ts), [ts(4)])
+  assert.ok(!f.calls.some(c => c.method === 'conversations.history'))
 })

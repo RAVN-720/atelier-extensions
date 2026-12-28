@@ -533,3 +533,12 @@ dialog footer { margin-top:16px }
   box-shadow:none;
 }
 [data-part=sync-hint] svg { width:15px; height:15px }
+
+.inbox .agent-notes, .inbox .deliveries {
+  display:grid; min-width:0; gap:10px; overflow-wrap:anywhere;
+  border-top:1px solid var(--hairline); padding-block:12px;
+}
+.inbox .agent-notes h3 { display:flex; align-items:center; gap:6px; color:var(--ink-2) }
+.inbox .agent-notes p { white-space:pre-wrap; line-height:1.6 }
+.inbox .talk-msg strong { overflow-wrap:anywhere; min-width:0 }
+.inbox[data-phone] .msg .receipt { min-width:44px; min-height:44px }

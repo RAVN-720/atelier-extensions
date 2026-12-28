@@ -129,7 +129,7 @@ function activateWorkspace(context, providers) {
   })
   // The page's badge (API 1.27): the number 需要我處理 shows, in conversations.
   view('count', async () => (await requests()).items.length + groupThreads([...queue.list().items.map(fromOutbox),...(core ? core.list() : []).map(fromCore)]).filter(t => t.state === 'pending').length)
-  // The Slack conversation a draft answers (2.15), read live with the account that sends DM replies. Only conversations
+  // Original messages are read with the project or receiving account. Only conversations
   // this page lists qualify: a draft of either queue, or a message a task in progress handles. Nothing is stored.
   view('conversation', async input => {
     const {origin:kind,id,before} = input || {}
@@ -138,7 +138,9 @@ function activateWorkspace(context, providers) {
     let projectId = null, target = null, proof = null
     if (kind === 'outbox') {
       const item = queue.list().items.find(value => value.id === id)
-      if (item && /slack/i.test(item.service)) {
+      if (item && fromOutbox(item).source === 'github') {
+        projectId = item.projectId; target = item.target; proof = queue.proof(id)
+      } else if (item && /slack/i.test(item.service)) {
         projectId = item.projectId; target = item.target
         const intake = queue.proof(id)
         if (isDM(item,intake) && intake?.packageId === 'atelier-slack-triage') proof = intake
@@ -147,9 +149,11 @@ function activateWorkspace(context, providers) {
       const draft = core.list().find(value => value.id === id)
       if (draft) { projectId = draft.projectId; target = draft.action === 'calendar.invite' ? draft.conversation : draft.target }
     } else if (kind === 'message' && core?.messages) {
-      const message = core.messages({includeSynced:true}).items.find(value => value.url === id && messageSource(value) === 'slack')
+      const message = core.messages({includeSynced:true}).items.find(value => value.url === id && (!input.projectId || value.projectId === input.projectId) && ['slack','github'].includes(messageSource(value)))
       if (message) { projectId = message.projectId; target = message.url }
     }
+    if (projectId && before === undefined && require('./github-conversation.cjs').githubPlace(target))
+      return direct.githubConversation(projectId,target,proof)
     const where = place(target)
     if (!projectId || !where) throw new Error('找不到這段對話。')
     // A DM bound to its receiving user is read only with that user's account, the one that sends the reply.

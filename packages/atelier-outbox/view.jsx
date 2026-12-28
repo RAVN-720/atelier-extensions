@@ -84,9 +84,9 @@ function hm(t, zone) {
   if (!formatters.has(zone)) formatters.set(zone, new Intl.DateTimeFormat(getLocale(), { timeZone: zone, month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }))
   return formatters.get(zone).format(t)
 }
-// The Slack conversations drafts answer, read live and kept in this page's memory only (never stored).
+// The conversations drafts answer, read live and kept in this page's memory only (never stored).
 const talks = new Map(), talkListeners = new Set(), talkReads = new Map()
-const talkKey = ref => ref.origin + ':' + ref.id
+const talkKey = ref => JSON.stringify([ref.projectId, ref.origin, ref.id])
 function setTalk(key, patch) {
   talks.set(key, { ...talks.get(key), ...patch })
   talkListeners.forEach(listener => listener())
@@ -102,7 +102,7 @@ function useTalks() {
 }
 // A refresh keeps pages already loaded further back.
 function mergeTalk(old, next) {
-  if (!old || old.channel !== next.channel || old.target !== next.target) return next
+  if (!old || next.kind === 'github' || next.threaded || old.channel !== next.channel || old.target !== next.target) return next
   const first = next.messages[0]?.ts
   const older = first ? old.messages.filter(m => m.ts < first) : []
   return older.length ? { ...next, messages: [...older, ...next.messages], earlier: old.earlier, people: { ...old.people, ...next.people } } : next
@@ -111,7 +111,7 @@ function loadTalk(ref) {
   const key = talkKey(ref)
   if (talkReads.has(key)) return talkReads.get(key)
   setTalk(key, { loading: true })
-  const read = trackRead(call('conversation', { origin: ref.origin, id: ref.id }), 'conversation')
+  const read = trackRead(call('conversation', ref), 'conversation')
     .then(data => setTalk(key, { data: mergeTalk(talks.get(key)?.data, data), error: null, failures: 0, loading: false }),
       error => setTalk(key, { error, failures: (talks.get(key)?.failures || 0) + 1, loading: false }))
     .finally(() => talkReads.delete(key))
@@ -121,7 +121,7 @@ function loadTalk(ref) {
 async function loadEarlier(ref) {
   const key = talkKey(ref), current = talks.get(key)?.data
   if (!current?.messages.length || talkReads.has(key + ':earlier')) return
-  const read = call('conversation', { origin: ref.origin, id: ref.id, before: current.messages[0].ts }).then(page => {
+  const read = call('conversation', { ...ref, before: current.messages[0].ts }).then(page => {
     const latest = talks.get(key)?.data || current
     const seen = new Set(latest.messages.map(m => m.ts))
     setTalk(key, { data: { ...latest, earlier: page.earlier, people: { ...page.people, ...latest.people },
@@ -130,17 +130,24 @@ async function loadEarlier(ref) {
   talkReads.set(key + ':earlier', read)
   return read
 }
-const permalink = /^https:\/\/[a-z0-9-]+\.slack\.com\/archives\/[CDG][A-Z0-9]+\/p\d{16}/
-/** The conversation a thread answers: its newest Slack draft, this package's first, or the message a task handles. */
+const permalink = /^https:\/\/[a-z0-9-]+\.slack\.com\/archives\/[CDG][A-Z0-9]+(?:\/p\d{16}|$)/
+/** The conversation a thread answers: its newest draft, this package's first, or the message a task handles. */
 function talkRef(t) {
+  if (t.source === 'github') {
+    const original = /^https:\/\/github\.com\/[^/]+\/[^/]+\/(pull|issues)\/\d+/
+    const draft = [...t.drafts].reverse().find(d => d.source === 'github' && original.test(d.target))
+    if (draft) return { origin: draft.origin, id: draft.id }
+    const message = t.messages.at(-1)
+    return message && original.test(message.url) ? { origin: 'message', id: message.url, projectId: t.projectId } : null
+  }
   if (t.source !== 'slack') return null
   const latest = t.messages.at(-1)
-  if (latest && (t.state === 'working' || latest.attention) && permalink.test(latest.url)) return { origin: 'message', id: latest.url }
+  if (latest && (t.state === 'working' || latest.attention) && permalink.test(latest.url)) return { origin: 'message', id: latest.url, projectId: t.projectId }
   const drafts = [...t.drafts].reverse().filter(d => d.source === 'slack' && permalink.test(d.target))
   const d = drafts.find(x => x.origin === 'outbox' && x.state === t.state) || drafts.find(x => x.origin === 'outbox') || drafts[0]
   if (d) return { origin: d.origin, id: d.id }
   const m = t.messages[t.messages.length - 1]
-  return m && permalink.test(m.url) ? { origin: 'message', id: m.url } : null
+  return m && permalink.test(m.url) ? { origin: 'message', id: m.url, projectId: t.projectId } : null
 }
 /** 「回覆 <name>」 for a DM or group DM once its conversation names the people in it. */
 function talkTitle(t, talk, known) {
@@ -241,18 +248,16 @@ const canSkip = t => t.source === 'slack' && t.state === 'working'
 
 function previewText(t) {
   if (t.preview != null) return t.preview
-  const context = [...t.drafts].reverse().find(d => d.context)
   const message = t.messages[t.messages.length - 1]
   const lead = [...t.drafts].reverse().find(d => d.state === t.state) || t.drafts[t.drafts.length - 1]
-  const speaker = context?.recipient && context.recipient !== t.place ? context.recipient + '：' : ''
   return t.request ? t.task : !lead || t.state === 'working' || (t.state === 'attention' && message?.attention)
     ? (lead && message.author && message.text ? message.author + '：' : '') + message.text
-    : context ? speaker + context.context : uiText('新訊息：') + (lead.text || lead.actions?.[0]?.title || '')
+    : message?.text ? [message.author, message.text].filter(Boolean).join('：') : uiText('新訊息：') + (lead.text || lead.actions?.[0]?.title || '')
 }
 
 // This host store is scoped to the package and workspace connection. Persist
 // list presentation only, never action payloads, files or unsaved edits.
-const previewKey = 'inbox-preview-v1'
+const previewKey = 'inbox-preview-v2'
 function savePreview(threads, data) {
   const previews = threads.map(t => ({
     id:t.id, title:t.title, project:t.project, task:t.task, service:t.service, source:t.source,
@@ -638,22 +643,24 @@ function Markup({ parts }) {
     : p.pre ? <pre key={i}>{p.text}</pre> : p.code ? <code key={i}>{p.text}</code>
     : p.bold ? <strong key={i}>{p.text}</strong> : p.italic ? <em key={i}>{p.text}</em> : p.strike ? <s key={i}>{p.text}</s> : p.text)
 }
-const SHOWN = 10
-/** The Slack conversation above the draft: the latest messages up to the one it answers, the owner's own marked. */
 function Conversation({ talk: ref, zone, known, connections }) {
   useUiLocale()
   const all = useTalks()
   const key = talkKey(ref), entry = all.get(key)
-  const [expanded, expand] = useState(false)
   useEffect(() => {
     loadTalk(ref)
+    let last = Date.now()
     const timer = setInterval(() => {
-      if (!document.hidden && talks.get(key)?.error && !needsAccount(talks.get(key).error)) loadTalk(ref)
+      const error = talks.get(key)?.error
+      if (!document.hidden && !needsAccount(error) && (error || Date.now() - last >= 60000)) {
+        last = Date.now()
+        loadTalk(ref)
+      }
     }, 6000)
     return () => clearInterval(timer)
   }, [key])
   if (!entry?.data) {
-    if (entry?.error && !entry.loading && (entry.error.definitive || needsAccount(entry.error) || !bridge.trackRead)) return needsAccount(entry.error)
+    if (entry?.error && !entry.loading && (entry.failures >= 2 || entry.error.definitive || needsAccount(entry.error) || !bridge.trackRead)) return needsAccount(entry.error)
       ? <div className="line talk-note" role="status" data-part="conversation-missing">{failure(entry.error)}<Button onClick={connections}>{uiText("直接送出設定")}</Button></div>
       : <div className="line warning" role="alert" data-part="conversation-error">{failure(entry.error)}<Button onClick={() => loadTalk(ref)}>{uiText("重試")}</Button></div>
     return <LoadingSkeleton label={uiText("對話")}/>
@@ -662,29 +669,23 @@ function Conversation({ talk: ref, zone, known, connections }) {
   const people = { ...Object.fromEntries(Object.entries(known || {}).filter(([k]) => k.startsWith(talk.workspace + '/')).map(([k, v]) => [k.slice(talk.workspace.length + 1), v])), ...talk.people }
   const at = messages.findIndex(m => m.ts === talk.target)
   const upto = at < 0 ? messages.length - 1 : at
-  const head = talk.threaded && messages[0]?.ts === talk.root ? 1 : 0
-  // The last ten up to the message answered, from the owner's last word when that is nearer.
-  let start = Math.max(head, upto + 1 - SHOWN)
-  for (let i = upto; i >= start; i--) if (messages[i].mine) { start = i; break }
-  if (expanded) start = head
-  const hidden = start - head
-  const name = m => m.mine ? uiText('我') : m.bot || people[m.user] || uiText('Slack 成員')
-  const line = m => <div key={m.ts} data-append-key={m.ts} className={'msg talk-msg' + (m.mine ? ' mine' : '')} data-part="conversation-message" data-mine={m.mine || undefined} data-target={m.ts === talk.target || undefined}>
+  const github = talk.kind === 'github'
+  const name = m => github ? m.user : m.mine ? uiText('我') : m.bot || people[m.user] || m.user || uiText('Slack 成員')
+  const line = m => <div key={m.id || m.ts} data-append-key={key + ':' + (m.id || m.ts)} className={'msg talk-msg' + (m.mine ? ' mine' : '')} data-part="conversation-message" data-mine={m.mine || undefined} data-target={m.ts === talk.target || undefined}>
     <span className="avatar" aria-hidden="true">{[...name(m)][0]}</span>
     <div><div className="line"><strong>{name(m)}</strong><small>{hm(Number(m.ts) * 1000, zone)}</small>
+      {github && m.url && <a className="receipt" href={m.url} aria-label={uiText("開啟原串")}><ExternalLink/></a>}
       {m.edited && <small>{uiText("已編輯")}</small>}{m.ts === talk.target && <small className="talk-target">{uiText("回覆這則")}</small>}</div>
-      {m.text && <p><Markup parts={slackMarkup(m.text, people)}/></p>}
-      {m.files.length > 0 && <small className="line talk-files"><Paperclip/>{m.files.join('、')}</small>}
+      {m.text && <p>{github ? m.text : <Markup parts={slackMarkup(m.text, people)}/>}</p>}
+      {m.files?.length > 0 && <small className="line talk-files"><Paperclip/>{m.files.join('、')}</small>}
       {!talk.threaded && m.replies > 0 && <small>{m.replies} {uiText("則討論串回覆")}</small>}</div>
   </div>
-  // A thread keeps its first message on top; earlier replies fold under it.
-  return <section className="conversation" aria-label={uiText("Slack 對話")} data-part="conversation">
-    {head > 0 && line(messages[0])}
-    {hidden > 0 ? <Button className="talk-more" onClick={() => expand(true)}>{uiText("顯示較早的")} {hidden} {uiText("則訊息")}</Button>
-      : !talk.threaded && talk.earlier && <Button className="talk-more" onClick={() => { expand(true); loadEarlier(ref) }}>{uiText("載入較早的訊息")}</Button>}
+  return <section className="conversation" aria-label={github ? uiText("GitHub 對話") : uiText("Slack 對話")} data-part="conversation">
+    {!messages.length && <small>{uiText("目前沒有留言")}</small>}
+    {!talk.threaded && talk.earlier && <Button className="talk-more" onClick={() => loadEarlier(ref)}>{uiText("載入較早的訊息")}</Button>}
     {entry.pageError && <div className="line warning" role="alert">{failure(entry.pageError)}<Button onClick={() => loadEarlier(ref)}>{uiText("重試")}</Button></div>}
-    {messages.slice(start).map((m, i) => <Fragment key={m.ts}>
-      {start + i === upto + 1 && <small className="talk-divider">{uiText("之後的訊息")}</small>}
+    {messages.map((m, i) => <Fragment key={m.id || m.ts}>
+      {i === upto + 1 && <small className="talk-divider">{uiText("之後的訊息")}</small>}
       {line(m)}
     </Fragment>)}
     {entry.error?.definitive && <div className="line warning" role="alert">{failure(entry.error)}<Button onClick={() => loadTalk(ref)}>{uiText("重試")}</Button></div>}
@@ -694,11 +695,14 @@ function Conversation({ talk: ref, zone, known, connections }) {
 function Thread({ t, tab, zone, learning, skip, ignore, back, known, connections, ...rest }) {
   useUiLocale()
   const shownTalk = useTalks().get(t.talk ? talkKey(t.talk) : '')?.data
-  const inTalk = new Set(shownTalk?.messages.map(m => m.ts.replace('.', '')) || [])
-  const heard = new Set(t.messages.map(m => m.text.trim()))
-  const working = t.messages.filter(m => m.text && !inTalk.has(/\/p(\d{16})/.exec(m.url)?.[1]))
-  const contexts = [...new Map(t.drafts.filter(d => d.context && !heard.has(d.context.trim())).map(d => [d.recipient + '\u0000' + d.context, d])).values()]
-  const sent = t.drafts.filter(d => d.state === 'sent')
+  const originals = shownTalk?.messages || []
+  const working = shownTalk ? [] : t.messages.filter(m => m.text)
+  const heard = new Set([...t.messages, ...originals].map(m => m.text.trim()))
+  const notes = [...new Set(t.drafts.map(d => d.context?.trim()).filter(text => text && !heard.has(text)))]
+  // Keep unmatched delivery receipts separate from the platform's current text.
+  const receipts = new Set(originals.flatMap(m => m.url ? [m.url.toLowerCase(), m.id] : [m.ts, m.ts.replace('.', '')]).filter(Boolean))
+  const sent = t.drafts.filter(d => d.state === 'sent' && !receipts.has(d.receipt.toLowerCase()) &&
+    !receipts.has(/\/p(\d{16})/.exec(d.receipt)?.[1]))
   const hidden = ['dismissed', 'superseded']
   const open = t.drafts.filter(d => d.state !== 'sent' && (!hidden.includes(d.state) || tab === d.state))
   const rule = d => learning?.find(r => r.projectId === d.projectId && r.workspace === (d.item.learningScope || d.item.workspace))
@@ -711,12 +715,18 @@ function Thread({ t, tab, zone, learning, skip, ignore, back, known, connections
       {ignore && t.state === 'working' && <Button aria-haspopup="dialog" className="thread-ignore" disabled={rest.busy} onClick={() => ignore(t)}><EyeOff/>{uiText('忽略')}</Button>}
       {skip && canSkip(t) && <Button className={/^https:\/\//.test(t.target) ? 'thread-skip' : 'end thread-skip'} disabled={rest.busy} onClick={() => skip([t])}><SkipForward/>{uiText("略過")}</Button>}
     </header>
-    {(t.talk || working.length > 0 || contexts.length > 0 || sent.length > 0) && <div className="timeline">
+    {(t.talk || working.length > 0) && <div className="timeline">
       {t.talk && <Conversation talk={t.talk} zone={zone} known={known} connections={connections}/>}
-      {contexts.map(d => <blockquote key={d.key}>{d.recipient && <strong>{d.recipient}</strong>}{d.context}</blockquote>)}
       {working.map(m => <blockquote key={m.id} data-append-key={m.id}><strong>{m.author}<small>{hm(m.postedAt, zone)}</small></strong>{m.text}</blockquote>)}
-      {sent.map(d => <Draft key={d.key} d={d} zone={zone} {...rest}/>)}
     </div>}
+    {sent.length > 0 && <section className="deliveries">
+      <h3>{uiText("送出紀錄")}</h3>
+      {sent.map(d => <Draft key={d.key} d={d} zone={zone} {...rest}/>)}
+    </section>}
+    {notes.length > 0 && <aside className="agent-notes">
+      <h3><Bot aria-hidden="true"/>{uiText("Agent 補充")}</h3>
+      {notes.map(text => <p key={text}>{text}</p>)}
+    </aside>}
     {open.map(d => <Draft key={d.key} d={d} zone={zone} rule={rule(d)} {...rest}/>)}
     {t.tasks.length > 0 && <Working tasks={t.tasks} openTask={rest.openTask}/>}
   </article>
@@ -1099,7 +1109,7 @@ function Inbox() {
     .sort(orders[ordering])
   // A phone detail stays open when an edit removes the last search match.
   const selected = !data?.previews && (mobile ? threads : rows).find(t => t.id === current && (t.state === tab || leaving.has(t.id)))
-  const candidate = selected || rows[0]
+  const candidate = selected || (mobile ? null : rows[0])
   const item = candidate?.preview != null ? null : candidate
   // 略過 needs host API 1.31; an older host lists 正在處理中 without it.
   const ignore = !data?.previews && tab === 'working' && data?.canIgnore ? thread => {
@@ -1112,7 +1122,7 @@ function Inbox() {
   const chosen = data?.previews ? [] : eligible.filter(t => picked.has(t.id))
   const barExit = useExit(selectable && chosen.length > 0, 200)
   // Rows name the people of a DM, so the conversations on this tab load one at a time, the newest first.
-  const unread = rows.filter(t => t.talk && t.drafts.length && !talkCache.has(talkKey(t.talk))).slice(0, 12).map(t => t.talk)
+  const unread = rows.filter(t => t.talk && t.source === 'slack' && /\/archives\/[DG]/.test(t.target) && t.drafts.length && !talkCache.has(talkKey(t.talk))).slice(0, 12).map(t => t.talk)
   useEffect(() => {
     let stopped = false
     ;(async () => { for (const ref of unread) { if (stopped) return; await loadTalk(ref) } })()
