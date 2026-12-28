@@ -74,9 +74,12 @@ exports.register = function register(context, { connections, operations, prepare
     const read = reads.has(request.operation)
     if (!read) check(store().prepare("SELECT COUNT(*) AS n FROM service_requests WHERE task=? AND state='pending'").get(origin.taskId).n < 20)
     const requestId = randomUUID()
-    store().prepare("INSERT INTO service_requests VALUES (?,?,?,?,?,?,?,?,?,?,?,NULL,?)")
-      .run(requestId, ...args, JSON.stringify(origin), payload, fingerprint, c.account, label(c), binding(c), read ? 'sending' : 'pending', Date.now())
+    store().prepare("INSERT INTO service_requests VALUES (?,?,?,?,?,?,?,?,?,?,'pending',NULL,?)")
+      .run(requestId, ...args, JSON.stringify(origin), payload, fingerprint, c.account, label(c), binding(c), Date.now())
     if (!read) return { id: requestId, state: 'pending' }
+    // Claim synchronously before yielding. Use the same statements as manual review
+    // so cloud stores can enforce the existing SQL allowlist.
+    check(store().prepare("UPDATE service_requests SET state='sending' WHERE id=? AND state='pending'").run(requestId).changes === 1)
     return perform(requestId, origin, c, JSON.parse(payload), binding(c), label(c))
   })
   register('agent.result', ({ id }) => {
@@ -128,7 +131,7 @@ exports.register = function register(context, { connections, operations, prepare
         } catch {
           if (closed) return
           state = 'refused'
-          store().prepare("UPDATE service_requests SET state='refused', payload=NULL WHERE id=? AND state='sending'").run(row.id)
+          store().prepare('UPDATE service_requests SET state=?, result=?, payload=NULL WHERE id=?').run(state, null, row.id)
         }
         await resume(origin, row.id, state)
       }
