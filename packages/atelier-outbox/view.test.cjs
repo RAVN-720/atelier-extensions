@@ -1405,7 +1405,7 @@ test('a phone keeps the same thread through a new question, a delayed original a
   assert.equal($('.thread .agent-notes'),null)
   assert.equal($('.thread .open-thread').href,link(next))
   phase=2;refresh(state(2))
-  await waitFor(()=>$('.thread > .draft .phone-preview')?.textContent.trim()==='New answer')
+  await waitFor(()=>$('.thread > .draft .phone-preview')?.textContent.trim()==='New answer'&&$('.thread .agent-notes')&&$('.thread-row .count'))
   assert.equal($('.thread'),detail)
   assert.equal((await waitFor(()=>$('.thread-row .count'))).textContent,'1')
   assert.equal($('.thread h2').textContent,'New topic')

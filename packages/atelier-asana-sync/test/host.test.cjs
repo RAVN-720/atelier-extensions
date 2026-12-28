@@ -84,7 +84,7 @@ test('the page sees plain refusals; Asana or Atelier error text never reaches it
 test('the status procedure takes no arguments and reports counts, not rule content', async t => {
   const h = await fixture(t)
   await assert.rejects(h.call('asanaSync.status', { verbose: true }), /no arguments/)
-  assert.deepEqual(await h.call('asanaSync.status'), { configured: false, enabled: false, intervalMs: 300_000, running: false, lastScheduled: null })
+  assert.deepEqual(await h.call('asanaSync.status'), { configured: false, enabled: false, intervalMs: 900_000, running: false, lastScheduled: null })
   h.stub.behavior.state = { rules: [{ name: 'Course Ops', enabled: false }], lastRun: { ok: true } }
   const status = await h.call('asanaSync.status', {})
   assert.deepEqual([status.configured, status.enabled, status.lastScheduled], [true, false, { ok: true }])
@@ -93,12 +93,18 @@ test('the status procedure takes no arguments and reports counts, not rule conte
 
 test('the schedule starts once, and finished tasks trigger one writeback within seconds', async t => {
   const h = await fixture(t)
-  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 10_000_000 })
+  // The last round before this restart ended five minutes ago.
+  h.stub.behavior.state = { rules: [], lastRun: { at: new Date(9_700_000).toISOString() } }
   h.host.start()
   h.host.start()
   assert.equal(h.host.events.listeners.length, 1)
-  const settle = () => new Promise(resolve => setImmediate(resolve))
-  t.mock.timers.tick(300_000)
+  const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)) }
+  await settle()
+  t.mock.timers.tick(599_000)
+  await settle()
+  assert.deepEqual(h.stub.calls, [])
+  t.mock.timers.tick(1_000)
   await settle()
   assert.deepEqual(h.stub.calls, [['run', 'scheduled']])
 
@@ -109,6 +115,19 @@ test('the schedule starts once, and finished tasks trigger one writeback within 
   t.mock.timers.tick(10_000)
   await settle()
   assert.deepEqual(h.stub.calls.map(([name]) => name), ['run', 'writebackOnly'])
+})
+
+test('a round missed while the host was down runs at the start, then every 15 minutes', async t => {
+  const h = await fixture(t)
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 10_000_000 })
+  h.stub.behavior.state = { rules: [], lastRun: { at: 9_000_000 } }
+  const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)) }
+  h.host.start()
+  await settle()
+  assert.equal(h.stub.calls.length, 1)
+  t.mock.timers.tick(900_000)
+  await settle()
+  assert.equal(h.stub.calls.length, 2)
 })
 
 test('a version 1 account still reads its token from the project vault', async t => {

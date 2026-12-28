@@ -178,7 +178,7 @@ test('requests keep their distance and wait as long as Notion asks', async () =>
 })
 
 /** The package with fake vault items: token `sample` is one person, `other` another. */
-function installed(t, w) {
+function installed(t, w, db = new DatabaseSync(':memory:'), before) {
   const people = { sample: ME, other: OTHER }
   t.mock.method(globalThis, 'fetch', async (address, init) => {
     const token = init.headers.Authorization.slice(7)
@@ -199,8 +199,8 @@ function installed(t, w) {
     c: { id: 'c', name: 'C_TOKEN', scope: 'global', projectId: null, projectName: null, value: 'sample' },
     bad: { id: 'bad', name: 'BAD_TOKEN', scope: 'global', projectId: null, projectName: null, value: 'expired' },
   }
-  const db = new DatabaseSync(':memory:')
   p.db = db
+  if (before) Object.assign(p, { secrets: before.secrets, grants: before.grants, routed: before.routed })
   activate({
     id: 'sync',
     onDispose: (fn) => (p.dispose = fn),
@@ -450,4 +450,40 @@ test('auto-skip resolves the exact inbound author and page, consumes skipped com
   await p.idle()
   assert.equal(p.routed.length, 4)
   assert.equal(p.routed.at(-1).at, Date.parse(iso(5)))
+})
+
+test('a host restart keeps the last status and does not read the pages again until the round is due', async t => {
+  const w = world(t)
+  w.add(1)
+  w.say(id(1), id(1), 1, 1, 1)
+  const p = installed(t, w)
+  await p.commands.connect({ credential: 'a' })
+  const [{ id: key }] = await p.list()
+  await p.commands.configure({ id: key, projectId: 'one', workflowId: 'flow', enabled: true })
+  await p.idle()
+  const [{ rules: [{ status }] }] = await p.list()
+  assert.ok(status.at)
+
+  // The store outlives the process; the package closes its own handle on dispose.
+  const copy = () => {
+    const db = new DatabaseSync(':memory:')
+    for (const { name, sql } of p.db.prepare("SELECT name, sql FROM sqlite_master WHERE type='table'").all()) {
+      db.exec(sql)
+      for (const row of p.db.prepare(`SELECT * FROM "${name}"`).all()) {
+        db.prepare(`INSERT INTO "${name}" VALUES(${Object.keys(row).map(() => '?')})`).run(...Object.values(row))
+      }
+    }
+    return db
+  }
+  const soon = installed(t, w, copy(), p)
+  assert.equal((await soon.list())[0].busy, false)
+  assert.deepEqual((await soon.list())[0].rules[0].status, status)
+
+  const db = copy(), row = JSON.parse(db.prepare('SELECT data FROM connections').get().data)
+  for (const last of Object.values(row.last)) last.at -= 15 * 60_000
+  db.prepare('UPDATE connections SET data=?').run(JSON.stringify(row))
+  const later = installed(t, w, db, p)
+  assert.equal((await later.list())[0].busy, true)
+  await later.idle()
+  assert.ok((await later.list())[0].rules[0].status.at >= status.at)
 })
