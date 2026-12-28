@@ -1,6 +1,6 @@
 const {test}=require('node:test')
 const assert=require('node:assert/strict')
-const {locate,fromOutbox,fromCore,coreEdit,groupThreads,groupRows,orders,slackRef,slackText}=require('./threads.cjs')
+const {locate,fromOutbox,fromCore,coreEdit,groupThreads,isEarlierReply,groupRows,orders,slackRef,slackText}=require('./threads.cjs')
 
 test('replies to the same conversation share one thread key',()=>{
   const parent='https://sample-team.slack.com/archives/C0SAMPLE1/p1766200000000100'
@@ -166,7 +166,8 @@ test('synced messages share their own project and conversation with each queue',
     assert.equal(state([sent],[m,{...m,postedAt:m.postedAt+2}]),'working')
     assert.equal(state([sent,{...sent,sentAt:m.postedAt+3}],[{...m,postedAt:m.postedAt+2}]),'sent')
     assert.equal(state([{...sent,body:'',actions:[{}]}]),'working')
-    assert.equal(state([sent,{...sent,state:'pending'}]),'pending')
+    assert.equal(state([sent,{...sent,state:'pending'}]),source==='slack'?'sent':'pending')
+    assert.equal(state([sent,{...sent,state:'pending',target:url}]),'pending')
     const action={slack:'slack.post',github:'github.reply',asana:'asana.comment'}[source]
     if(action) {
       const core=fromCore({...sent.item,action})
@@ -175,7 +176,7 @@ test('synced messages share their own project and conversation with each queue',
     }
     const [row]=groupThreads([],[m])
     assert.deepEqual([row.source,row.state,row.title,row.target],[source,'working','Casey',url])
-    const draft=fromOutbox({id:'d',projectId:m.projectId,service,target,state:'pending'})
+    const draft=fromOutbox({id:'d',projectId:m.projectId,service,target:source==='slack'?url:target,state:'pending'})
     for(const state of ['pending','scheduled','sending','attention']) {
       const list=groupThreads([{...draft,state}],[m])
       assert.deepEqual(list.map(t=>[t.source,t.state,t.tasks.length]),[[source,state,1]])
@@ -216,4 +217,52 @@ test('a DM reply covers previous top-level messages of its task but not a follow
   assert.equal(groupThreads([],[first,second]).length,1)
   assert.equal(groupThreads([],[{...first,attention:true}])[0].state,'attention')
   assert.equal(groupThreads([],[{...first,completed:true},{...second,completed:true}])[0].state,'sent')
+})
+
+test('a Slack follow-up owns the row and review actions while earlier drafts stay in history',()=>{
+  const first=message('1766200200',[doing('old','replying')],{author:'Lena',completed:true})
+  const next=message('1766200300',[doing('current','working')],{author:'Mina',place:'#design',text:'Can we change it?'})
+  const earlier=fromOutbox({id:'a',service:'Slack',projectId:'p',title:'Prior topic',taskId:'old',
+    target:first.url,state:'pending',body:'Prior draft',createdAt:next.postedAt+300})
+  const [active,...others]=groupThreads([earlier],[next,first])
+  assert.deepEqual(others,[])
+  assert.deepEqual([active.title,active.place,active.target,active.taskId],['Mina','#design',next.url,'current'])
+  assert.deepEqual([active.state,active.pending,active.currentMessageId,active.currentDraftKey],['working',0,next.id,null])
+  assert.equal(active.tasks[0].state,'working')
+  assert.equal(isEarlierReply(active,earlier),true)
+  assert.deepEqual(active.drafts,[earlier])
+  assert.equal(groupThreads([earlier],[{...next,attention:true}])[0].state,'attention')
+  const current=fromCore({id:'b',projectId:'p',taskId:'current',action:'slack.post',
+    target:next.url,state:'pending',body:'New draft',createdAt:next.postedAt+100})
+  for(const rows of [[next,first],[first],[]]){
+    const [review]=groupThreads([current,earlier],rows)
+    assert.equal(review.id,active.id)
+    assert.deepEqual([review.state,review.pending,review.currentDraftKey,review.target],['pending',1,current.key,next.url])
+    assert.equal(review.currentMessageId,rows.includes(next)?next.id:null)
+    assert.equal(isEarlierReply(review,earlier),true)
+    assert.equal(isEarlierReply(review,current),false)
+    assert.deepEqual(review.drafts.map(d=>d.key),[current.key,earlier.key])
+  }
+  const sent = {...current,state:'sent',sentAt:next.postedAt+500}
+  for(const rows of [[],[first]]){
+    const [delivered]=groupThreads([earlier,sent],rows)
+    assert.deepEqual([delivered.state,delivered.pending,delivered.target,delivered.currentMessageId],['sent',0,next.url,null])
+    assert.equal(isEarlierReply(delivered,earlier),true)
+  }
+  const [done]=groupThreads([earlier],[first,{...next,completed:true}])
+  assert.deepEqual([done.state,done.pending,done.title,done.currentDraftKey],['sent',0,'Mina',null])
+  assert.deepEqual(done.drafts,[earlier])
+})
+
+test('only older pending Slack channel replies with an exact permalink become history',()=>{
+  const first=message('1766200200',[doing('t','working')])
+  const next={...first,id:'next',url:first.url.replace('000100?','000101?')}
+  const draft=fromOutbox({id:'a',service:'Slack',projectId:'p',target:first.url,state:'pending'})
+  const [thread]=groupThreads([draft],[next,first])
+  assert.equal(thread.currentMessageId,next.id)
+  assert.equal(isEarlierReply(thread,draft),true)
+  for(const change of [{target:next.url},{target:''},{source:'github'},{state:'scheduled'},{state:'attention'},
+    {state:'sent'},{state:'sending'},{invite:{}},{target:first.url.replace('/C0','/D0')}]){
+    assert.equal(isEarlierReply(thread,{...draft,...change}),false)
+  }
 })

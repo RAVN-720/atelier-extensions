@@ -159,7 +159,7 @@ const coreTitles = {
   'asana.comment': 'Asana 任務留言', 'asana.description': 'Asana 任務說明', 'asana.complete': 'Asana 任務狀態', 'asana.assign': 'Asana 任務改派'
 }
 // Core send states fold into this package's tabs.
-// `working` is a conversation whose message a task is still handling, with no draft to decide.
+// Working means the newest question has no draft to decide yet.
 const states = ['pending', 'attention', 'scheduled', 'sending', 'working', 'sent', 'superseded', 'dismissed']
 
 /** One draft as the view shows it; `ref` is what its queue needs to decide it. */
@@ -275,11 +275,41 @@ function replyTime(d) {
   const reply = d.origin === 'core' ? replyActions.has(d.item?.action) : d.body?.trim() || d.attachments?.length
   return reply ? d.sentAt : 0
 }
-function threadState(thread) {
+// Slack permalinks carry the source timestamp to the microsecond. A draft
+// may have been written after the follow-up it does not address.
+function channelStamp(url) {
+  const m = slackLink.exec(url)
+  return m?.[3] && /^[CG]/.test(m[2]) ? m[3] + m[4] : ''
+}
+const pendingStamp = d => d.state === 'pending' && d.source === 'slack' && !d.invite ? channelStamp(d.target) : ''
+function latestStamp(thread) {
+  let stamp = ''
+  for (const m of thread.messages) {
+    const next = channelStamp(m.url)
+    if (next > stamp) stamp = next
+  }
+  for (const d of thread.drafts) {
+    const next = d.source === 'slack' && replyTime(d) ? channelStamp(d.target) : pendingStamp(d)
+    if (next > stamp) stamp = next
+  }
+  return stamp
+}
+function isEarlierReply(thread, d) {
+  const stamp = pendingStamp(d)
+  return !!stamp && stamp < (thread.latestSlackStamp ?? latestStamp(thread))
+}
+function threadFocus(thread) {
   const answered = thread.drafts.reduce((at, d) => Math.max(at, replyTime(d)), 0)
   const open = thread.messages.filter(m => !m.completed && !(answered && m.postedAt > 0 && m.postedAt <= answered))
-  const state = open.some(m => m.attention) ? 'attention' : open.length ? 'working' : thread.drafts.length ? 'dismissed' : 'sent'
-  return thread.drafts.reduce((best, d) => rank(d.state) < rank(best) ? d.state : best, state)
+  // Retain earlier drafts in history but exclude them from review and
+  // scheduling counts. A completed follow-up belongs in the completed tab.
+  const visible = thread.drafts.filter(d => !isEarlierReply(thread, d))
+  const finished = !visible.length || visible.length < thread.drafts.length
+  const state = open.some(m => m.attention) ? 'attention' : open.length ? 'working' : finished ? 'sent' : 'dismissed'
+  return { incoming: open.at(-1), visible, state: visible.reduce((best, d) => rank(d.state) < rank(best) ? d.state : best, state) }
+}
+function threadState(thread) {
+  return threadFocus(thread).state
 }
 const latest = thread => Math.max(0, ...(thread.messages || []).map(m => m.postedAt), ...thread.drafts.map(d => Math.max(d.createdAt || 0, d.sentAt || 0)))
 const nextSend = thread => Math.min(Infinity, ...thread.drafts.filter(d => d.sendAt && ['scheduled', 'pending'].includes(d.state)).map(d => d.sendAt),
@@ -319,25 +349,31 @@ function groupThreads(drafts, messages = []) {
     t.messages = [...t.messages || [], m]
   }
   return [...map.values()].map(t => {
-    t.messages = (t.messages || []).sort((a, b) => a.postedAt - b.postedAt)
-    t.tasks = threadTasks(t.messages)
-    if (!t.drafts.length) {
-      const last = t.messages[t.messages.length - 1]
-      const source = messageSource(last)
-      return { ...t, source, service: names[source], project: last.project, projectId: last.projectId, task: t.tasks[0].title, taskId: t.tasks[0].id,
-        title: last.author || t.tasks[0].title, place: last.place || locate(source, last.url).place, target: last.url,
-        state: threadState(t), latest: latest(t), nextSend: Infinity, pending: 0 }
-    }
+    t.messages = (t.messages || []).sort((a, b) => a.postedAt - b.postedAt || channelStamp(a.url).localeCompare(channelStamp(b.url)))
     t.drafts.sort((a, b) => a.createdAt - b.createdAt)
-    // This package's drafts carry a written title; core drafts only name their action.
-    const open = [...t.drafts].reverse().filter(d => d.state === 'pending')
-    const lead = open.find(d => d.origin === 'outbox') || open.find(d => !d.invite) || open[0] ||
-      [...t.drafts].reverse().find(d => d.origin === 'outbox') || t.drafts[t.drafts.length - 1]
-    const state = threadState(t)
-    const incoming = (state === 'working' || (state === 'attention' && lead.state !== 'attention')) && t.messages.at(-1)
-    return { ...t, source: lead.source, service: lead.service, project: lead.project, projectId: lead.projectId, task: lead.task, taskId: lead.taskId,
-      title: lead.title, place: lead.place, target: incoming?.url || lead.target, state, latest: latest(t), nextSend: nextSend(t),
-      pending: t.drafts.filter(d => d.state === 'pending').length }
+    t.latestSlackStamp = latestStamp(t)
+    const { state, incoming, visible } = threadFocus(t)
+    const handling = incoming && (state === 'working' || (state === 'attention' && incoming.attention))
+    const message = handling ? incoming : t.messages.at(-1)
+    const newest = [...visible].reverse()
+    const pending = newest.filter(d => d.state === 'pending')
+    // Prefer a written title to a generic action label for the same question.
+    const draft = pending.find(d => d.origin === 'outbox') || pending.find(d => !d.invite) || pending[0]
+    const lead = draft || newest.find(d => d.origin === 'outbox') || newest[0]
+    t.tasks = threadTasks(t.messages)
+    t.currentMessageId = channelStamp(message?.url) < t.latestSlackStamp ? null : message?.id ?? null
+    t.currentDraftKey = draft?.key ?? null
+    const activity = { state, latest: latest(t), nextSend: nextSend({ drafts: visible }), pending: pending.length }
+    if (handling || !lead || (message && t.currentMessageId && state === 'sent' && visible.length < t.drafts.length)) {
+      const source = messageSource(message)
+      const task = threadTasks([message])[0]
+      if (handling) t.tasks = [task, ...t.tasks.filter(other => other.id !== task.id)]
+      return { ...t, ...activity, source, service: names[source], project: message.project, projectId: message.projectId,
+        task: task.title, taskId: task.id, title: message.author || task.title,
+        place: message.place || locate(source, message.url).place, target: message.url }
+    }
+    return { ...t, ...activity, source: lead.source, service: lead.service, project: lead.project, projectId: lead.projectId,
+      task: lead.task, taskId: lead.taskId, title: lead.title, place: lead.place, target: lead.target }
   })
 }
 
@@ -359,4 +395,4 @@ function groupRows(rows, grouping) {
   return [...groups].sort(([a], [b]) => position(a) - position(b) || a.localeCompare(b, 'zh-Hant'))
 }
 
-module.exports = { slackRef, messageRef, messageSource, slackText, slackMarkup, peopleTitle, sources, names, sourceOf, locate, locateLink, fromOutbox, fromCore, coreEdit, groupThreads, threadState, orders, groupRows, states }
+module.exports = { slackRef, messageRef, messageSource, slackText, slackMarkup, peopleTitle, sources, names, sourceOf, locate, locateLink, fromOutbox, fromCore, coreEdit, groupThreads, threadState, isEarlierReply, orders, groupRows, states }

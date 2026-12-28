@@ -22,7 +22,7 @@ import { useAppend } from '../../view-ui/useAppend'
 import { Voice } from './voice'
 import { DraftInput, DraftText } from './mention-editor'
 
-const { names, fromOutbox, fromCore, coreEdit, groupThreads, orders, groupRows, messageRef, slackRef, slackText, slackMarkup, peopleTitle } = threadsModule
+const { names, fromOutbox, fromCore, coreEdit, groupThreads, isEarlierReply, orders, groupRows, messageRef, slackRef, slackText, slackMarkup, peopleTitle } = threadsModule
 const bridge = globalThis.atelierView
 const call = (method, args = {}) => bridge.call('atelier-outbox.' + method, args)
 const tabs = { get pending() { return uiText('需要我處理') }, get working() { return uiText('正在處理中') }, get scheduled() { return uiText('已排程') }, get sent() { return uiText('已完成') }, get sending() { return uiText('傳送中') }, get attention() { return uiText('需處理') }, get superseded() { return uiText('已失效') }, get dismissed() { return uiText('已略過') } }
@@ -141,8 +141,10 @@ function talkRef(t) {
     return message && original.test(message.url) ? { origin: 'message', id: message.url, projectId: t.projectId } : null
   }
   if (t.source !== 'slack') return null
-  const latest = t.messages.at(-1)
-  if (latest && (t.state === 'working' || latest.attention) && permalink.test(latest.url)) return { origin: 'message', id: latest.url, projectId: t.projectId }
+  const latest = t.messages.find(m => m.id === t.currentMessageId)
+  const current = t.drafts.find(d => d.key === t.currentDraftKey)
+  if (current && permalink.test(current.target)) return { origin: current.origin, id: current.id }
+  if (latest && (t.latestSlackStamp || t.state === 'working' || latest.attention) && permalink.test(latest.url)) return { origin: 'message', id: latest.url, projectId: t.projectId }
   const drafts = [...t.drafts].reverse().filter(d => d.source === 'slack' && permalink.test(d.target))
   const d = drafts.find(x => x.origin === 'outbox' && x.state === t.state) || drafts.find(x => x.origin === 'outbox') || drafts[0]
   if (d) return { origin: d.origin, id: d.id }
@@ -248,10 +250,10 @@ const canSkip = t => t.source === 'slack' && t.state === 'working'
 
 function previewText(t) {
   if (t.preview != null) return t.preview
-  const message = t.messages[t.messages.length - 1]
+  const message = t.latestSlackStamp ? t.messages.find(m => m.id === t.currentMessageId) : t.messages.at(-1)
   const lead = [...t.drafts].reverse().find(d => d.state === t.state) || t.drafts[t.drafts.length - 1]
   return t.request ? t.task : !lead || t.state === 'working' || (t.state === 'attention' && message?.attention)
-    ? (lead && message.author && message.text ? message.author + '：' : '') + message.text
+    ? (lead && message?.author && t.title !== message.author && message.text ? message.author + '：' : '') + (message?.text || '')
     : message?.text ? [message.author, message.text].filter(Boolean).join('：') : uiText('新訊息：') + (lead.text || lead.actions?.[0]?.title || '')
 }
 
@@ -643,7 +645,7 @@ function Markup({ parts }) {
     : p.pre ? <pre key={i}>{p.text}</pre> : p.code ? <code key={i}>{p.text}</code>
     : p.bold ? <strong key={i}>{p.text}</strong> : p.italic ? <em key={i}>{p.text}</em> : p.strike ? <s key={i}>{p.text}</s> : p.text)
 }
-function Conversation({ talk: ref, zone, known, connections }) {
+function Conversation({ talk: ref, zone, known, connections, focus, fallback }) {
   useUiLocale()
   const all = useTalks()
   const key = talkKey(ref), entry = all.get(key)
@@ -663,28 +665,33 @@ function Conversation({ talk: ref, zone, known, connections }) {
     if (entry?.error && !entry.loading && (entry.failures >= 2 || entry.error.definitive || needsAccount(entry.error) || !bridge.trackRead)) return needsAccount(entry.error)
       ? <div className="line talk-note" role="status" data-part="conversation-missing">{failure(entry.error)}<Button onClick={connections}>{uiText("直接送出設定")}</Button></div>
       : <div className="line warning" role="alert" data-part="conversation-error">{failure(entry.error)}<Button onClick={() => loadTalk(ref)}>{uiText("重試")}</Button></div>
-    return <LoadingSkeleton label={uiText("對話")}/>
+    return fallback ? null : <LoadingSkeleton label={uiText("對話")}/>
   }
   const talk = entry.data, messages = talk.messages
   const people = { ...Object.fromEntries(Object.entries(known || {}).filter(([k]) => k.startsWith(talk.workspace + '/')).map(([k, v]) => [k.slice(talk.workspace.length + 1), v])), ...talk.people }
-  const at = messages.findIndex(m => m.ts === talk.target)
+  const at = messages.findIndex(m => focus ? m.ts.replace('.', '') === focus : m.ts === talk.target)
+  const previous = focus ? messages.filter(m => m.ts.replace('.', '') < focus) : []
   const upto = at < 0 ? messages.length - 1 : at
   const github = talk.kind === 'github'
   const name = m => github ? m.user : m.mine ? uiText('我') : m.bot || people[m.user] || m.user || uiText('Slack 成員')
-  const line = m => <div key={m.id || m.ts} data-append-key={key + ':' + (m.id || m.ts)} className={'msg talk-msg' + (m.mine ? ' mine' : '')} data-part="conversation-message" data-mine={m.mine || undefined} data-target={m.ts === talk.target || undefined}>
+  const line = m => <div key={m.id || m.ts} data-append-key={key + ':' + (m.id || m.ts)} className={'msg talk-msg' + (m.mine ? ' mine' : '')} data-part="conversation-message" data-mine={m.mine || undefined} data-target={m === messages[at] || undefined}>
     <span className="avatar" aria-hidden="true">{[...name(m)][0]}</span>
     <div><div className="line"><strong>{name(m)}</strong><small>{hm(Number(m.ts) * 1000, zone)}</small>
       {github && m.url && <a className="receipt" href={m.url} aria-label={uiText("開啟原串")}><ExternalLink/></a>}
-      {m.edited && <small>{uiText("已編輯")}</small>}{m.ts === talk.target && <small className="talk-target">{uiText("回覆這則")}</small>}</div>
+      {m.edited && <small>{uiText("已編輯")}</small>}{m === messages[at] && <small className="talk-target">{uiText("回覆這則")}</small>}</div>
       {m.text && <p>{github ? m.text : <Markup parts={slackMarkup(m.text, people)}/>}</p>}
       {m.files?.length > 0 && <small className="line talk-files"><Paperclip/>{m.files.join('、')}</small>}
       {!talk.threaded && m.replies > 0 && <small>{m.replies} {uiText("則討論串回覆")}</small>}</div>
   </div>
   return <section className="conversation" aria-label={github ? uiText("GitHub 對話") : uiText("Slack 對話")} data-part="conversation">
-    {!messages.length && <small>{uiText("目前沒有留言")}</small>}
+    {!messages.length && !fallback && <small>{uiText("目前沒有留言")}</small>}
     {!talk.threaded && talk.earlier && <Button className="talk-more" onClick={() => loadEarlier(ref)}>{uiText("載入較早的訊息")}</Button>}
     {entry.pageError && <div className="line warning" role="alert">{failure(entry.pageError)}<Button onClick={() => loadEarlier(ref)}>{uiText("重試")}</Button></div>}
-    {messages.map((m, i) => <Fragment key={m.id || m.ts}>
+    {previous.length > 0 && <details className="thread-history">
+      <summary>{uiText('較早的訊息')} ({previous.length})</summary>
+      {previous.map(line)}
+    </details>}
+    {messages.map((m, i) => i >= previous.length && <Fragment key={m.id || m.ts}>
       {i === upto + 1 && <small className="talk-divider">{uiText("之後的訊息")}</small>}
       {line(m)}
     </Fragment>)}
@@ -696,15 +703,21 @@ function Thread({ t, tab, zone, learning, skip, ignore, back, known, connections
   useUiLocale()
   const shownTalk = useTalks().get(t.talk ? talkKey(t.talk) : '')?.data
   const originals = shownTalk?.messages || []
-  const working = shownTalk ? [] : t.messages.filter(m => m.text)
+  // Intake already has the source while Slack fetches the rest of the thread.
+  // A stale or partial conversation must not replace a confirmed follow-up.
+  const focus = t.latestSlackStamp
+  const current = t.messages.find(m => m.id === t.currentMessageId)
+  const missing = focus && current?.text && !originals.some(m => m.ts.replace('.', '') === focus)
+  const working = missing ? [current] : (shownTalk || focus) ? [] : t.messages.filter(m => m.text)
   const heard = new Set([...t.messages, ...originals].map(m => m.text.trim()))
-  const notes = [...new Set(t.drafts.map(d => d.context?.trim()).filter(text => text && !heard.has(text)))]
+  const notes = [...new Set(t.drafts.filter(d => !isEarlierReply(t, d) && (!focus || d.target?.includes('/p' + focus))).map(d => d.context?.trim()).filter(text => text && !heard.has(text)))]
   // Keep unmatched delivery receipts separate from the platform's current text.
   const receipts = new Set(originals.flatMap(m => m.url ? [m.url.toLowerCase(), m.id] : [m.ts, m.ts.replace('.', '')]).filter(Boolean))
   const sent = t.drafts.filter(d => d.state === 'sent' && !receipts.has(d.receipt.toLowerCase()) &&
     !receipts.has(/\/p(\d{16})/.exec(d.receipt)?.[1]))
   const hidden = ['dismissed', 'superseded']
-  const open = t.drafts.filter(d => d.state !== 'sent' && (!hidden.includes(d.state) || tab === d.state))
+  const history = t.drafts.filter(d => isEarlierReply(t, d))
+  const open = t.drafts.filter(d => !isEarlierReply(t, d) && d.state !== 'sent' && (!hidden.includes(d.state) || tab === d.state))
   const rule = d => learning?.find(r => r.projectId === d.projectId && r.workspace === (d.item.learningScope || d.item.workspace))
   return <article className="panel thread">
     <header className="line">
@@ -716,9 +729,15 @@ function Thread({ t, tab, zone, learning, skip, ignore, back, known, connections
       {skip && canSkip(t) && <Button className={/^https:\/\//.test(t.target) ? 'thread-skip' : 'end thread-skip'} disabled={rest.busy} onClick={() => skip([t])}><SkipForward/>{uiText("略過")}</Button>}
     </header>
     {(t.talk || working.length > 0) && <div className="timeline">
-      {t.talk && <Conversation talk={t.talk} zone={zone} known={known} connections={connections}/>}
       {working.map(m => <blockquote key={m.id} data-append-key={m.id}><strong>{m.author}<small>{hm(m.postedAt, zone)}</small></strong>{m.text}</blockquote>)}
+      {t.talk && <Conversation talk={t.talk} zone={zone} known={known} connections={connections} focus={focus} fallback={working.length > 0}/>}
     </div>}
+    {t.tasks.length > 0 && t.state === 'working' && <Working tasks={t.tasks} openTask={rest.openTask}/>}
+    {open.map(d => <Draft key={d.key} d={d} zone={zone} rule={rule(d)} {...rest}/>)}
+    {history.length > 0 && <details className="thread-history earlier-drafts">
+      <summary>{uiText('較早的草稿')} ({history.length})</summary>
+      {history.map(d => <Draft key={d.key} d={d} zone={zone} rule={rule(d)} {...rest}/>)}
+    </details>}
     {sent.length > 0 && <section className="deliveries">
       <h3>{uiText("送出紀錄")}</h3>
       {sent.map(d => <Draft key={d.key} d={d} zone={zone} {...rest}/>)}
@@ -727,8 +746,7 @@ function Thread({ t, tab, zone, learning, skip, ignore, back, known, connections
       <h3><Bot aria-hidden="true"/>{uiText("Agent 補充")}</h3>
       {notes.map(text => <p key={text}>{text}</p>)}
     </aside>}
-    {open.map(d => <Draft key={d.key} d={d} zone={zone} rule={rule(d)} {...rest}/>)}
-    {t.tasks.length > 0 && <Working tasks={t.tasks} openTask={rest.openTask}/>}
+    {t.tasks.length > 0 && t.state !== 'working' && <Working tasks={t.tasks} openTask={rest.openTask}/>}
   </article>
 }
 
@@ -1108,7 +1126,13 @@ function Inbox() {
     (!needle || [t.project, t.task, t.place, t.title, t.preview, ...t.drafts.flatMap(d => [d.text, d.context, d.task, d.recipient]), ...t.messages.flatMap(m => [m.author, m.text]), ...t.tasks.map(x => x.title)].join(' ').toLowerCase().includes(needle)))
     .sort(orders[ordering])
   // A phone detail stays open when an edit removes the last search match.
-  const selected = !data?.previews && (mobile ? threads : rows).find(t => t.id === current && (t.state === tab || leaving.has(t.id)))
+  const focused = !data?.previews && threads.find(t => t.id === current)
+  const follow = focused && !leaving.has(current) && ['pending','working'].includes(tab) &&
+    ['pending','working'].includes(focused.state) && focused.state !== tab
+  useEffect(() => {
+    if (follow) { setTab(focused.state); pick(new Set()) }
+  }, [follow, focused?.state])
+  const selected = follow ? focused : !data?.previews && (mobile ? threads : rows).find(t => t.id === current && (t.state === tab || leaving.has(t.id)))
   const candidate = selected || (mobile ? null : rows[0])
   const item = candidate?.preview != null ? null : candidate
   // 略過 needs host API 1.31; an older host lists 正在處理中 without it.
@@ -1204,7 +1228,7 @@ function Inbox() {
     const thread = threads.find(t => t.drafts.some(x => x.key === d.key))
     try {
       await run(kind, d, value)
-      const others = thread?.drafts.filter(x => x.key !== d.key && x.state === thread.state).length
+      const others = thread?.drafts.filter(x => x.key !== d.key && x.state === thread.state && !isEarlierReply(thread, x)).length
       if (thread && !others && moves(kind, d)) setLeaving(s => new Set(s).add(thread.id))
       flash(said(kind, d, value))
       await Promise.all([read(), sleep(LEAVE_MS)])
@@ -1217,7 +1241,7 @@ function Inbox() {
   }
   act.fail = fail
   function ask(action) {
-    const drafts = chosen.flatMap(t => t.drafts.filter(d => d.state === state))
+    const drafts = chosen.flatMap(t => t.drafts.filter(d => d.state === state && !isEarlierReply(t, d)))
       .map(d => ({ d, when: action === 'schedule' ? proposal(d) || instant(dayAfter(zone, 1) + 'T10:00', zone) : null }))
     if (!drafts.length) return
     warn(''); setFix(false); review({ action, drafts })
@@ -1351,7 +1375,7 @@ function Inbox() {
     </main>
     {barExit.mounted && <footer className="line bar panel" data-state={barExit.state}>
       <strong>{uiText("已選")} {chosen.length} {uiText("串")}</strong>
-      {tab !== 'working' && <small>{chosen.reduce((n, t) => n + t.drafts.filter(d => d.state === state).length, 0)} {uiText("則草稿")}</small>}
+      {tab !== 'working' && <small>{chosen.reduce((n, t) => n + t.drafts.filter(d => d.state === state && !isEarlierReply(t, d)).length, 0)} {uiText("則草稿")}</small>}
       <div className="line actions end">
         {tab === 'working' ? <Button variant="primary" disabled={busy} onClick={() => skip(chosen)}><SkipForward/>{uiText("略過")}</Button>
           : tab === 'scheduled' ? <Button disabled={busy} onClick={() => ask('cancel')}><Undo2/>{uiText("取消排程")}</Button> : <>
