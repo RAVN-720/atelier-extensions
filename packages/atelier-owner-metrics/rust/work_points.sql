@@ -108,3 +108,9 @@ INSERT INTO work_points_v2_checks (task_id, version, points, rejudged, checked_a
 
 -- drift
 SELECT points, rejudged FROM work_points_v2_checks WHERE version=? AND checked_at>=?
+
+-- adopt
+UPDATE work_points_v2 SET version=? WHERE instr(version, ?) = 1
+
+-- adoptChecks
+UPDATE work_points_v2_checks SET version=? WHERE instr(version, ?) = 1

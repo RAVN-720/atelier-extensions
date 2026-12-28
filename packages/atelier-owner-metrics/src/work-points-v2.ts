@@ -65,7 +65,10 @@ function workPointAnchors(): WorkPointAnchors {
     ? { version: value.version, anchors: value.anchors } : DEFAULT_WORK_POINT_ANCHORS
 }
 
-const workPointsVersion = () => `v2/${workPointAnchors().version}/${host.policyIdentity}`
+/** Identifies the grading standard: the prompt below plus the anchors. A package release that grades
+ * the same way keeps it, so earlier credit still counts. Raise RUBRIC when the prompt changes. */
+const RUBRIC = 'v2'
+const workPointsVersion = () => `${RUBRIC}/${workPointAnchors().version}`
 
 
 type WorkPointState = 'pending' | 'failed' | 'credited' | 'covered' | 'unverified' | 'waiting' | 'excluded'
@@ -270,10 +273,15 @@ function syncWorkPoints(db: Database.Database, now: number): void {
   const upsert = db.prepare(sql.upsert)
   db.transaction(() => {
     const deleted = db.prepare(sql.exclude).run(now).changes
+    // Releases up to 1.3.33 appended their package identity to an unchanged standard.
+    const version = workPointsVersion()
+    const adopted = db.prepare(sql.adopt).run(version, `${version}/`).changes
+    db.prepare(sql.adoptChecks).run(version, `${version}/`)
+    if (adopted) db.prepare(sql.markChanged).run(String(now))
     // Only ledger rows change here. Page by the stable task rowid, never by
     // offset into the shrinking eligible set. Keep all 64 cursor bits as text.
     type Eligible = { cursor: string; id: string; origin: WorkOrigin }
-    let changed = deleted > 0
+    let changed = deleted > 0 || adopted > 0
     for (const rows of ledgerPages<Eligible>(db, first, later, 'cursor', [horizon], workPlan.pageSize)) {
       changed = true
       for (const { id, origin } of rows) {
@@ -283,7 +291,7 @@ function syncWorkPoints(db: Database.Database, now: number): void {
           pointsPolicy().delivery_state(task.status === 'canceled', task.status === 'done', !!live,
             !!live && task.points !== null && task.judged_key === live.key,
             !!live && task.state === 'failed' && task.evidence_key === live.key)]
-        upsert.run({ id: task.id, version: workPointsVersion(), state, estimate: JSON.stringify({ v1Points: task.v1, complexity: task.complexity }),
+        upsert.run({ id: task.id, version, state, estimate: JSON.stringify({ v1Points: task.v1, complexity: task.complexity }),
           liveKind: live?.kind ?? null, liveAt: live?.at ?? null, key: live?.key ?? null, requestedAt: task.created_at, origin,
           projectId: task.project_id, parentId: task.parent_task_id, now })
         // An unverified row with a recorded commit was redelivered with a new head:
