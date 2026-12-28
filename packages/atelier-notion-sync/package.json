@@ -1,11 +1,11 @@
 {
   "name": "atelier-notion-sync",
-  "version": "1.7.3",
+  "version": "1.7.4",
   "displayName": "Notion",
   "displayNames": {"zh-TW": "Notion", "en": "Notion"},
   "tags": ["notion", "comments", "sync"],
   "category": "integration",
-  "description": "連接 Notion，搜尋或編輯頁面和資料庫、同步留言，並確認任務提出的操作。",
+  "description": "連接 Notion，搜尋或編輯頁面和資料庫、同步留言，並審核任務提出的變更。",
   "private": true,
   "main": "./index.cjs",
   "engines": {

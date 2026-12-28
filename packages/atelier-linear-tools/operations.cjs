@@ -29,6 +29,7 @@ const documents = {
 }
 exports.register = (context, connections, authorize) => service(context, {
   base: 'https://api.linear.app/', connections, authorize,
+  readPosts: Object.keys(documents).filter(name => /^query\b/.test(documents[name])),
   routes: Object.fromEntries(Object.keys(documents).map(name => [name, 'POST graphql'])),
   encode: (operation, variables) => ({ query: documents[operation], variables }),
   checkResponse(result) {
