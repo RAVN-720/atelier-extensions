@@ -18,6 +18,8 @@ test('chat instructions stay within their budget and keep both triggers', () => 
   const items = text.split(/^[-*] /m).map(item => item.trim()).filter(Boolean)
   const decisions = [
     item => item.includes('delivery wake') && item.includes('$ATELIER_TASK_HELPER') && pointers(item).length === 1,
+    item => /guide.*unavailable/i.test(item) && /wake.*fields/i.test(item) &&
+      /report.*missing.*incomplete.*blocker/i.test(item),
     item => item.includes('{"voiceOnly":true}'),
     item => item.includes('atelier-outbox.agent.propose @draft.json'),
     item => item.includes('A proposal is not a send'),

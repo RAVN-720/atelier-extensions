@@ -1,7 +1,6 @@
 # Replies through Outbox, for agents
 
 - Use the original intake wake's field list when it differs from the general fields below.
-- If the guide is unavailable on a worker, follow the wake's own fields or report the blocker.
 
 Commands run as `node "$ATELIER_TASK_HELPER" extension atelier-outbox.agent.<command> '<JSON>'`, or with `@file.json` for long input.
 
