@@ -1334,6 +1334,28 @@ test('GitHub originals are separate from notes and drafts, with matched receipts
   assert.equal($('.draft textarea.body').value,draft.body)
 })
 
+test('a matched GitHub reply with an instruction shows the reply once and keeps the instruction retry',async t=>{
+  const target='https://github.com/example/notes/pull/9'
+  const draft={...dmItem(),id:'next',service:'GitHub',target,recipient:'Reviewer',body:'Proposed reply'}
+  const sent={...draft,id:'first',state:'sent',receipt:target+'#issuecomment-1',body:'Old wording',
+    request:'Check source',requestState:'failed',requestReason:'Offline'}
+  const messages=[{id:'issuecomment-1',url:target+'#issuecomment-1',user:'Writer',text:'Published reply',ts:'1766200300.000000',mine:true,edited:true}]
+  const calls=[]
+  const {$,all}=mount(t,{async call(path,input){
+    if(path==='atelier-outbox.list')return structuredClone({items:[sent,draft],timeZone:'UTC'})
+    if(path==='atelier-outbox.conversation')return {kind:'github',messages}
+    if(path==='atelier-outbox.retryRequest'){calls.push(input.id);Object.assign(sent,{requestState:'pending',requestReason:''});return sent}
+    assert.fail(path)
+  }})
+  await waitFor(()=>all('.conversation .msg').length===1&&$('.deliveries [data-part=retry-request]'))
+  assert.equal($('.conversation .msg p').textContent,'Published reply')
+  assert.doesNotMatch($('.deliveries').textContent,/Old wording|已送出並核對|Sent and verified/)
+  assert.equal($('.deliveries [data-part=request] p').textContent,'Check source')
+  $('.deliveries [data-part=retry-request]').click()
+  await waitFor(()=>!$('[data-part=retry-request]'))
+  assert.deepEqual(calls,['first'])
+})
+
 test('Slack keeps every earlier reply visible even before the most recent outgoing message',async t=>{
   const messages=Array.from({length:18},(_,i)=>({...talk.messages[0],ts:'1766300400.'+String(100000+i),text:'Post '+i,mine:i===14}))
   const {all}=mount(t,{async call(path){

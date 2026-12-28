@@ -57,6 +57,8 @@ function actions(input) {
 }
 
 const onlyRequest = draft => !!draft.request && !draft.body.trim() && !draft.actions?.length
+// The id is generated here and the text comes only from the reviewer, so nothing an agent wrote reaches the task.
+const requestMessage = (id, request) => `審核者核准訊息匣項目 ${id} 時交辦：\n${request}`
 
 function createQueue({ db, now = Date.now, dispatch, relay, verifyReceipt, isClosed = () => false, validate, intake, dmAccounts = () => [] }) {
   const instance = randomUUID()
@@ -511,8 +513,8 @@ function createQueue({ db, now = Date.now, dispatch, relay, verifyReceipt, isClo
       try {
         const row = get(id)
         check(current(row), '來源已更新，未交給原任務。')
-        const {title,request} = JSON.parse(row.payload)
-        await relay(JSON.parse(row.origin), `審核者核准『${title}』時交辦：\n${request}\n\n訊息匣項目：${id}`)
+        // Agent-written fields (title, target, body) stay out: only the reviewer's text is an instruction.
+        await relay(JSON.parse(row.origin), requestMessage(id, JSON.parse(row.payload).request))
       } catch (error) {
         reason = /^\p{Script=Han}/u.test(error?.message || '') && error.message.length < 140
           ? error.message : '無法接續原任務，請確認任務狀態。'

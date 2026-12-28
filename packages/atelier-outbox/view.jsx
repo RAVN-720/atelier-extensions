@@ -579,7 +579,7 @@ function RequestResult({ d, act, busy }) {
   </div>
 }
 
-function Draft({ mobile, d, zone, rule, settings, act, busy, update, save, revert, uploading, setBody, openTask }) {
+function Draft({ mobile, d, zone, rule, settings, act, busy, update, save, revert, uploading, setBody, openTask, inThread }) {
   useUiLocale()
   const input = useRef(null), box = useRef(null)
   const [preview, show] = useState(null)
@@ -615,9 +615,9 @@ function Draft({ mobile, d, zone, rule, settings, act, busy, update, save, rever
   if (d.state === 'sent') return <div className="msg mine" data-state="sent">
     <span className="avatar" aria-hidden="true">{uiText("我")}</span>
     <div><div className="line"><strong>{uiText("我")}</strong>{d.sentAt && <small>{hm(d.sentAt, zone)}</small>}
-      {!onlyRequest(d) && <small className="sent"><Check/>{d.invite ? uiText('已建立活動並寄出邀請') : uiText('已送出並核對')}</small>}
+      {!onlyRequest(d) && !inThread && <small className="sent"><Check/>{d.invite ? uiText('已建立活動並寄出邀請') : uiText('已送出並核對')}</small>}
       {/^https:\/\//.test(d.receipt) && <a className="receipt" href={d.receipt}><ExternalLink/></a>}</div>
-      {d.invite ? <Invite d={d}/> : !onlyRequest(d) && <p>{d.text ? <DraftText d={d}/> : d.actions?.map(a => a.title).join('、')}</p>}
+      {d.invite ? <Invite d={d}/> : !onlyRequest(d) && !inThread && <p>{d.text ? <DraftText d={d}/> : d.actions?.map(a => a.title).join('、')}</p>}
       {d.request && <RequestResult d={d} act={act} busy={busy}/>}</div>
   </div>
   const scheduled = d.state === 'scheduled', pending = d.state === 'pending'
@@ -754,8 +754,9 @@ function Thread({ t, tab, zone, learning, skip, ignore, back, known, connections
   const notes = [...new Set(t.drafts.filter(d => !isEarlierReply(t, d) && (!focus || d.target?.includes('/p' + focus))).map(d => d.context?.trim()).filter(text => text && !heard.has(text)))]
   // Keep unmatched delivery receipts separate from the platform's current text.
   const receipts = new Set(originals.flatMap(m => m.url ? [m.url.toLowerCase(), m.id] : [m.ts, m.ts.replace('.', '')]).filter(Boolean))
-  const sent = t.drafts.filter(d => d.state === 'sent' && (d.request || !receipts.has(d.receipt.toLowerCase()) &&
-    !receipts.has(/\/p(\d{16})/.exec(d.receipt)?.[1])))
+  const shown = d => receipts.has(d.receipt.toLowerCase()) || receipts.has(/\/p(\d{16})/.exec(d.receipt)?.[1])
+  // A matched reply already appears in the thread; only its instruction result stays here.
+  const sent = t.drafts.filter(d => d.state === 'sent' && (d.request || !shown(d)))
   const hidden = ['dismissed', 'superseded']
   const history = t.drafts.filter(d => isEarlierReply(t, d))
   const open = t.drafts.filter(d => !isEarlierReply(t, d) && d.state !== 'sent' && (!hidden.includes(d.state) || tab === d.state))
@@ -781,7 +782,7 @@ function Thread({ t, tab, zone, learning, skip, ignore, back, known, connections
     </details>}
     {sent.length > 0 && <section className="deliveries">
       <h3>{uiText("送出紀錄")}</h3>
-      {sent.map(d => <Draft key={d.key} d={d} zone={zone} {...rest}/>)}
+      {sent.map(d => <Draft key={d.key} d={d} zone={zone} inThread={shown(d)} {...rest}/>)}
     </section>}
     {notes.length > 0 && <aside className="agent-notes">
       <h3><Bot aria-hidden="true"/>{uiText("Agent 補充")}</h3>
