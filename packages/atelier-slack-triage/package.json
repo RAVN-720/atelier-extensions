@@ -48,6 +48,25 @@
         "hostRequests": [
           "pick-credential"
         ]
+      },
+      {
+        "script": "./dist/view.js",
+        "style": "./dist/view.css",
+        "id": "atelier-slack-triage.connection",
+        "slot": "workspace.page",
+        "title": "Slack 連線",
+        "titles": {"zh-TW": "Slack 連線", "en": "Slack connections"},
+        "procedures": [
+          "atelier-slack-triage.list",
+          "atelier-slack-triage.channels",
+          "atelier-slack-triage.route",
+          "atelier-slack-triage.sync",
+          "atelier-slack-triage.connect",
+          "atelier-slack-triage.disconnect"
+        ],
+        "hostRequests": [
+          "pick-credential"
+        ]
       }
     ],
     "shareCredentialsWith": [

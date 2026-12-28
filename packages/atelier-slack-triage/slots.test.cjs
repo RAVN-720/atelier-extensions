@@ -588,7 +588,7 @@ test('one credential loss across DM and mention checks opens the affected accoun
   await f.commands.list()
   await read()
   assert.equal(posts.length, 1)
-  assert.deepEqual(posts[0].target, { kind: 'view', viewId: 'example.settings', params: { connectionId: slot } })
+  assert.deepEqual(posts[0].target, { kind: 'view', viewId: 'example.connection', params: { connectionId: slot } })
   assert.equal(posts[0].kind, 'reconnect')
   assert.match(posts[0].title, /alpha.slack.com/)
   assert.match(posts[0].body, /使用者權杖/)

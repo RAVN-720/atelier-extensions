@@ -75,7 +75,7 @@ const disabled = '工作區或專案綁定衝突，已停止同步。請核對�
 
 exports.activate = (context) => {
   const ws = context.workspace
-  const notices = require('./reconnect.cjs').reconnect(context)
+  const notices = require('./reconnect.cjs').reconnect(context, context.id + '.connection')
   const db = ws.openStore()
   db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL')
   db.exec('CREATE TABLE IF NOT EXISTS connections(id TEXT PRIMARY KEY, data TEXT NOT NULL)')
