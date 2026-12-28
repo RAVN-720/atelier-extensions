@@ -45,7 +45,7 @@ const workspacesOf = user => (user?.workspaces ?? []).filter(row => gid(row?.gid
 export function createEngine({ dir, secrets, credentials = null, notifications, skips, legacyToken, call, intake = null, network = fetch, now = Date.now }) {
   const store = createStore(dir)
   const refreshing = new Map()
-  const notices = reconnect({ id: 'atelier-asana-sync', workspace: { secrets, notifications } }, 'atelier-asana-sync.connection')
+  const notices = reconnect({ id: 'atelier-asana-sync', workspace: { secrets, notifications } })
 
   // A delayed response for an old grant must not affect its replacement.
   async function refused(account) {

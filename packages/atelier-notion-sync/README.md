@@ -1,6 +1,6 @@
 # Notion
 
-Comments on Notion pages you created become work in Atelier. Requires Atelier API 1.40 and an administrator.
+Comments on Notion pages you created become work in Atelier. Requires Atelier API 1.41 and an administrator.
 
 - **Sign in again.** A previously working connection that loses its authorization opens directly from the inbox. Comments still go through their tasks.
 - **Whose pages.** Every page the token's person created, including pages an agent created with the same token. Pages by other people are not read, so a mention there does not arrive.

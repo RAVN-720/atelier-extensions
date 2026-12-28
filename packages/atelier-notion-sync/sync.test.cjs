@@ -270,14 +270,11 @@ test('a lost Notion sign-in opens its connection once, excluding history, commen
   assert.equal(posts[0].kind, 'reconnect')
   assert.equal(posts[0].memberId, 'member_admin')
   assert.deepEqual(posts[0].target, {
-    kind: 'view', viewId: 'atelier-notion-sync.connection', params: { connectionId: key }
+    kind: 'view', viewId: 'atelier-notion-sync.settings', params: { connectionId: key }
   })
-  const [settings, destination] = require('./package.json').contributes.views
+  const [destination] = require('./package.json').contributes.views
   assert.equal(destination.id, posts[0].target.viewId)
-  assert.equal(destination.slot, 'workspace.page')
-  assert.equal(destination.script, settings.script)
-  assert.deepEqual(destination.procedures, settings.procedures)
-  assert.deepEqual(destination.hostRequests, settings.hostRequests)
+  assert.equal(destination.slot, 'settings.page')
   assert.doesNotMatch(JSON.stringify(posts), /private words|A_TOKEN|expired/)
   await p.commands.connect({ id: key, credential: 'c' })
   await p.idle()

@@ -28,7 +28,7 @@ const matchesAccount = (stored, person) => {
 
 exports.activate = (context) => {
   const ws = context.workspace
-  const notices = require('./reconnect.cjs').reconnect(context, context.id + '.connection')
+  const notices = require('./reconnect.cjs').reconnect(context)
   const db = ws.openStore()
   db.exec('CREATE TABLE IF NOT EXISTS connections(id TEXT PRIMARY KEY, data TEXT NOT NULL)')
   const controller = new AbortController()

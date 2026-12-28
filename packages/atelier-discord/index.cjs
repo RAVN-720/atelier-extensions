@@ -5,7 +5,7 @@ const storage = 'connections-v1'
 
 exports.activate = context => {
   const ws = context.workspace
-  const notices = require('./reconnect.cjs').reconnect(context, context.id + '.connection')
+  const notices = require('./reconnect.cjs').reconnect(context)
   const controller = new AbortController()
   const { signal } = controller
   let servers, loading, running = false, timer

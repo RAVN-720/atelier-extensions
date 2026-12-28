@@ -1,6 +1,6 @@
 {
   "name": "atelier-discord",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "displayName": "Discord",
   "category": "integration",
   "description": "連接 Discord 公告頻道，將求助與意見轉為專案任務，透過訊息匣審核公告和回覆。",
@@ -9,10 +9,10 @@
   "icon": "icon.svg",
   "private": true,
   "main": "./index.cjs",
-  "engines": {"atelier": "^1.40.0", "node": ">=22.13.0"},
+  "engines": {"atelier": "^1.41.0", "node": ">=22.13.0"},
   "contributes": {
     "background": true,
-    "notifications": [{ "id": "reconnect", "title": "需要重新連線 / Reconnect account" }],
+    "notifications": [{ "id": "reconnect", "title": "需要重新連線", "titles": { "zh-TW": "需要重新連線", "en": "Reconnect account" } }],
     "shareCredentialsWith": ["atelier-outbox"],
     "commands": [
       "atelier-discord.list", "atelier-discord.connect", "atelier-discord.bot",
@@ -23,16 +23,6 @@
       "id": "atelier-discord.settings",
       "slot": "settings.page",
       "title": "Discord",
-      "script": "./dist/view.js",
-      "style": "./dist/view.css",
-      "procedures": ["atelier-discord.list", "atelier-discord.connect", "atelier-discord.bot",
-        "atelier-discord.routes", "atelier-discord.sync", "atelier-discord.disconnect"],
-      "hostRequests": ["pick-credential"]
-    }, {
-      "id": "atelier-discord.connection",
-      "slot": "workspace.page",
-      "title": "Discord 連線",
-      "titles": {"zh-TW": "Discord 連線", "en": "Discord connections"},
       "script": "./dist/view.js",
       "style": "./dist/view.css",
       "procedures": ["atelier-discord.list", "atelier-discord.connect", "atelier-discord.bot",

@@ -1,6 +1,6 @@
 {
   "name": "atelier-notion-sync",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "displayName": "Notion",
   "displayNames": {"zh-TW": "Notion", "en": "Notion"},
   "tags": ["notion", "comments", "sync"],
@@ -9,12 +9,12 @@
   "private": true,
   "main": "./index.cjs",
   "engines": {
-    "atelier": "^1.40.0",
+    "atelier": "^1.41.0",
     "node": ">=22.13.0"
   },
   "icon": "icon.svg",
   "contributes": {
-    "notifications": [{ "id": "reconnect", "title": "需要重新登入 / Sign in again" }],
+    "notifications": [{ "id": "reconnect", "title": "需要重新登入", "titles": { "zh-TW": "需要重新登入", "en": "Sign in again" } }],
     "background": true,
     "commands": [
       "atelier-notion-sync.skipRules",
@@ -46,27 +46,6 @@
         "hostRequests": [
           "pick-credential"
         ]
-      },
-      {
-        "script": "./dist/view.js",
-        "style": "./dist/view.css",
-        "id": "atelier-notion-sync.connection",
-        "slot": "workspace.page",
-        "title": "Notion 連線",
-        "procedures": [
-          "atelier-notion-sync.list",
-          "atelier-notion-sync.connect",
-          "atelier-notion-sync.configure",
-          "atelier-notion-sync.disconnect",
-          "atelier-notion-sync.sync"
-        ],
-        "hostRequests": [
-          "pick-credential"
-        ],
-        "titles": {
-          "zh-TW": "Notion 連線",
-          "en": "Notion connections"
-        }
       }
     ]
   },

@@ -1,8 +1,8 @@
 # Changelog
 
-## 2.7.0
+## 2.7.1
 
-- A working account that loses authorization gets one inbox notice with a link to reconnect it (Atelier API 1.40). Comments that tag you still go through their tasks.
+- A working account that loses authorization gets one inbox notice with a link to reconnect it (Atelier API 1.41). Comments that tag you still go through their tasks.
 
 ## 2.6.9
 

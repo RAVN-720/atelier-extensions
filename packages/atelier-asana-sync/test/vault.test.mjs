@@ -174,14 +174,11 @@ test('a lost sign-in opens the affected account once across rules and restarts, 
   assert.equal(posts[0].memberId, 'member_admin')
   assert.equal(posts[0].kind, 'reconnect')
   assert.deepEqual(posts[0].target, {
-    kind: 'view', viewId: 'atelier-asana-sync.connection', params: { connectionId: id }
+    kind: 'view', viewId: 'atelier-asana-sync.settings', params: { connectionId: id }
   })
-  const [settings, destination] = manifest.contributes.views
+  const [destination] = manifest.contributes.views
   assert.equal(destination.id, posts[0].target.viewId)
-  assert.equal(destination.slot, 'workspace.page')
-  assert.equal(destination.script, settings.script)
-  assert.deepEqual(destination.procedures, settings.procedures)
-  assert.deepEqual(destination.hostRequests, settings.hostRequests)
+  assert.equal(destination.slot, 'settings.page')
   assert.doesNotMatch(JSON.stringify(posts), /token-a|A_ASANA_TOKEN|@example/)
   after.credentials.add('a', alex, 'replacement')
   await after.engine.run('scheduled')

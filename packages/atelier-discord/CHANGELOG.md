@@ -1,4 +1,4 @@
-# 1.1.0
+# 1.1.1
 
 - Open the affected server from a reconnect notice when its verified bot or announcement webhook needs replacement. Incoming posts and replies continue to go to tasks.
 

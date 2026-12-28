@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.14.0
+## 1.14.1
 
 - Open the affected Slack account from a reconnect notice after a verified token expires or loses access. Mentions, private messages and thread replies continue to go to tasks.
 

@@ -188,7 +188,7 @@ test('only an established bot or webhook losing access posts a notice for that s
   await assert.rejects(sync())
   assert.equal(posts.length, 1)
   assert.equal(posts[0].kind, 'reconnect')
-  assert.deepEqual(posts[0].target, { kind: 'view', viewId: 'atelier-discord.connection', params: { connectionId: '10' } })
+  assert.deepEqual(posts[0].target, { kind: 'view', viewId: 'atelier-discord.settings', params: { connectionId: '10' } })
   assert.match(posts[0].body, /Bot/)
   s.hookStatus = 404
   await assert.rejects(s.call('agent.announcements'))

@@ -1,6 +1,6 @@
 {
   "id": "atelier-asana-sync",
-  "version": "2.7.0",
+  "version": "2.7.1",
   "engine": { "api": 2 },
   "name": {"zh-TW": "Asana", "en": "Asana"},
   "tags": ["asana", "tasks", "sync"],
@@ -12,7 +12,7 @@
   "permissions": ["network", "files:extension-data", "procedures", "hooks:handlers", "hooks:start"],
   "server": { "api": 1, "main": "index.cjs" },
   "contributes": {
-    "notifications": [{ "id": "reconnect", "title": "需要重新登入 / Sign in again" }],
+    "notifications": [{ "id": "reconnect", "title": "需要重新登入", "titles": { "zh-TW": "需要重新登入", "en": "Sign in again" } }],
     "views": [
       {
         "id": "atelier-asana-sync.settings",
@@ -34,35 +34,6 @@
         ],
         "hostRequests": ["pick-credential"],
         "externalUrls": ["https://app.asana.com/-/oauth_authorize"]
-      },
-      {
-        "id": "atelier-asana-sync.connection",
-        "slot": "workspace.page",
-        "title": "Asana 連線",
-        "script": "./dist/asana-sync-view.js",
-        "style": "./dist/asana-sync-view.css",
-        "procedures": [
-          "atelier-asana-sync.state",
-          "atelier-asana-sync.saveApp",
-          "atelier-asana-sync.startConnect",
-          "atelier-asana-sync.finishConnect",
-          "atelier-asana-sync.connectItem",
-          "atelier-asana-sync.disconnect",
-          "atelier-asana-sync.options",
-          "atelier-asana-sync.preview",
-          "atelier-asana-sync.saveRules",
-          "atelier-asana-sync.runNow"
-        ],
-        "hostRequests": [
-          "pick-credential"
-        ],
-        "externalUrls": [
-          "https://app.asana.com/-/oauth_authorize"
-        ],
-        "titles": {
-          "zh-TW": "Asana 連線",
-          "en": "Asana connections"
-        }
       }
     ]
   }
