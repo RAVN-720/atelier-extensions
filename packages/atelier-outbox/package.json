@@ -1,6 +1,6 @@
 {
   "name": "atelier-outbox",
-  "version": "2.26.0",
+  "version": "2.27.0",
   "displayName": "Outbox",
   "displayNames": {"zh-TW": "待發送匣", "en": "Outbox"},
   "tags": ["messages", "review"],
@@ -127,6 +127,7 @@
     "asana-mentions.cjs",
     "slack-mentions.cjs",
     "conversation.cjs",
+    "github-conversation.cjs",
     "dist/view.js",
     "dist/view.css",
     "docs/agent-replies.md",

@@ -56,7 +56,7 @@ test('drafts for one conversation share a row; edits autosave and a batch confir
   await waitFor(()=>all('.thread-row').length===2)
   assert.deepEqual(all('.group-title strong').map(el=>el.textContent),['Cloud','Leaf'])
   assert.equal($('.thread-row .count').textContent,'2')
-  assert.match($('.thread blockquote').textContent,/When is the release\?/)
+  assert.match($('.thread .agent-notes').textContent,/When is the release\?/)
   assert.equal(all('.thread textarea.body').length,2)
   const box=$('.thread textarea.body')
   type(box,'Changed')
@@ -897,7 +897,7 @@ test('synced conversations use their source, leave skip to Slack and open comple
   await waitFor(()=>$('.thread .open-thread')?.href===messages[2].url)
   assert.match($('.work-task').textContent,/已完成.*Check c/)
   assert.equal($('.msg.mine'),null)
-  assert.deepEqual(calls,[])
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)),[["atelier-outbox.conversation",{origin:"message",id:messages[1].url,projectId:"p"}]])
 })
 
 test('ignore confirms the chosen scope for the active message, keeps tasks and drafts, and can be removed from an empty list',async t=>{
@@ -1264,6 +1264,7 @@ for(const origin of ['core','outbox'])test('auto-skip uses only provider scopes 
       writes.push([path,JSON.parse(JSON.stringify(input))])
     }
   })
+  ;(await waitFor(()=>$(".thread-row button"))).click()
   await waitFor(()=>button('略過'))
   assert.equal($('.split-skip'),null)
   assert.ok(button('忽略規則'))
@@ -1306,4 +1307,39 @@ test('editing a draft keeps the provider menu when the save response is a bare q
   await waitFor(()=>saved)
   arrow.click()
   await waitFor(()=>$('.skip-menu button')?.textContent==='Checklist')
+})
+
+test('GitHub originals are separate from notes and drafts, with matched receipts shown only once', async t=>{
+  const target='https://github.com/example/notes/pull/9'
+  const draft={...dmItem(),id:'next',service:'GitHub',target,recipient:'Reviewer',context:'Internal follow-up',body:'Proposed reply'}
+  const sent={...draft,id:'first',state:'sent',receipt:target+'#issuecomment-1',body:'Old wording'}
+  const messages=['Published reply','Current comment'].map((text,i)=>({
+    id:'issuecomment-'+(i+1),url:target+'#issuecomment-'+(i+1),user:i?'Reviewer':'Writer',
+    text,ts:'1766200300.000000',mine:!i,edited:!i
+  }))
+  const {$,all}=mount(t,{async call(path,input){
+    if(path==='atelier-outbox.list')return structuredClone({items:[sent,draft],timeZone:'UTC'})
+    if(path==='atelier-outbox.conversation')return {kind:'github',messages}
+    assert.fail(path)
+  }})
+  await waitFor(()=>all('.conversation .msg').length===2)
+  assert.deepEqual(all('.conversation .msg p').map(el=>el.textContent),messages.map(m=>m.text))
+  assert.equal($('.agent-notes h3').textContent,'Agent 補充')
+  assert.equal($('.agent-notes p').textContent,draft.context)
+  assert.equal(all('.agent-notes p').length,1)
+  assert.doesNotMatch($('.timeline').textContent,/Internal follow-up|Old wording/)
+  assert.doesNotMatch($('.thread-row').textContent,/Internal follow-up/)
+  assert.equal($('.deliveries'),null)
+  assert.equal($('.draft textarea.body').value,draft.body)
+})
+
+test('Slack keeps every earlier reply visible even before the most recent outgoing message',async t=>{
+  const messages=Array.from({length:18},(_,i)=>({...talk.messages[0],ts:'1766300400.'+String(100000+i),text:'Post '+i,mine:i===14}))
+  const {all}=mount(t,{async call(path){
+    if(path==='atelier-outbox.list')return structuredClone({items:[dmItem()],timeZone:'UTC'})
+    if(path==='atelier-outbox.conversation')return {...talk,threaded:true,root:messages[0].ts,target:messages.at(-1).ts,messages}
+    assert.fail(path)
+  }})
+  await waitFor(()=>all('.conversation .msg').length===18)
+  assert.deepEqual(all('.conversation .msg p').map(el=>el.textContent),messages.map(m=>m.text))
 })

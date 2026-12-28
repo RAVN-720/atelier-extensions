@@ -263,3 +263,14 @@ test('Asana suggestions bind the project, task, account and person before a nati
   await direct.connect({...place,service,credential:'vault-two'})
   await assert.rejects(direct.bind([edited]),/發送帳號/)
 })
+
+test('GitHub history uses the project connection without a write or an implicit grant',async()=>{
+  const {direct,calls}=fixture([{id:42},[{id:9,user:{id:42,login:'Writer'},body:'Full reply',created_at:'2026-11-02T12:00:00Z'}],[],[]])
+  await assert.rejects(direct.githubConversation(item.projectId,item.target),e=>e.code==='account_missing')
+  await direct.connect(place)
+  const talk=await direct.githubConversation(item.projectId,item.target)
+  assert.equal(talk.messages[0].text,'Full reply')
+  assert.equal(talk.messages[0].mine,true)
+  assert.equal(calls.length,4)
+  assert.ok(calls.every(([,method,,auth])=>method==='GET' && auth==='Bearer dummy'))
+})

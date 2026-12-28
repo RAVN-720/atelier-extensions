@@ -137,6 +137,20 @@ function createDirect({ github, asana, accounts, fetch = globalThis.fetch }) {
     throw refuse('找不到收到這則留言的 GitHub 帳號，請在「直接送出設定」連接。')
   }
 
+  async function githubConversation(projectId, target, proof) {
+    const { readGithub } = require('./github-conversation.cjs')
+    const account = await receive(projectId, proof, true) || await accounts.read(key(projectId, 'GitHub'))
+    if (!account?.token) throw refuse('請在「直接送出設定」連接此專案的 GitHub 帳號。')
+    const receiver = proof?.packageId === RECEIVER && /^github:([1-9]\d*):/.exec(proof.key)?.[1]
+    const read = token => readGithub({target, token, fetch, userId:receiver || account.userId})
+    try { return await read(account.token) }
+    catch (error) {
+      if (error.status !== 401) throw error
+      if (!account.oauth) throw refuse('請在「直接送出設定」更新 GitHub 權杖。')
+      return read(await accounts.accessToken(account.credential, account.token))
+    }
+  }
+
   const known = (projectId, service) => accounts.known(key(projectId, service))
 
   async function mentions(item, query, proof) {
@@ -264,6 +278,6 @@ function createDirect({ github, asana, accounts, fetch = globalThis.fetch }) {
     return { receipt:read.url }
   }
 
-  return {validate, dispatch, verifyReceipt, connect, known, bind, receive, mentions}
+  return {validate, dispatch, verifyReceipt, connect, known, bind, receive, mentions, githubConversation}
 }
 module.exports = {createDirect}
