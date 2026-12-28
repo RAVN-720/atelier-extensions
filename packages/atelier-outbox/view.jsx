@@ -2,12 +2,12 @@ import { readConfirmed, saveConfirmed, trackRead } from '../../view-ui/confirmed
 import { useConnectionRead } from '../../view-ui/connection-read'
 import viewCatalog from './messages.compiled.json'
 import { compiledMessages, getLocale, useLocale as useUiLocale } from '../../view-ui/catalog'
-const { t: uiText } = compiledMessages(viewCatalog)
+const { t: uiText, msg } = compiledMessages(viewCatalog)
 // 訊息匣: every outgoing message by conversation thread, this package's proposals and core task-outbox drafts alike.
 import { Fragment, useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { createRoot } from 'react-dom/client'
-import { ArrowDownUp, ArrowLeft, ArrowRight, Bot, CalendarClock, Check, EyeOff, PenLine, ChevronDown, CircleAlert, CircleHelp, CirclePause, Clock, ExternalLink, FileText, Github, Hourglass, ListTodo, MessageSquare, MessageSquareReply,
+import { ArrowDownUp, ArrowLeft, ArrowRight, Bot, CalendarClock, Check, EyeOff, PenLine, Plus, ChevronDown, CircleAlert, CircleHelp, CirclePause, Clock, ExternalLink, FileText, Github, Hourglass, ListTodo, MessageSquare, MessageSquareReply,
   Paperclip, Presentation, Rows3, Search, Send, Settings2, SkipForward, Slack, SlidersHorizontal, Undo2, WifiOff, X } from 'lucide-react'
 import { Button, Checkbox, Input, MultilineInput, Pressable, Radio } from '../../view-ui/Controls'
 import { CredentialButton, credentialLabel } from '../../view-ui/CredentialButton'
@@ -399,7 +399,10 @@ function TimeMenu({ menu, zone, proposal, selected, onPick, title = uiText('送�
   </Popover>
 }
 
-const emptyMessage = d => d.editable && !d.actions?.length && !d.body.trim()
+const onlyRequest = d => !!d.request?.trim() && !d.actions?.length && !d.body.trim()
+const emptyMessage = d => d.editable && !d.actions?.length && !d.body.trim() && !d.request?.trim()
+const requestNotice = () => uiText('不回覆原串，只把指示交給原任務。')
+const requestLabel = () => uiText('核准並交給任務')
 
 const ruleLabel = rule => getLocale() === 'en' && rule.labelEn ? rule.labelEn : rule.label
 
@@ -463,7 +466,7 @@ function SendButton({ d, zone, busy, send }) {
   useUiLocale()
   const menu = useMenu()
   const at = proposal(d)
-  const label = d.actions?.length ? uiText('核准並執行') : uiText('核准並送出')
+  const label = onlyRequest(d) ? requestLabel() : d.actions?.length ? uiText('核准並執行') : uiText('核准並送出')
   return <div className="anchor split-send" data-open={menu.open || undefined}>
     <Button variant="primary" disabled={busy} onClick={() => send(at)}>
       {at ? <CalendarClock/> : <Send/>}{at ? uiText('核准，') + hm(at, zone) + uiText(' 送出') : label}</Button>
@@ -540,7 +543,43 @@ function PhoneEditor({ d, label, value, change, done, busy, opinion }) {
   </dialog>
 }
 
-function Draft({ mobile, d, zone, rule, settings, act, busy, update, save, revert, uploading, setBody, openTask }) {
+function TaskRequest({ d, update, save, busy }) {
+  useUiLocale()
+  const [opened, open] = useState(false)
+  const change = (request, now) => update(d.item, () => ({request}), now)
+  if (!d.editable) return d.request && <div className="follow-up" data-part="request">
+    <strong>{uiText('交給原任務的指示')}</strong><p>{d.request}</p>
+  </div>
+  if (!opened && !d.request) return <Button data-part="add-request" disabled={busy} onClick={() => open(true)}>
+    <Plus/>{uiText('交代原任務')}
+  </Button>
+  return <div className="follow-up" data-part="request">
+    <div className="line"><strong>{msg`核准後交給「${d.task}」`}</strong>
+      <Button className="end" disabled={busy} onClick={() => { open(false); if (d.request) change('', true) }}>
+        {uiText('移除')}
+      </Button>
+    </div>
+    <MultilineInput aria-label={uiText('交給原任務的指示')} autoFocus={opened} rows={2}
+      placeholder={uiText('交代原任務接下來要做的事')} readOnly={busy} value={d.request}
+      onChange={e => change(e.target.value)} onBlur={() => save(d.id)}/>
+    <small>{!d.body.trim() && !d.actions?.length ? requestNotice() : d.body.trim()
+      ? uiText('訊息送出後，原任務會收到這段話並自行處理，例如建立任務或通知其他任務。')
+      : uiText('不回覆原串。核准的操作完成後，才把指示交給原任務。')}</small>
+  </div>
+}
+
+function RequestResult({ d, act, busy }) {
+  useUiLocale()
+  return <div data-part="request">
+    <p>{d.request}</p>
+    {d.requestState === 'failed' ? <div className="line warning" role="alert">
+      <span>{uiText('未能交給原任務：')}{uiText(d.requestReason)}</span>
+      <Button data-part="retry-request" disabled={busy} onClick={() => act('retryRequest', d)}>{uiText('重新交辦')}</Button>
+    </div> : <small>{d.requestState === 'done' ? uiText('已交給原任務') : uiText('等待交給原任務')}</small>}
+  </div>
+}
+
+function Draft({ mobile, d, zone, rule, settings, act, busy, update, save, revert, uploading, setBody, openTask, inThread }) {
   useUiLocale()
   const input = useRef(null), box = useRef(null)
   const [preview, show] = useState(null)
@@ -577,9 +616,10 @@ function Draft({ mobile, d, zone, rule, settings, act, busy, update, save, rever
   if (d.state === 'sent') return <div id={anchor} tabIndex={-1} className="msg mine" data-state="sent">
     <span className="avatar" aria-hidden="true">{uiText("我")}</span>
     <div><div className="line"><strong>{uiText("我")}</strong>{d.sentAt && <small>{hm(d.sentAt, zone)}</small>}
-      <small className="sent"><Check/>{d.invite ? uiText('已建立活動並寄出邀請') : uiText('已送出並核對')}</small>
+      {!onlyRequest(d) && !inThread && <small className="sent"><Check/>{d.invite ? uiText('已建立活動並寄出邀請') : uiText('已送出並核對')}</small>}
       {/^https:\/\//.test(d.receipt) && <a className="receipt" href={d.receipt}><ExternalLink/></a>}</div>
-      {d.invite ? <Invite d={d}/> : <p>{d.text ? <DraftText d={d}/> : d.actions?.map(a => a.title).join('、')}</p>}</div>
+      {d.invite ? <Invite d={d}/> : !onlyRequest(d) && !inThread && <p>{d.text ? <DraftText d={d}/> : d.actions?.map(a => a.title).join('、')}</p>}
+      {d.request && <RequestResult d={d} act={act} busy={busy}/>}</div>
   </div>
   const scheduled = d.state === 'scheduled', pending = d.state === 'pending'
   return <section id={anchor} tabIndex={-1} className="draft" data-state={d.state}>
@@ -598,6 +638,7 @@ function Draft({ mobile, d, zone, rule, settings, act, busy, update, save, rever
       {d.text ? <DraftText d={d}/> : uiText("輸入回覆")} <PenLine aria-hidden="true"/>
     </Pressable> : editable ? <DraftInput field={box} d={d} change={changeBody} busy={busy} call={call}
       onBlur={() => outbox && save(r.id)}/> : d.text && <p className="body"><DraftText d={d}/></p>}
+    {outbox && <TaskRequest d={d} update={update} save={save} busy={busy}/>}
     {r.issue && <div className="line warning" role="alert">{r.issue}<Button onClick={() => save(r.id)}>{uiText("重試")}</Button><Button onClick={() => revert(r.id)}>{uiText("捨棄修改")}</Button></div>}
     {d.actions?.map((a, i) => <div key={i} className="follow-up" data-part="follow-up">
       <div className="line"><strong>{i + 1}. {a.title}</strong>
@@ -714,8 +755,9 @@ function Thread({ t, tab, zone, learning, skip, ignore, back, known, connections
   const notes = [...new Set(t.drafts.filter(d => !isEarlierReply(t, d) && (!focus || d.target?.includes('/p' + focus))).map(d => d.context?.trim()).filter(text => text && !heard.has(text)))]
   // Keep unmatched delivery receipts separate from the platform's current text.
   const receipts = new Set(originals.flatMap(m => m.url ? [m.url.toLowerCase(), m.id] : [m.ts, m.ts.replace('.', '')]).filter(Boolean))
-  const sent = t.drafts.filter(d => d.state === 'sent' && !receipts.has(d.receipt.toLowerCase()) &&
-    !receipts.has(/\/p(\d{16})/.exec(d.receipt)?.[1]))
+  const shown = d => receipts.has(d.receipt.toLowerCase()) || receipts.has(/\/p(\d{16})/.exec(d.receipt)?.[1])
+  // A matched reply already appears in the thread; only its instruction result stays here.
+  const sent = t.drafts.filter(d => d.state === 'sent' && (d.request || !shown(d)))
   const hidden = ['dismissed', 'superseded']
   const history = t.drafts.filter(d => isEarlierReply(t, d))
   const open = t.drafts.filter(d => !isEarlierReply(t, d) && d.state !== 'sent' && (!hidden.includes(d.state) || tab === d.state))
@@ -741,7 +783,7 @@ function Thread({ t, tab, zone, learning, skip, ignore, back, known, connections
     </details>}
     {sent.length > 0 && <section className="deliveries">
       <h3>{uiText("送出紀錄")}</h3>
-      {sent.map(d => <Draft key={d.key} d={d} zone={zone} {...rest}/>)}
+      {sent.map(d => <Draft key={d.key} d={d} zone={zone} inThread={shown(d)} {...rest}/>)}
     </section>}
     {notes.length > 0 && <aside className="agent-notes">
       <h3><Bot aria-hidden="true"/>{uiText("Agent 補充")}</h3>
@@ -792,7 +834,8 @@ function useQueue() {
           next = { ...next, requests: { ...next.requests, items: [...next.requests.items, ...old.requests.items.filter(r => next.requests.failed.includes(r.packageId))] } }
         }
         return old && !old.previews && old.canSkip === next.canSkip && JSON.stringify(old.requests) === JSON.stringify(next.requests) && old.canIgnore === next.canIgnore && JSON.stringify(old.messages) === JSON.stringify(next.messages) && JSON.stringify(old.names) === JSON.stringify(next.names) && JSON.stringify(old.learning) === JSON.stringify(next.learning) && old.items.length === next.items.length &&
-        old.items.every((r, i) => matches(r, next.items[i]) && r.state === next.items[i].state && r.eligible === next.items[i].eligible && r.automatic === next.items[i].automatic) &&
+        old.items.every((r, i) => matches(r, next.items[i]) && r.state === next.items[i].state &&
+          r.requestState === next.items[i].requestState && r.requestReason === next.items[i].requestReason && r.eligible === next.items[i].eligible && r.automatic === next.items[i].automatic) &&
         old.core.length === next.core.length && old.core.every((r, i) => matches(r, next.core[i])) ? old : next
       })
       if (!result.requests?.failed.length) {
@@ -846,7 +889,7 @@ function useQueue() {
       while (drafts.current.has(id)) {
         const draft = drafts.current.get(id)
         try {
-          const next = await call('save', { ...stamp(draft), body: draft.body, mentions: draft.mentions, actions: draft.actions, attachments: draft.attachments.map(f => f.id ? { id: f.id } : { name: f.name, mimeType: f.mimeType, dataBase64: f.dataBase64 }) })
+          const next = await call('save', { ...stamp(draft), body: draft.body, request: draft.request ?? '', mentions: draft.mentions, actions: draft.actions, attachments: draft.attachments.map(f => f.id ? { id: f.id } : { name: f.name, mimeType: f.mimeType, dataBase64: f.dataBase64 }) })
           // A local edit returns a bare queue row. Keep the same source's
           // menu until the next provider refresh revalidates its scopes.
           const sameSource = next.projectId === draft.projectId && next.taskId === draft.taskId && next.target === draft.target
@@ -862,7 +905,7 @@ function useQueue() {
           }) })
         } catch (e) {
           const latest = drafts.current.get(id)
-          if (latest) setDraft(id, { ...latest, issue: failure(e) })
+          if (latest) setDraft(id, { ...latest, issue: uiText(failure(e)) })
           return
         }
       }
@@ -1074,16 +1117,18 @@ function Batch({ batch, zone, close, submit, busy, problem, settings }) {
   useUiLocale()
   const { action, drafts } = batch
   const empty = action !== 'cancel' && drafts.some(({ d }) => emptyMessage(d))
-  const title = action === 'cancel' ? uiText('取消排程') : action === 'send' ? uiText('立即送出') : uiText('依建議時間排程')
+  const title = action === 'cancel' ? uiText('取消排程') : action === 'send' && drafts.every(({d}) => onlyRequest(d))
+    ? requestLabel() : action === 'send' ? uiText('立即送出') : uiText('依建議時間排程')
   return <Modal label={title + ' · ' + drafts.length + uiText(' 則')} close={() => { if (!busy) close() }}>
     <div className="review">{drafts.map(({ d, when }) => <section key={d.key}>
       <small>{d.project} › {d.task}</small>
       <h3>{d.title}</h3>
       <div>{sourceName(d.source, d.service)}{d.place ? ' · ' + d.place : ''}</div>
-      <p>{emptyMessage(d) ? uiText('請先填寫訊息內容。') : d.text ? <DraftText d={d}/> : uiText('僅執行下列操作，不回覆原串。')}</p>
+      <p>{emptyMessage(d) ? uiText('請先填寫訊息內容。') : onlyRequest(d) ? requestNotice() : d.text ? <DraftText d={d}/> : uiText('僅執行下列操作，不回覆原串。')}</p>
       {d.actions?.map((a, i) => <div key={i}><strong>{i + 1}. {a.title}</strong><p>{a.body}</p></div>)}
+      {d.request?.trim() && <div data-part="request"><strong>{uiText('交給原任務的指示')}</strong><p>{d.request.trim()}</p></div>}
       {d.attachments.map(file => <small className="line" key={file.id}><Paperclip/>{file.name}</small>)}
-      <strong>{action === 'cancel' ? uiText('取消排程，不會送出') : when ? hm(when, zone) + uiText(' 送出') : uiText('立即送出')}</strong>
+      <strong>{action === 'cancel' ? uiText('取消排程，不會送出') : onlyRequest(d) ? (when ? hm(when, zone) : requestLabel()) : when ? hm(when, zone) + uiText(' 送出') : uiText('立即送出')}</strong>
     </section>)}</div>
     {problem && <p role="alert">{problem}</p>}
     <footer className="line">{settings && <Button disabled={busy} onClick={settings}>{uiText("直接送出設定")}</Button>}
@@ -1227,6 +1272,7 @@ function Inbox() {
   }
   // One decision on one draft, through the queue that owns it.
   async function run(kind, d, value) {
+    if (kind === 'retryRequest') return call('retryRequest', {id:d.id})
     const skip = kind === 'dismiss' && value ? { skipRule: value } : {}
     if (d.origin === 'core') {
       const edited = kind === 'send' || kind === 'schedule' ? coreEdit(d) : {}
@@ -1250,7 +1296,7 @@ function Inbox() {
     if (!latest || latest.revision <= d.ref.revision) return d.ref
     // A batch can sit open across a refresh. Never substitute another draft for the one reviewed.
     const reviewed = r => JSON.stringify([r.body, (r.mentions || []).map(m => [m.start, m.end, m.id, m.label, m.scope]),
-      r.target, r.recipient, r.service, r.actions,
+      r.target, r.recipient, r.service, r.actions, r.request?.trim() || '', r.taskId,
       r.attachments?.map((f, i) => [d.item.attachments[i]?.id && f.id, f.name, f.size, f.mimeType])])
     if (reviewed(latest) !== reviewed(d.item)) throw Error(uiText('訊息已變更，請重新確認。'))
     return stamp(latest)
@@ -1259,8 +1305,9 @@ function Inbox() {
     const result = await call('decide', { items: refs, action: kind === 'reschedule' ? 'schedule' : kind, ...(value ? { sendAt: value } : {}) })
     if (result?.items) put(result.items)
   }
-  const moves = (kind, d) => kind !== 'reschedule' && !(kind === 'revise' && d.origin === 'outbox')
-  const said = (kind, d, value) => kind === 'send' ? uiText('已核准送出')
+  const moves = (kind, d) => kind !== 'retryRequest' && kind !== 'reschedule' && !(kind === 'revise' && d.origin === 'outbox')
+  const said = (kind, d, value) => kind === 'retryRequest' ? uiText('等待交給原任務')
+    : kind === 'send' ? (onlyRequest(d) ? uiText('已核准交辦') : uiText('已核准送出'))
     : kind === 'schedule' || kind === 'reschedule' ? uiText('已排程 ') + hm(value, zone) + uiText('，可在「已排程」取消')
     : kind === 'cancel' ? (d.origin === 'outbox' ? uiText('已取消排程，回到需要我處理') : uiText('已取消排程，訊息沒有送出'))
     : kind === 'dismiss' ? value ? uiText('已略過，可在「忽略規則」取消自動略過。') : uiText('已略過') : uiText('已交回「') + d.task + uiText('」修改')
@@ -1315,7 +1362,7 @@ function Inbox() {
     running.current = false; lock(false)
     if (problems.length) { warn(problems.join('\n')); setFix(account); return }
     review(null); pick(new Set())
-    flash(batch.action === 'cancel' ? uiText('已取消排程') : batch.action === 'send' ? uiText('已核准送出') : uiText('已排程，可在「已排程」取消'))
+    flash(batch.action === 'send' && batch.drafts.every(({d}) => onlyRequest(d)) ? uiText('已核准交辦') : batch.action === 'cancel' ? uiText('已取消排程') : batch.action === 'send' ? uiText('已核准送出') : uiText('已排程，可在「已排程」取消'))
   }
   // 略過 closes every task handling the conversation, also when a task handles other messages too; nothing is sent.
   async function skip(list) {

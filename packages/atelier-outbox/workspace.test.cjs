@@ -353,3 +353,35 @@ test('a Slack event supplies all skip choices, persists the selected rule and fi
   await call('unignore',{id:saved.id})
   assert.deepEqual(await call('ignored'),[])
 })
+
+test('the reviewer can hand off a direct draft without a service account, only to its original task',async t=>{
+  const commands={},clean=[],calls=[]
+  let person=false
+  const origin={task:'Sample',taskId:'task',project:'Example',projectId:'project',conversationId:'chat'}
+  const ctx={
+    id:'atelier-outbox',features:{register(){}},timeZone:()=> 'UTC',onDispose:f=>clean.push(f),
+    commands:{ValidationError:Error,register:(k,f)=>commands[k]=f},
+    workspace:{openStore:()=>new (require('node:sqlite').DatabaseSync)(':memory:'),fromOwnView:()=>person,
+      currentTask:()=>origin,verify(){},resume:async(o,content)=>calls.push({o,content})}
+  }
+  t.after(()=>clean.reverse().forEach(f=>f()))
+  require('./index.cjs').activate(ctx)
+  const call=(name,input)=>commands['atelier-outbox.'+name](input)
+  const item=await call('agent.propose',{key:'sample',title:'Example',body:'Draft',service:'GitHub',mode:'direct',
+    target:'https://github.com/sample-org/app/pull/7',recipient:'Example'})
+  const request='Update documentation'
+  await assert.rejects(call('save',{...item,request}))
+  await assert.rejects(call('retryRequest',{id:item.id}))
+  person=true
+  const blank=await call('save',{...item,body:'',request:''})
+  await assert.rejects(call('decide',{action:'send',items:[blank]}))
+  const saved=await call('save',{...blank,request})
+  assert.equal(calls.length,0)
+  await call('decide',{action:'send',items:[{...saved,taskId:'other'}]})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(calls.length,1)
+  assert.equal(calls[0].o.taskId,origin.taskId)
+  assert.equal(calls[0].o.conversationId,origin.conversationId)
+  assert.ok(calls[0].content.includes(request))
+  assert.equal((await call('list')).items[0].requestState,'done')
+})

@@ -1,6 +1,6 @@
 {
   "name": "atelier-outbox",
-  "version": "2.30.1",
+  "version": "2.31.0",
   "displayName": "Outbox",
   "displayNames": {"zh-TW": "待發送匣", "en": "Outbox"},
   "tags": ["messages", "review"],
@@ -30,6 +30,7 @@
       "atelier-outbox.count",
       "atelier-outbox.file",
       "atelier-outbox.save",
+      "atelier-outbox.retryRequest",
       "atelier-outbox.mentions",
       "atelier-outbox.decide",
       "atelier-outbox.learning",
@@ -73,6 +74,7 @@
           "atelier-outbox.count",
           "atelier-outbox.file",
           "atelier-outbox.save",
+          "atelier-outbox.retryRequest",
           "atelier-outbox.mentions",
           "atelier-outbox.decide",
           "atelier-outbox.learning",
