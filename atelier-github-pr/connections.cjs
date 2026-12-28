@@ -2,7 +2,7 @@
 const { AsyncLocalStorage } = require('node:async_hooks')
 const { randomUUID } = require('node:crypto')
 const { createGitHub, GitHubError } = require('./github.cjs')
-const { prepareStore, createStore, resolver, ruleOf, ownerName, outdate, round, triggers } = require('./sync.cjs')
+const { skipChoices, skipReceipt, prepareStore, createStore, resolver, ruleOf, ownerName, outdate, round, triggers } = require('./sync.cjs')
 const { migrate } = require('./migrate.cjs')
 const { parsePull, readPullRequest } = require('./pull-request.cjs')
 
@@ -231,7 +231,7 @@ exports.activateConnections = (context) => {
       }
       await round({
         client: client(config, signal, requestsPerRound), app: config.kind === 'oauth', account: config.account, login: config.login,
-        store, intake: ws.intake, rules: () => read(id)?.rules ?? [], only: rules, again, broken, delivered, alive,
+        store, skips, intake: ws.intake, rules: () => read(id)?.rules ?? [], only: rules, again, broken, delivered, alive,
         onLogin: (login) => save({ ...read(id), login }), onList: (found) => listed(id, found),
       })
     } catch (e) {
@@ -416,6 +416,29 @@ exports.activateConnections = (context) => {
       if (person.account !== c.owner) invalid(reasons.other_account)
       return 'Bearer ' + value
     }))
+
+  const skips = require('./source-skips.cjs').createSkipRules(context, 'GitHub', async source => {
+    const { projectId, taskId, target, key } = source || {}
+    const pull = parsePull(target)
+    if (!projectId || !taskId || !pull) return []
+    const suffix = target.slice(('https://github.com/' + pull.name + '/pull/' + pull.number).length)
+    if (suffix && !/^#discussion_r[1-9]\d*$/.test(suffix)) return []
+    const thread = suffix ? Number(suffix.slice('#discussion_r'.length)) : null
+    const { number } = pull
+    for (const c of all()) {
+      if (key && !key.startsWith('github:' + c.account + ':')) continue
+      const store = createStore(db, c.id)
+      const repo = store.repositories().find(r => r.missing === null && r.name.toLowerCase() === pull.name.toLowerCase())
+      if (!repo || store.task(projectId, repo.id, number) !== taskId) continue
+      // Older events and core drafts have a verified PR, but no unambiguous sender.
+      if (!key) return skipChoices(repo, { number })
+      const receipt = store.get(skipReceipt(projectId, repo.id, number, thread))
+      if (!receipt && store.handled(key)) return skipChoices(repo, { number })
+      if (receipt?.key === key && receipt.target === target && receipt.taskId === taskId)
+        return skipChoices(repo, { number, sender: receipt.sender, from: receipt.from })
+    }
+    return []
+  })
 
   const commands = {
     list() {

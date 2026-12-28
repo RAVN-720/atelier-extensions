@@ -6,6 +6,12 @@ const day = 86_400_000
 const rowsPerRound = 200
 const command = 'atelier-outbox.agent.propose'
 
+function parseSource(key, target) {
+  const match = /^notion:([0-9a-f]{32}):([0-9a-f]{32}):([0-9a-f]{32}):[0-9a-f]{32}$/.exec(key)
+  if (!match || target !== url(match[2], match[3])) return
+  return { account: match[1], id: match[2], discussion: match[3], kind: 'page', zh: '頁面', en: 'Page' }
+}
+
 const titleOf = (page) =>
   (Object.values(page.properties || {}).find((p) => p.type === 'title')?.title || page.title || [])
     .map((t) => t.plain_text)
@@ -176,7 +182,7 @@ function events(page, comments, { self, account, projectId, workflowId }) {
     })
 }
 
-async function round({ client, store, config, intake, now = Date.now(), alive = () => true, deliver = work => work() }) {
+async function round({ client, store, config, intake, now = Date.now(), alive = () => true, deliver = work => work(), route = async event => (await intake.route(event)).action !== 'duplicate' }) {
   const self = new Set(config.self)
   let due, total
   if (config.pageId) {
@@ -227,7 +233,11 @@ async function round({ client, store, config, intake, now = Date.now(), alive = 
                 .map(part => part.plain_text ?? part.text?.content ?? '').join('')) ?? null
               if (!intake.ignored?.({ projectId: event.projectId, url: event.target, category })) {
                 if (category) event.messageCategory = category
-                if ((await intake.route(event)).action !== 'duplicate') delivered++
+                const person = thread.get(id).created_by
+                // The same owner may sync several workspaces into one project.
+                const scope = config.workspaceId || config.self[0]
+                const author = { id: scope + ':' + plain(person.id), name: person.name || plain(person.id) }
+                if (await route(event, author, page.title)) delivered++
               }
             }
             store.markRouted(id)
@@ -254,4 +264,4 @@ async function round({ client, store, config, intake, now = Date.now(), alive = 
   return { delivered, failures, pages: total, ...(config.pageId && { title: due[0].title }) }
 }
 
-module.exports = { createStore, round, events }
+module.exports = { createStore, round, events, parseSource }

@@ -73,9 +73,22 @@ function event(server, route, room, root, message) {
   }
 }
 
+// Threads inherit their routed parent channel. Display names never participate in matching.
+function skipChoices(server, route, user, name) {
+  const channel = '#' + (label(route.name) || route.id)
+  const place = { kind: 'channel', subject: server.id + ':' + route.id, label: '頻道 ' + channel, labelEn: 'Channel ' + channel }
+  if (!snowflake(user)) return [place]
+  const person = '@' + (label(name) || user)
+  return [
+    { kind: 'sender', subject: server.id + ':' + user, label: '使用者 ' + person, labelEn: 'User ' + person },
+    place,
+    { kind: 'channelSender', subject: place.subject + ':' + user, label: channel + ' 中的 ' + person, labelEn: person + ' in ' + channel }
+  ]
+}
+
 // Read the next page in snowflake order. The cursor advances only after
 // durable intake. On a crash the host deduplicates the original event key.
-async function poll(server, route, room, get, intake, signal) {
+async function poll(server, route, room, get, intake, signal, skips) {
   const prior = server.cursors[room]
   const after = prior && BigInt(prior) > BigInt(route.start) ? prior : route.start
   const page = await get('/channels/' + room + '/messages?limit=100&after=' + after)
@@ -90,14 +103,24 @@ async function poll(server, route, room, get, intake, signal) {
       const root = room === route.id ? (parent && (server.roots[parent] || parent)) || m.id : room
       if (!m.author.bot) {
         const input = event(server, route, room, root, m)
-        if (!intake.ignored?.({projectId: server.projectId, url: input.scope, text: m.content})) await intake.route(input)
+        const choices = skipChoices(server, route, m.author.id, m.author.username)
+        if (!intake.ignored?.({projectId: server.projectId, url: input.scope, text: m.content}) &&
+            !await skips?.matches(server.projectId, choices)) {
+          const result = await intake.route(input)
+          if (result?.taskId) {
+            const receipts = server.receipts ??= {}
+            receipts[m.id] = { taskId: result.taskId, room, channel: route.id, user: m.author.id, name: label(m.author.username) }
+          }
+        }
       }
       // Keep lineage through our bot's replies without waking another task.
       if (root !== m.id) server.roots[m.id] = root
     }
     server.cursors[room] = m.id
   }
+  const saved = Object.keys(server.receipts || {})
+  for (const id of saved.slice(0, Math.max(0, saved.length - 512))) delete server.receipts[id]
   const roots = Object.keys(server.roots)
   for (const id of roots.slice(0, Math.max(0, roots.length - 4096))) delete server.roots[id]
 }
-module.exports = { Problem, check, link, start, snowflake, webhook, bot, channels, poll }
+module.exports = { skipChoices, Problem, check, link, start, snowflake, webhook, bot, channels, poll }

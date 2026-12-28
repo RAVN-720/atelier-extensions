@@ -58,7 +58,7 @@ async function waitingMentions(asana, task, userGid, after) {
   const described = { gid: `description-${task.gid}`, created_at: task.created_at, created_by: task.created_by, html_text: task.html_notes }
   return [described, ...comments].map(row => ({ id: row.gid, at: Date.parse(row.created_at), author: row.created_by, html: row.html_text }))
     .filter(row => row.at >= after && row.at > own && row.author?.gid !== userGid && mentions(row.html, userGid))
-    .map(row => ({ id: row.id, at: row.at, author: row.author?.name || 'Asana 成員', text: plainText(row.html) }))
+    .map(row => ({ id: row.id, at: row.at, author: row.author?.name || 'Asana 成員', authorId: row.author?.gid, text: plainText(row.html) }))
     .sort((a, b) => a.at - b.at)
 }
 
@@ -86,7 +86,7 @@ function describe(task, waiting, account) {
  * enabled rule with the switch on that covers the Asana task takes it. A round
  * that could not settle a comment reads it again next time.
  */
-export async function importMentions({ rules, accounts, clientFor, call, intake, store, now, countsFor }) {
+export async function importMentions({ skips, rules, accounts, clientFor, call, intake, store, now, countsFor }) {
   const scopes = new Map()
   for (const rule of rules.filter(row => row.enabled && row.mentions)) {
     const key = `${rule.accountId}:${rule.workspaceGid}`
@@ -104,6 +104,7 @@ export async function importMentions({ rules, accounts, clientFor, call, intake,
     const since = saved?.since ?? startedAt - firstLookback, after = saved ? since - overlap : since
     // Finished tasks count only for comments written after the switch went on.
     const from = saved?.from ?? startedAt, done = { ...saved?.done }
+    const receipts = []
     let waitingSince = startedAt
     const hold = waiting => { waitingSince = Math.min(waitingSince, waiting[0].at) }
     try {
@@ -127,8 +128,9 @@ export async function importMentions({ rules, accounts, clientFor, call, intake,
       for (const { task, waiting: batch } of found) {
         const rule = scoped.find(row => row.projectGid == null || task.memberships?.some(entry => entry?.project?.gid === row.projectGid))
         // Settle ignored comments individually, even when other comments in this batch must retry.
+        const skipped = rule && await skips?.filter(rule.atelierProjectId)
         const waiting = batch.filter(row => {
-          if (rule && !intake.ignored?.({ projectId: rule.atelierProjectId, url: taskUrl(task), text: row.text })) return true
+          if (rule && !skipped?.(choices(rule.workspaceGid, task.gid, row.authorId)) && !intake.ignored?.({ projectId: rule.atelierProjectId, url: taskUrl(task), text: row.text })) return true
           done[row.id] = row.at
           return false
         })
@@ -142,7 +144,14 @@ export async function importMentions({ rules, accounts, clientFor, call, intake,
         if (stopped.has(rule.id) || (counts.mentioned ?? 0) + (counts.mentionsMerged ?? 0) >= rule.limit) { hold(waiting); continue }
         try {
           if (!workflows.has(rule.id)) workflows.set(rule.id, await eligibleWorkflows(call, rule))
-          const merged = await deliver({ task, waiting, rule, account, allowed: workflows.get(rule.id), links, call, intake, store })
+          const receivedAt = now()
+          const { merged, taskId } = await deliver({ task, waiting, rule, account, allowed: workflows.get(rule.id), links, call, intake, store })
+          const last = waiting.at(-1)
+          if (taskId) {
+            const sender = gid(last.authorId) && waiting.every(row => row.authorId === last.authorId)
+            receipts.push({ projectId: rule.atelierProjectId, workspace: rule.workspaceGid, taskId, gid: task.gid,
+              at: receivedAt, ...(sender && { authorId: last.authorId, author: String(last.author).replace(/[\p{Cc}\p{Cf}]/gu, '').slice(0, 80) }) })
+          }
           counts[merged ? 'mentionsMerged' : 'mentioned'] = (counts[merged ? 'mentionsMerged' : 'mentioned'] ?? 0) + 1
           settle()
         } catch (error) {
@@ -157,13 +166,14 @@ export async function importMentions({ rules, accounts, clientFor, call, intake,
       waitingSince = since
     }
     await store.update(state => {
+      if (receipts.length) state.mentionSources = [...(state.mentionSources ?? []), ...receipts].slice(-500)
       state.mentions = { ...state.mentions, [key]: { from, since: waitingSince,
         done: Object.fromEntries(Object.entries(done).filter(([, at]) => at >= waitingSince - overlap - day)) } }
     })
   }
 }
 
-/** Returns whether the comment joined existing work. */
+/** Keep the exact destination even when the mention joins a parent or a follow-up. */
 async function deliver({ task, waiting, rule, account, allowed, links, call, intake, store }) {
   const { name, title, notes } = describe(task, waiting, account)
   const url = taskUrl(task), projectId = rule.atelierProjectId, link = links.get(task.gid)
@@ -175,22 +185,22 @@ async function deliver({ task, waiting, rule, account, allowed, links, call, int
   }
   const current = await statusOf(link)
   if (current && current.status !== 'canceled') {
-    return (await submit({ workflowId: allowed.has(current.workflowId) ? current.workflowId : [...allowed][0],
-      external: { source: SOURCE, externalId: task.gid, key: task.gid, url } })).merged
+    return submit({ workflowId: allowed.has(current.workflowId) ? current.workflowId : [...allowed][0],
+      external: { source: SOURCE, externalId: task.gid, key: task.gid, url } })
   }
   const parent = await statusOf(links.get(task.parent?.gid))
   // The task it is a part of is already being worked on.
-  if (parent?.status === 'in_progress') return (await submit({ taskId: parent.id })).merged
+  if (parent?.status === 'in_progress') return submit({ taskId: parent.id })
   // An open task that wrote on this Asana task (an approved message) is working on it, imported or not.
   const working = link ? null : intake.lookup?.({ projectId, source: SOURCE, externalId: task.gid })
-  if (working?.status === 'in_progress') return (await submit({ taskId: working.taskId })).merged
+  if (working?.status === 'in_progress') return submit({ taskId: working.taskId })
   if (link) {
     // Canceled, or handled in another project: that link stays, and its comments share a task of their own.
     const taskId = (await store.read()).mentionTasks?.[task.gid]
     const open = taskId && ['backlog', 'in_progress'].includes((await call('task.get', { id: taskId }))?.status)
     const result = await submit(open ? { taskId } : {})
     await store.update(state => { state.mentionTasks = { ...state.mentionTasks, [task.gid]: result.taskId } })
-    return result.merged
+    return result
   }
   const input = { content: shorten(`${title}\n\n${notes}`, 8000), title, notes, allowedProjectIds: [projectId], allowedWorkflowIds: [...rule.workflowIds],
     workflowOnly: true, externalSource: { source: SOURCE, externalId: task.gid, externalKey: task.gid, title: shorten(name, 500), url } }
@@ -199,5 +209,34 @@ async function deliver({ task, waiting, rule, account, allowed, links, call, int
       mention: true, pending: true, startedAt: Date.now() }
   })
   await routeOwned({ task, rule, input, allowed, call, store })
-  return false
+  return { merged: false, taskId: (await store.read()).ownership[task.gid]?.taskId }
+}
+
+function choices(workspace, task, user, name) {
+  if (!gid(workspace) || !gid(task)) return []
+  const taskOption = { kind: 'task', subject: workspace + ':' + task, label: '任務 ' + task, labelEn: 'Task ' + task }
+  if (!gid(user)) return [taskOption]
+  const who = name ? name + ' (' + user + ')' : user
+  return [
+    { kind: 'sender', subject: workspace + ':' + user, label: '使用者 ' + who, labelEn: 'User ' + who },
+    taskOption,
+    { kind: 'taskSender', subject: workspace + ':' + task + ':' + user,
+      label: '任務 ' + task + ' 中的 ' + who, labelEn: who + ' on task ' + task }
+  ]
+}
+
+// A task link has no per-comment identity. Do not infer a sender from draft text,
+// the assignee, a mixed-author batch, or mentions delivered after this draft.
+export function skipOptions(state, source) {
+  if (!state || !source?.projectId || !source.taskId || typeof source.target !== 'string') return []
+  const matched = /^https:\/\/app\.asana\.com\/(?:0\/\d+\/(\d+)|1\/(\d+)\/(?:project\/\d+\/)?task\/(\d+))(?:\/f)?\/?(?:\?[^#\s]*)?$/.exec(source.target)
+  if (!matched) return []
+  const task = matched[1] || matched[3]
+  const { projectId, taskId, createdAt } = source
+  const row = state.mentionSources?.findLast(r => r.projectId === projectId && r.taskId === taskId && r.gid === task && r.at <= createdAt)
+  const owner = state.ownership[task]
+  const owned = !owner?.pending && owner?.atelierProjectId === projectId && owner.taskId === taskId
+  const workspace = row?.workspace || (owned && owner.workspaceGid)
+  if (!workspace || (matched[2] && matched[2] !== workspace)) return []
+  return choices(workspace, task, row?.authorId, row?.author)
 }

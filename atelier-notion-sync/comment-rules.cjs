@@ -1,9 +1,10 @@
 'use strict'
 const { randomUUID } = require('node:crypto')
+const { createSkipRules } = require('./source-skips.cjs')
 
 // Rules keep their own checkpoints. Legacy accounts use the old account ID as
 // their first rule ID, so the first read after upgrading resumes in place.
-exports.commentRules = ({ db, ws, invalid, controller, explain, release, open, sync, settings, clear, checkpoints }) => {
+exports.commentRules = ({ context, service, parseSource, db, ws, invalid, controller, explain, release, open, sync, settings, clear, checkpoints }) => {
   const running = new Map(), statuses = new Map()
   const closed = () => controller.signal.aborted
   function decode(row) {
@@ -21,6 +22,57 @@ exports.commentRules = ({ db, ws, invalid, controller, explain, release, open, s
     const { workflowId, enabled, owned, personal, watchSince, scopeSince, ...account } = c
     db.prepare('INSERT INTO connections VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data')
       .run(c.id, JSON.stringify({ ...account, rules: c.rules ?? [] }))
+  }
+  // Never derive the author from the connected account, draft body or display name.
+  // Keep a bounded receipt for each exact routed comment. An older draft without a
+  // receipt can still offer document and discussion rules with current host proof.
+  const skips = createSkipRules(context, service, async source => {
+    const { projectId, key, target, taskId } = source
+    const parsed = parseSource(key, target)
+    if (!parsed || !projectId || !taskId) return []
+    const accounts = all().filter(c => c.account === parsed.account && c.rules.some(r => r.projectId === projectId))
+    if (!accounts.length) return []
+    const matches = accounts.flatMap(c => (c.commentReceipts || []).filter(r => r.key === key && r.projectId === projectId))
+    if (matches.length) {
+      const [receipt] = matches
+      if (matches.length !== 1 || receipt.taskId !== taskId) return []
+      return choices(parsed, receipt.author, receipt.title)
+    }
+    return ws.intake.current?.({ projectId, key, target }) ? choices(parsed) : []
+  })
+  const clean = text => typeof text === 'string' ? text.replace(/[\p{Cc}\p{Cf}]/gu, '').trim().slice(0, 90) : ''
+  function choices({ id, discussion, kind, zh, en }, author, title) {
+    const place = clean(title) || id
+    const selection = [
+      { kind, subject: id, label: zh + ' · ' + place, labelEn: en + ' · ' + place },
+      { kind: 'thread', subject: id + ':' + discussion, label: '這串留言 · ' + place + ' · ' + discussion,
+        labelEn: 'This discussion · ' + place + ' · ' + discussion },
+    ]
+    if (!author?.id) return selection
+    const who = clean(author.name) || author.id
+    return [
+      { kind: 'sender', subject: author.id, label: '使用者 ' + who, labelEn: 'User ' + who },
+      selection[0],
+      { kind: kind + 'Sender', subject: id + ':' + author.id,
+        label: zh + '「' + place + '」中的 ' + who, labelEn: who + ' in ' + en + ' “' + place + '”' },
+      selection[1],
+    ]
+  }
+  const routeFor = account => async (event, author, title) => {
+    const { projectId, key, target } = event
+    const parsed = parseSource(key, target)
+    if (parsed && await skips.matches(projectId, choices(parsed, author, title))) return false
+    const result = await ws.intake.route(event)
+    if (parsed && result.taskId && !closed()) {
+      const latest = get(account.id)
+      if (latest && latest.account === parsed.account) {
+        const prior = (latest.commentReceipts || []).filter(r => r.key !== key || r.projectId !== projectId)
+        prior.push({ key, projectId, taskId: result.taskId, title: clean(title),
+          ...(author?.id && { author: { id: author.id, name: clean(author.name) } }) })
+        save({ ...latest, commentReceipts: prior.slice(-256) })
+      }
+    }
+    return result.action !== 'duplicate'
   }
   const active = c => c?.rules?.filter(r => r.enabled) || []
   function settle(before) {
@@ -56,7 +108,7 @@ exports.commentRules = ({ db, ws, invalid, controller, explain, release, open, s
         try {
           const api = await client
           if (!alive()) break
-          const result = await sync({ account, rule, client: api, alive, deliver: inTurn })
+          const result = await sync({ account, rule, client: api, alive, deliver: inTurn, route: routeFor(account) })
           if (alive()) statuses.set(rule.id, { ...result, at: Date.now() })
         } catch (e) {
           if (alive()) statuses.set(rule.id, { ...statuses.get(rule.id), ...explain(e) })

@@ -5,7 +5,7 @@
     "zh-TW": "GitHub",
     "en": "GitHub"
   },
-  "version": "2.6.4",
+  "version": "2.6.5",
   "description": "連接 GitHub，查看儲存庫、管理議題與 PR、追蹤部署和發佈，並審核任務提出的變更。",
   "main": "./index.cjs",
   "engines": {
@@ -40,6 +40,7 @@
       "atelier-github-pr.agent.result",
       "atelier-github-pr.requests",
       "atelier-github-pr.review",
+      "atelier-github-pr.skipRules",
       "atelier-github-pr.list",
       "atelier-github-pr.connect",
       "atelier-github-pr.configure",

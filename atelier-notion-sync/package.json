@@ -5,7 +5,7 @@
     "zh-TW": "Notion",
     "en": "Notion"
   },
-  "version": "1.7.4",
+  "version": "1.7.5",
   "description": "連接 Notion，搜尋或編輯頁面和資料庫、同步留言，並審核任務提出的變更。",
   "main": "./index.cjs",
   "engines": {
@@ -22,6 +22,7 @@
   "contributes": {
     "background": true,
     "commands": [
+      "atelier-notion-sync.skipRules",
       "atelier-notion-sync.agent.operations",
       "atelier-notion-sync.agent.request",
       "atelier-notion-sync.agent.result",
