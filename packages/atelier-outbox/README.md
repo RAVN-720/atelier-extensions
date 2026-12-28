@@ -29,6 +29,14 @@ A running coordinator checks due work every five seconds. Since 2.22.1 the queue
 
 A late start over ten minutes or an unverified attempt after one hour goes to 需處理. Investigate the original destination before any manual resend. Disabling the extension stops new dispatches. It cannot recall an operation already handed off.
 
+## Inbox notices (API 1.40)
+
+The primary workspace administrator can pause each kind separately. Outbox posts `approval` when it commits a new local proposal that waits for review, a new Slack message advances that proposal, or the agent returns a requested rewrite. Its link selects the exact draft. Reading the list, refreshing an existing proposal, editing, scheduling, automatic approval and delivery checks remain silent. Live Slack and GitHub conversation history stays in the page.
+
+Core owns approval forms for task drafts and calendar invites, including invites forwarded by `agent.propose`. The Outbox page only displays them. Core also owns attention for tasks handling synced messages. The badge continues to count waiting conversations and service requests.
+
+An existing GitHub connection that previously worked and now explicitly requires sign-in produces `reconnect` once per interruption. Its link opens the matching direct delivery account. Temporary failures and missing scopes do not indicate an expired sign-in.
+
 ## Connections (API 1.29)
 
 直接送出設定 lists the accounts direct delivery uses, any number of them. Each connection is one project, one service (GitHub, Asana, or one Slack workspace for DMs) and one vault item picked in Atelier's own picker. The same item can serve several projects.

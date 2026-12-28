@@ -573,7 +573,8 @@ function Draft({ mobile, d, zone, rule, settings, act, busy, update, save, rever
       update(r, current => ({ attachments: [...current.attachments, ...additions] }), true)
     } catch (e) { act.fail(e) } finally { uploading(n => n - 1); setAdding(false) }
   }
-  if (d.state === 'sent') return <div className="msg mine" data-state="sent">
+  const anchor = outbox ? 'draft-' + d.id : undefined
+  if (d.state === 'sent') return <div id={anchor} tabIndex={-1} className="msg mine" data-state="sent">
     <span className="avatar" aria-hidden="true">{uiText("我")}</span>
     <div><div className="line"><strong>{uiText("我")}</strong>{d.sentAt && <small>{hm(d.sentAt, zone)}</small>}
       <small className="sent"><Check/>{d.invite ? uiText('已建立活動並寄出邀請') : uiText('已送出並核對')}</small>
@@ -581,7 +582,7 @@ function Draft({ mobile, d, zone, rule, settings, act, busy, update, save, rever
       {d.invite ? <Invite d={d}/> : <p>{d.text ? <DraftText d={d}/> : d.actions?.map(a => a.title).join('、')}</p>}</div>
   </div>
   const scheduled = d.state === 'scheduled', pending = d.state === 'pending'
-  return <section className="draft" data-state={d.state}>
+  return <section id={anchor} tabIndex={-1} className="draft" data-state={d.state}>
     <div className="line draft-head">
       <h3>✦ {pending ? (d.invite ? uiText('日曆邀請') : uiText('回覆草稿')) : tabs[d.state]}</h3>
       <Pressable className="task-pill" title={uiText('開啟任務：') + d.task} onClick={() => openTask(d.taskId)}><ListTodo/><span>{d.task}</span></Pressable>
@@ -752,6 +753,7 @@ function Thread({ t, tab, zone, learning, skip, ignore, back, known, connections
 
 // Only confirmed revisions can enter a decision. Keep local changes on failed or stale writes.
 function useQueue() {
+  const [destination, navigate] = useState(null)
   const [mobile, setMobile] = useState(false)
   const [data, setData] = useState(null), [error, setError] = useState(false)
   const [edits, setEdits] = useState(new Map()), drafts = useRef(new Map())
@@ -809,7 +811,14 @@ function useQueue() {
       reading = true
       try { await read() } finally { reading = false; if (pending) { pending = false; refreshQueue() } }
     }
+    let previous
     const stop = bridge.onState(state => {
+      const { draftId, connectionId } = state.params || {}
+      const key = JSON.stringify([draftId, connectionId])
+      if (state.active && previous !== key) {
+        previous = key
+        navigate(draftId || connectionId ? { draftId, connectionId } : null)
+      }
       setMobile(state.params?.mode === "mobile")
       if (state.active && (bridge.readConfirmed || state.params?.mode === 'mobile') && !restored) {
         restored = true
@@ -869,17 +878,27 @@ function useQueue() {
     if (now) save(item.id)
     else timers.current.set(item.id, setTimeout(() => save(item.id), 650))
   }
-  return { mobile, data, read, error, removeRequest, put, edits, update, save, revert: id => setDraft(id, null), unsaved: id => drafts.current.has(id) }
+  return { destination, navigate, mobile, data, read, error, removeRequest, put, edits, update, save, revert: id => setDraft(id, null), unsaved: id => drafts.current.has(id) }
 }
 
 const accountOf = ({ projectId, service, workspace }) => ({ projectId, service, workspace })
 
-function Account({ account, project, disabled, connect, onError }) {
+function focusNotice(element) {
+  if (!element) return
+  const history = element.closest('details')
+  if (history) history.open = true
+  element.focus({ preventScroll:true })
+  element.scrollIntoView?.({ block:'center' })
+}
+
+function Account({ account, project, disabled, connect, onError, focused }) {
   useUiLocale()
+  const anchor = useRef(null)
+  useLayoutEffect(() => { if (focused) focusNotice(anchor.current) }, [focused])
   const { service, workspace, userId, credential, saved, account: login } = account
   const [removing, setRemoving] = useState(false)
   const slack = service === 'Slack'
-  return <section aria-label={project + ' · ' + service}>
+  return <section ref={anchor} tabIndex={-1} aria-label={project + ' · ' + service}>
     <strong>{project} · {service}</strong>
     {slack && <small>{workspace} · {userId}</small>}
     <div className="line"><span>{saved ? uiText('先前儲存的權杖') : credential ? (login || credentialLabel(credential)) + (credential.sharedBy ? uiText(' · 來自 ') + credential.sharedBy.name : '') : uiText('保管庫項目已刪除')}</span>
@@ -892,7 +911,7 @@ function Account({ account, project, disabled, connect, onError }) {
   </section>
 }
 
-function Connections({ close }) {
+function Connections({ close, connectionId }) {
   useUiLocale()
   const [data, load] = useConnectionRead(() => call('connections'))
   const [problem, warn] = useState('')
@@ -907,6 +926,7 @@ function Connections({ close }) {
     } catch (e) { warn(failure(e)) }
     finally { lock(false) }
   }
+  const selected = connectionId && data?.connections.find(a => a.connectionId === connectionId)
   const free = place => !data.connections.some(a => a.projectId === projectId && a.service === place.service && a.workspace === place.workspace)
   const workspaces = data?.workspaces.filter(w => w.projectId === projectId && free({ ...w, service: 'Slack' })) || []
   const services = !projectId ? [] : [...['GitHub', 'Asana', 'Discord Webhook', 'Discord Bot'].filter(name => free({ service: name })), ...(workspaces.length ? ['Slack'] : [])]
@@ -915,7 +935,7 @@ function Connections({ close }) {
     <div className="connections">
       {!data && !problem && <LoadingSkeleton/>}
       {data && <>
-        {data.connections.map(a => <Account key={[a.projectId, a.service, a.workspace].join(':')} account={a} disabled={busy} connect={connect} onError={warn}
+        {data.connections.map(a => <Account key={[a.projectId, a.service, a.workspace].join(':')} account={a} focused={a === selected} disabled={busy} connect={connect} onError={warn}
           project={data.projects.find(p => p.id === a.projectId)?.name || a.projectId}/>)}
         <section aria-label={uiText("新增連線")}>
           <strong>{uiText("新增連線")}</strong>
@@ -1075,7 +1095,7 @@ function Batch({ batch, zone, close, submit, busy, problem, settings }) {
 function Inbox() {
   useUiLocale()
   const [settings, configure] = useState(false)
-  const { mobile, data, error, read, removeRequest, put, edits, save, update, revert, unsaved } = useQueue()
+  const { destination, navigate, mobile, data, error, read, removeRequest, put, edits, save, update, revert, unsaved } = useQueue()
   const [tab, setTab] = useState('pending'), [grouping, setGrouping] = useState('project'), [ordering, setOrdering] = useState('activity')
   const [current, choose] = useState(''), [query, search] = useState(''), [source, setSource] = useState('')
   const [picked, pick] = useState(new Set()), [leaving, setLeaving] = useState(new Set())
@@ -1133,6 +1153,27 @@ function Inbox() {
     if (follow) { setTab(focused.state); pick(new Set()) }
   }, [follow, focused?.state])
   const selected = follow ? focused : !data?.previews && (mobile ? threads : rows).find(t => t.id === current && (t.state === tab || leaving.has(t.id)))
+  // Resolve the identifier only against live drafts. Consume it once, so an
+  // unchanged snapshot never takes the reader back after they navigate away.
+  useLayoutEffect(() => {
+    if (!destination || !data || data.previews) return
+    const { draftId, connectionId } = destination
+    if (connectionId) {
+      configure({ connectionId })
+      navigate(null)
+      return
+    }
+    const thread = threads.find(t => t.drafts.some(d => d.origin === 'outbox' && d.id === draftId))
+    if (!thread) return
+    if (settings || selected !== thread) {
+      configure(false)
+      search(''); setSource(''); pick(new Set())
+      setTab(thread.state); choose(thread.id)
+      return
+    }
+    focusNotice(document.getElementById('draft-' + draftId))
+    navigate(null)
+  }, [destination, data, selected, settings])
   const candidate = selected || (mobile ? null : rows[0])
   const item = candidate?.preview != null ? null : candidate
   // 略過 needs host API 1.31; an older host lists 正在處理中 without it.
@@ -1335,7 +1376,7 @@ function Inbox() {
     {(settings === 'ignored' || settings?.messageId) && <IgnoreRules target={settings === 'ignored' ? null : settings}
       close={() => configure(false)} changed={() => { pick(new Set()); read(); if (settings?.messageId) flash(uiText('已忽略，可到「忽略規則」恢復同步。')) }}/>}
     {settings === 'learning' && <Learning data={data} read={read} close={() => configure(false)}/>}
-    {settings === true && <Connections close={() => configure(false)}/>}
+    {(settings === true || settings?.connectionId) && <Connections connectionId={settings.connectionId} close={() => configure(false)}/>}
     {failed.length > 0 && <div role="alert">{failed.length} {uiText("則修改尚未儲存")} <Button onClick={() => { setTab('pending'); choose(threads.find(t => t.drafts.some(d => d.id === failed[0].id))?.id || '') }}>{uiText("查看")}</Button></div>}
     {/* A narrow page shows the list or the open thread, not both squeezed. */}
     <main data-pane={selected && item ? 'detail' : 'list'}>

@@ -56,7 +56,7 @@ function actions(input) {
   })
 }
 
-function createQueue({ db, now = Date.now, dispatch, verifyReceipt, isClosed = () => false, validate, intake, dmAccounts = () => [] }) {
+function createQueue({ db, notifications, now = Date.now, dispatch, verifyReceipt, isClosed = () => false, validate, intake, dmAccounts = () => [] }) {
   const instance = randomUUID()
   db.exec(`
     CREATE TABLE IF NOT EXISTS outbox_delivery (
@@ -79,16 +79,48 @@ function createQueue({ db, now = Date.now, dispatch, verifyReceipt, isClosed = (
       item TEXT NOT NULL, id TEXT NOT NULL, data BLOB NOT NULL, PRIMARY KEY(item,id)
     );
   `)
+  // Only a new request for approval emits an event. No queue scan on upgrade.
+  let staged
+  const retries = new Map()
+  function approval(row) {
+    if (notifications?.post && row.state === 'pending') {
+      const key = hash(JSON.stringify([row.project_id, row.task_id, row.proposal_key, row.revision]))
+      staged = {id:row.id, revision:row.revision, key}
+    }
+    return item(row)
+  }
+  // Post only after commit. Retry rate limits on the existing delivery tick.
+  function postApproval({id,revision,key}) {
+    try {
+      const row = get(id)
+      if (row.state !== 'pending' || row.revision !== revision || !current(row)) return
+      const draft = JSON.parse(row.payload)
+      const body = draft.body.trim() || draft.actions?.map(action => action.title).join('、') || draft.title
+      // The queue is admin-only. A service recipient is never an Atelier member id.
+      notifications.post({ memberId:'member_admin', kind:'approval', key,
+        title:draft.service + ' · 傳給 ' + draft.recipient + ' 的草稿待核准', body:body.slice(0,4096),
+        target:{kind:'view',viewId:'atelier-outbox.panel',params:{draftId:id}} })
+    } catch (error) {
+      if (error?.code === 'rate_limited') retries.set(id,{id,revision,key,due:now()+minute})
+    }
+  }
   function transact(fn) {
     db.exec('BEGIN IMMEDIATE')
+    let result
     try {
-      const result = fn()
+      result = fn()
       db.exec('COMMIT')
-      return result
     } catch (err) {
+      staged = undefined
       db.exec('ROLLBACK')
       throw err
     }
+    if (staged) {
+      const notice = staged
+      staged = undefined
+      postApproval(notice)
+    }
+    return result
   }
   const policy = transact(() => createPolicy(db,now))
   function get(id) {
@@ -265,7 +297,7 @@ function createQueue({ db, now = Date.now, dispatch, verifyReceipt, isClosed = (
       .run(proof.key,JSON.stringify(source),payload,fingerprint,created,row.id)
     policy.register(row.id,source.projectId,JSON.parse(payload),proof.key,created,proof,null)
     policy.edited(row.id)
-    return item(get(row.id))
+    return approval(get(row.id))
   }
   function propose(origin, input, connectionId) {
     const source = {
@@ -346,7 +378,7 @@ function createQueue({ db, now = Date.now, dispatch, verifyReceipt, isClosed = (
         VALUES(?,?,?,?,?,?,?,1,'pending',?)`).run(id, source.projectId, source.taskId, key,
         fingerprint, JSON.stringify(source), payload, created)
       policy.register(id, source.projectId, JSON.parse(payload), key, created, source.intakeProposal, connectionId)
-      return item(get(id))
+      return approval(get(id))
     })
   }
   function editable({ id, revision }, allowed) {
@@ -542,6 +574,10 @@ function createQueue({ db, now = Date.now, dispatch, verifyReceipt, isClosed = (
   }
   async function tick() {
     const at = now()
+    for (const notice of retries.values()) if (notice.due <= at && !isClosed()) {
+      retries.delete(notice.id)
+      postApproval(notice)
+    }
     if (!db.prepare("SELECT 1 FROM outbox_items WHERE (state='scheduled' AND due<=?) OR (state='sending' AND attempted<=?) LIMIT 1").get(at,at-60*minute)
       && !db.prepare(`SELECT 1 ${recoverable} LIMIT 1`).get(at,instance)) return
     for (let i = 0; i < 20 && !isClosed(); i++) {
@@ -637,7 +673,7 @@ function createQueue({ db, now = Date.now, dispatch, verifyReceipt, isClosed = (
         delete draft.mentions
         db.prepare(`UPDATE outbox_items SET revision=revision+1,token_hash=NULL,reason='',payload=? WHERE id=?`)
           .run(JSON.stringify(draft),row.id)
-        return item(get(row.id))
+        return approval(get(row.id))
       })
     },
     status: (origin, { id }) => item(scoped(origin, id))

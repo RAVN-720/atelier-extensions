@@ -35,12 +35,13 @@ function activateWorkspace(context, providers) {
   let closed = false, running = false
   context.onDispose(() => { closed = true; if (!running) db.close() })
   db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL')
-  const accounts = createAccounts({db,secrets:ws.secrets,credentials:ws.credentials,oauth:ws.oauth})
+  const notices = require('./reconnect.cjs').reconnect(context, 'atelier-outbox.panel')
+  const accounts = createAccounts({db,notices,secrets:ws.secrets,credentials:ws.credentials,oauth:ws.oauth})
   const slack = createSlackDM({accounts})
   const direct = createDirect({...providers,accounts})
   const talk = createConversation({accounts})
   const queue = createQueue({
-    db, intake:ws.intake, isClosed:()=>closed,
+    db, notifications:ws.notifications, intake:ws.intake, isClosed:()=>closed,
     dmAccounts: () => accounts.all().filter(account => account.service === 'Slack'),
     validate: direct.validate,
     verifyReceipt(item, proof) {
@@ -241,7 +242,7 @@ function activateWorkspace(context, providers) {
     const github = ws.credentials ? accounts.shared('atelier-github-pr').map(item => ({...item,account:accounts.link(item.id)?.account ?? null})) : []
     const discord = ws.credentials ? accounts.shared('atelier-discord') : []
     return {projects:offered, workspaces, github, discord, connections:[
-      ...picked.map(a => ({projectId:a.projectId,service:a.service,workspace:a.workspace,userId:a.userId,credential:accounts.describe(a),account:a.oauth ? accounts.link(a.credential)?.account ?? null : null})),
+      ...picked.map(a => ({projectId:a.projectId,service:a.service,workspace:a.workspace,userId:a.userId,connectionId:accounts.connectionId(a),credential:accounts.describe(a),account:a.oauth ? accounts.link(a.credential)?.account ?? null : null})),
       ...saved.filter(Boolean)]}
   })
   view('connect', async input => {

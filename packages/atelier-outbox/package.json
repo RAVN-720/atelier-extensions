@@ -1,6 +1,6 @@
 {
   "name": "atelier-outbox",
-  "version": "2.29.0",
+  "version": "2.30.0",
   "displayName": "Outbox",
   "displayNames": {"zh-TW": "待發送匣", "en": "Outbox"},
   "tags": ["messages", "review"],
@@ -9,10 +9,14 @@
   "private": true,
   "main": "./index.cjs",
   "engines": {
-    "atelier": "^1.30.0",
+    "atelier": "^1.40.0",
     "node": ">=22.13.0"
   },
   "contributes": {
+    "notifications": [
+      { "id": "approval", "title": "草稿待核准 / Drafts awaiting approval" },
+      { "id": "reconnect", "title": "需要重新登入 / Sign-in required" }
+    ],
     "features": [
       "github-outbox",
       "asana-outbox",
@@ -110,6 +114,7 @@
   "files": [
     "index.cjs",
     "queue.cjs",
+    "reconnect.cjs",
     "voice.cjs",
     "policy.cjs",
     "acknowledgments.cjs",
@@ -135,7 +140,7 @@
   ],
   "scripts": {
     "test": "node --test *.test.cjs",
-    "build": "esbuild view.jsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --minify --legal-comments=eof --outfile=dist/view.js"
+    "build": "node ../../service/build.cjs && esbuild view.jsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --minify --legal-comments=eof --outfile=dist/view.js"
   },
   "devDependencies": {
     "esbuild": "^0.25.12",
