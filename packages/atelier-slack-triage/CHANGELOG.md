@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.14.0
+
+- Open the affected Slack account from a reconnect notice after a verified token expires or loses access. Mentions, private messages and thread replies continue to go to tasks.
+
 ## 1.13.5
 
 - Outbox can skip future messages from a sender, a channel, or a sender in a channel. Each rule applies within one project and Slack workspace.
