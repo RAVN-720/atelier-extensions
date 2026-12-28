@@ -96,14 +96,14 @@
       }
     ],
     "chatInstructions": [
-      "Before drafting or revising an external message as the user in a project task, read the project voice with `node \"$ATELIER_TASK_HELPER\" extension atelier-outbox.agent.propose '{\"voiceOnly\":true}'`. Skip this for delivery wakes and voice learning.",
-      "For an external reply that needs approval or scheduling, use `node \"$ATELIER_TASK_HELPER\" extension atelier-outbox.agent.propose @draft.json`. A proposal is not a send. Report its id and queue state for review in 訊息匣. For a delivery wake, follow its one-time claim steps.\n\nBefore any of these steps, read `../extensions/atelier-outbox/docs/agent-replies.md` (path from the folder of $ATELIER_TASK_HELPER). If it is missing, follow the wake's own fields or report the blocker."
+      "- For external drafts, proposals and delivery wakes, first read `../extensions/atelier-outbox/docs/agent-replies.md` from the directory of `$ATELIER_TASK_HELPER`.\n- If the guide is unavailable, follow the wake's fields exactly or report a missing or incomplete wake as a blocker.",
+      "- In project tasks, read voice with `node \"$ATELIER_TASK_HELPER\" extension atelier-outbox.agent.propose '{\"voiceOnly\":true}'` before drafting or revising external messages as the user.\n- For approval or scheduling, propose external replies with `node \"$ATELIER_TASK_HELPER\" extension atelier-outbox.agent.propose @draft.json`.\n- Proposing sends nothing.\n- Report the 訊息匣 proposal ID."
     ],
     "skills": [
       {
         "key": "outbox",
         "slug": "outbox",
-        "text": "---\nname: outbox\ndescription: Prepare external messages for human approval or scheduled delivery.\n---\n\nBefore drafting or revising an external message as the user in a project task, read the project voice with `node \"$ATELIER_TASK_HELPER\" extension atelier-outbox.agent.propose '{\"voiceOnly\":true}'`. Skip this for delivery wakes and voice learning.\n\nFor an external reply that needs approval or scheduling, use `node \"$ATELIER_TASK_HELPER\" extension atelier-outbox.agent.propose @draft.json`. A proposal is not a send. Report its id and queue state for review in 訊息匣. For a delivery wake, follow its one-time claim steps.\n\nBefore any of these steps, read `../extensions/atelier-outbox/docs/agent-replies.md` (path from the folder of $ATELIER_TASK_HELPER). If it is missing, follow the wake's own fields or report the blocker.\n"
+        "text": "---\nname: outbox\ndescription: Prepare external messages for human approval or scheduled delivery.\n---\n\n- For external drafts, proposals and delivery wakes, first read `../extensions/atelier-outbox/docs/agent-replies.md` from the directory of `$ATELIER_TASK_HELPER`.\n- If the guide is unavailable, follow the wake's fields exactly or report a missing or incomplete wake as a blocker.\n\n- In project tasks, read voice with `node \"$ATELIER_TASK_HELPER\" extension atelier-outbox.agent.propose '{\"voiceOnly\":true}'` before drafting or revising external messages as the user.\n- For approval or scheduling, propose external replies with `node \"$ATELIER_TASK_HELPER\" extension atelier-outbox.agent.propose @draft.json`.\n- Proposing sends nothing.\n- Report the 訊息匣 proposal ID.\n"
       }
     ]
   },
