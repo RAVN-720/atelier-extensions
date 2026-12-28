@@ -1,7 +1,7 @@
 'use strict'
 const { createAccounts } = require('./accounts.cjs')
 const { createVoice } = require('./voice.cjs')
-const { createQueue } = require('./queue.cjs')
+const { createQueue, onlyRequest } = require('./queue.cjs')
 const { createSlackDM, isDM } = require('./slack-dm.cjs')
 const { createDirect } = require('./direct.cjs')
 const { fromOutbox, fromCore, groupThreads, messageRef, messageSource, slackRef } = require('./threads.cjs')
@@ -32,7 +32,7 @@ const NO_SLACK_ACCOUNT = '找不到能回覆這則私訊的 Slack 帳號，請�
 function activateWorkspace(context, providers) {
   const ws = context.workspace
   const db = ws.openStore()
-  let closed = false, running = false
+  let closed = false, running = 0
   context.onDispose(() => { closed = true; if (!running) db.close() })
   db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL')
   const notices = require('./reconnect.cjs').reconnect(context, 'atelier-outbox.panel')
@@ -44,6 +44,9 @@ function activateWorkspace(context, providers) {
     db, notifications:ws.notifications, secrets:ws.secrets, intake:ws.intake, isClosed:()=>closed,
     dmAccounts: () => accounts.all().filter(account => account.service === 'Slack'),
     validate: direct.validate,
+    relay({taskId,projectId,conversationId,recordId}, message) {
+      return ws.resume({taskId,projectId,conversationId,recordId}, message)
+    },
     verifyReceipt(item, proof) {
       if (closed) throw new Error()
       ws.verify(item.origin)
@@ -68,11 +71,11 @@ function activateWorkspace(context, providers) {
     }
   })
   async function poll() {
-    if (running || closed) return
-    running = true
+    if (closed) return
+    running++
     try { await queue.tick() }
     catch { console.warn('[atelier-outbox] Queue unavailable; checking again on the next tick') }
-    finally { running = false; if (closed) db.close() }
+    finally { running--; if (closed && !running) db.close() }
   }
   const timer = setInterval(poll,5000)
   timer.unref()
@@ -225,6 +228,7 @@ function activateWorkspace(context, providers) {
   view('learning', queue.learning)
   view('file', queue.file)
   view('save', queue.save)
+  view('retryRequest', queue.retryRequest)
   // Any project can have an account; the ones with drafts come first.
   function projects() {
     const named = [...queue.list().items.map(item => ({id:item.projectId,name:item.project})), ...ws.intake.projects()]
@@ -272,14 +276,16 @@ function activateWorkspace(context, providers) {
       if (!value || value.revision !== revision) throw new Error('訊息已變更，請重新確認。')
       return value
     })
+    const deliveries = refs.filter(item => !onlyRequest(item))
     if (action !== 'cancel') {
-      const received = new Map(refs.filter(item => item.mode === 'direct' && item.service === 'GitHub')
+      const received = new Map(deliveries.filter(item => item.mode === 'direct' && item.service === 'GitHub')
         .map(item => [item,queue.proof(item.id)]).filter(([,proof]) => proof)
         .map(([item,proof]) => [JSON.stringify([item.projectId,proof.key.split(':')[1]]),[item.projectId,proof]]))
       for (const [projectId,proof] of received.values()) await direct.receive(projectId,proof)
     }
-    const bound = action === 'cancel' ? refs : await direct.bind(refs.filter(item => !isDM(item)))
-    if (action !== 'cancel') for (const item of refs.filter(value => isDM(value))) {
+    const bound = action === 'cancel' ? refs : await direct.bind(deliveries.filter(item => !isDM(item)))
+    if (action !== 'cancel') bound.push(...refs.filter(onlyRequest))
+    if (action !== 'cancel') for (const item of deliveries.filter(value => isDM(value))) {
       const proof = queue.proof(item.id)
       // The Slack account the reading package shared (API 1.30) connects itself when it received this DM.
       let unreadable = null
