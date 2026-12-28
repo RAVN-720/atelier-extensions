@@ -116,3 +116,27 @@ test('workspace posts only for its own proposals and leaves task approval forms 
   await propose(proposal)
   assert.deepEqual(posts.map(p=>p.target.params),[{draftId:local.id}])
 })
+
+test('badge and queue see one new service approval, ignoring history, unrelated fields and replays', async t => {
+  let now = 3000
+  t.mock.method(Date, 'now', () => now)
+  const posts = [], stored = new Map()
+  const workspace = {
+    notifications:{post:item=>posts.push(item)},
+    secrets:{read:key=>stored.get(key),write:(key,value)=>stored.set(key,value)}
+  }
+  const { reviewNotices } = require('./service-notices.cjs')
+  const observe = reviewNotices(workspace)
+  const old = { id:'old',createdAt:2000,project:'Harbor',packageId:'atelier-slack-triage',
+    request:{operation:'chat.postMessage',body:{text:'Open at noon.',metadata:'private'}} }
+  await observe([old])
+  const fresh = {...old,id:'new',createdAt:++now}
+  await Promise.all([observe([old,fresh]),observe([fresh])])
+  await reviewNotices(workspace)([old,fresh])
+  await reviewNotices({...workspace,notifications:undefined})([fresh])
+  assert.equal(posts.length,1)
+  assert.equal(posts[0].kind,'operation')
+  assert.equal(posts[0].body,'Open at noon.')
+  assert.deepEqual(posts[0].target.params,{packageId:fresh.packageId,requestId:'new'})
+  assert.doesNotMatch(JSON.stringify([...stored]),/private|Open at noon/)
+})

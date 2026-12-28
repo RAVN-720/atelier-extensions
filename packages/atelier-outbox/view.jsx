@@ -813,11 +813,11 @@ function useQueue() {
     }
     let previous
     const stop = bridge.onState(state => {
-      const { draftId, connectionId } = state.params || {}
-      const key = JSON.stringify([draftId, connectionId])
+      const { draftId, connectionId, packageId, requestId } = state.params || {}
+      const key = JSON.stringify([draftId, connectionId, packageId, requestId])
       if (state.active && previous !== key) {
         previous = key
-        navigate(draftId || connectionId ? { draftId, connectionId } : null)
+        navigate(draftId || connectionId || (packageId && requestId) ? { draftId, connectionId, packageId, requestId } : null)
       }
       setMobile(state.params?.mode === "mobile")
       if (state.active && (bridge.readConfirmed || state.params?.mode === 'mobile') && !restored) {
@@ -1157,13 +1157,15 @@ function Inbox() {
   // unchanged snapshot never takes the reader back after they navigate away.
   useLayoutEffect(() => {
     if (!destination || !data || data.previews) return
-    const { draftId, connectionId } = destination
+    const { draftId, connectionId, packageId, requestId } = destination
     if (connectionId) {
       configure({ connectionId })
       navigate(null)
       return
     }
-    const thread = threads.find(t => t.drafts.some(d => d.origin === 'outbox' && d.id === draftId))
+    const thread = requestId
+      ? threads.find(t => t.request?.packageId === packageId && t.request.id === requestId)
+      : threads.find(t => t.drafts.some(d => d.origin === 'outbox' && d.id === draftId))
     if (!thread) return
     if (settings || selected !== thread) {
       configure(false)
@@ -1171,7 +1173,7 @@ function Inbox() {
       setTab(thread.state); choose(thread.id)
       return
     }
-    focusNotice(document.getElementById('draft-' + draftId))
+    if (draftId) focusNotice(document.getElementById('draft-' + draftId))
     navigate(null)
   }, [destination, data, selected, settings])
   const candidate = selected || (mobile ? null : rows[0])

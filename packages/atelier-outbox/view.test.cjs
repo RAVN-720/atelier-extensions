@@ -1423,3 +1423,18 @@ test('a phone notice focuses the exact draft once and can switch to an affected 
   for(const cb of listeners)cb(state)
   await waitFor(()=>w.document.activeElement?.getAttribute('aria-label')==='q · GitHub')
 })
+
+test('a phone service notice opens the named pending request without deciding it', async t => {
+  const packageId = 'atelier-slack-triage'
+  const items = ['first','second'].map(id => ({
+    packageId, id, project:'Harbor', task:'Reply', account:'Sample', request:{operation:id}
+  }))
+  const { $ } = mount(t, {
+    onState(cb) { cb({active:true, params:{mode:'mobile',packageId,requestId:'second'}}); return () => {} },
+    async call(path) {
+      assert.equal(path,'atelier-outbox.list')
+      return {items:[], requests:{items,failed:[]}}
+    }
+  })
+  await waitFor(() => $('.service-request h2')?.textContent === 'second')
+})

@@ -99,7 +99,12 @@ function activateWorkspace(context, providers) {
   const rules = require('./skip-rules.cjs').skipRules(ws.serviceRequests, queue, core)
   const canIgnore = ['ignoreOptions','ignore','ignored','unignore'].every(name => typeof core?.[name] === 'function')
   // Only the person in Outbox can decide. Providers retain their own payload and single-use checks.
-  const requests = () => ws.serviceRequests?.list() ?? { items: [], failed: [] }
+  const observe = require('./service-notices.cjs').reviewNotices(ws)
+  async function requests() {
+    const result = await ws.serviceRequests?.list() ?? { items: [], failed: [] }
+    if (!closed && ws.serviceRequests) await observe(result.items)
+    return result
+  }
   view('reviewService', input => {
     if (!ws.serviceRequests) throw new Error('請更新 Atelier。')
     return ws.serviceRequests.review(input)

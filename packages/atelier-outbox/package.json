@@ -14,6 +14,7 @@
   },
   "contributes": {
     "notifications": [
+      { "id": "operation", "title": "服務操作待核准 / Service operations awaiting approval" },
       { "id": "approval", "title": "草稿待核准 / Drafts awaiting approval" },
       { "id": "reconnect", "title": "需要重新登入 / Sign-in required" }
     ],
@@ -124,6 +125,7 @@
     "direct.cjs",
     "discord.cjs",
     "workspace.cjs",
+    "service-notices.cjs",
     "skip-rules.cjs",
     "threads.cjs",
     "rich-text.cjs",
