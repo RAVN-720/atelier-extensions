@@ -13,7 +13,7 @@ export const CATEGORIES = ['skillset', 'feature', 'workflow', 'integration']
 export const VIEW_CAPABILITIES = ['fullscreen', 'dictation', 'drawio']
 export const EXECUTABLE_KEYS = ['deploymentVerifiers', 'previewStatusProviders', 'calendarProviders', 'quickLinkStatusProviders',
   'pullRequestStatusProviders', 'repositoryPublicationProviders', 'releaseTrackerProviders', 'accountLoginDrivers', 'features']
-const CONTRIBUTION_KEYS = new Set([...EXECUTABLE_KEYS, 'background', 'commands', 'chatInstructions', 'skills', 'views', 'profiles', 'shareCredentialsWith', 'oauth'])
+const CONTRIBUTION_KEYS = new Set([...EXECUTABLE_KEYS, 'background', 'commands', 'chatInstructions', 'skills', 'views', 'profiles', 'shareCredentialsWith', 'notifications', 'oauth'])
 /** First Atelier API that reads `contributes.oauth`; older hosts refuse the key. */
 export const OAUTH_API = '1.34.0'
 const SLOTS = new Set(['chat.footer', 'settings.page', 'workspace.page', 'overlay.utility-trigger', 'overlay.utility-panel', 'task.detail', 'review.host-list'])
@@ -67,6 +67,17 @@ export function oauthList(value) {
   return value
 }
 
+/** Mirrors core notificationList for both manifest formats. */
+export const NOTIFICATION_API = '1.40.0'
+export function notificationList(value, id) {
+  if (value === undefined) return
+  if (id === 'atelier' || !Array.isArray(value) || value.length > 32) invalid('expected up to 32 notification kinds')
+  if (!value.every(row => record(row) && typeof row.id === 'string' && PROVIDER_ID.test(row.id)
+    && typeof row.title === 'string' && row.title.trim() && row.title.length <= 80 && Object.keys(row).length === 2)
+    || !unique(value.map(row => row.id))) invalid('expected a unique notification id and title')
+  return value
+}
+
 /** contributes.views of either manifest format (core manifest.ts viewList). */
 export function viewList(value, id) {
   if (value === undefined) return
@@ -115,6 +126,9 @@ export function parseManifest(value, id, hostVersion) {
   if (raw.skills !== undefined && (!Array.isArray(raw.skills) || !raw.skills.every(s => record(s) && typeof s.key === 'string' && PROVIDER_ID.test(s.key)
     && typeof s.slug === 'string' && typeof s.text === 'string' && (s.icon === undefined || typeof s.icon === 'string')) || !unique(raw.skills.map(s => s.key)))) invalid('skill contributions must have unique keys, slugs and source text')
   viewList(raw.views, id)
+  if (notificationList(raw.notifications, id) && compareVersions(requested.join('.'), NOTIFICATION_API) < 0) {
+    invalid(`notifications need engines.atelier ^${NOTIFICATION_API} or later`)
+  }
   profiles(raw.profiles)
   credentialShares(raw.shareCredentialsWith, id)
   if (oauthList(raw.oauth) && compareVersions(requested.join('.'), OAUTH_API) < 0) invalid(`oauth needs engines.atelier ^${OAUTH_API} or later`)
