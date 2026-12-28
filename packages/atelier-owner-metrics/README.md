@@ -2,7 +2,7 @@
 
 Owner metrics, scoring, work assessment and the analytics view for Atelier. Requires an Atelier SDK 1.17 host. Core keeps owner identity, chats, authorization, accepted request receipts, persisted metric rows and recovery; removing the package deletes no data.
 
-The package owns policy and rendering. Metric judgments use the loader's package/version/content identity, cross-reload host leases and stale-continuation guards. Missing metric policy does not run scoring.
+The package owns policy and rendering. Metric samples and intake judgments use the loader's package/version/content identity, cross-reload host leases and stale-continuation guards. Missing metric policy does not run scoring.
 
 The scoreboard streams stage attempts, asks and incident assessments from SQLite. It aggregates task reworks and tokens per completed task and reuses complete days for the seven-day rates. Rust classifies failures and retries, tests counter significance and applies the shared readiness rules for seven- and fourteen-day verdicts.
 
@@ -28,7 +28,7 @@ Login and secret-request responses remain excluded by the SQL query.
   { "workPointAnchors": { "version": "anchors-1", "anchors": [{ "points": 1, "taskId": "…", "title": "…", "evidence": "…" }] } }
   ```
 
-  Without one the package uses example anchors. The anchor `version` is part of `WORK_POINTS_VERSION`, so changing the anchors starts a new scoring version.
+  Without one the package uses example anchors. `WORK_POINTS_VERSION` is the rubric plus the anchor `version`: changing the anchors, or the prompt with its `RUBRIC`, starts a new scoring version. Package releases keep it, and rows stamped with a package identity by releases up to 1.3.33 rejoin their standard on the next settle.
 
 ## Build and test
 

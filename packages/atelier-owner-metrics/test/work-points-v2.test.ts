@@ -2,6 +2,7 @@ import {beforeEach as beforeMetrics} from 'vitest'
 import {metrics, registerOwnerMetrics} from './extension'
 beforeMetrics(registerOwnerMetrics)
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
+import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -53,7 +54,7 @@ describe('work point anchors', () => {
 
   it('keeps the version and prompt of the anchors a host profile supplies', () => {
     const points = pointsWith({ workPointAnchors: anchors })
-    expect(points.WORK_POINTS_VERSION).toBe(`v2/anchors-test-7/${host.policyIdentity}`)
+    expect(points.WORK_POINTS_VERSION).toBe('v2/anchors-test-7')
     expect(points.WORK_POINT_ANCHORS).toEqual(anchors)
     expect(points.WORK_POINTS_PROMPT).toContain('- 2: "Rename a settings label": one string in one file\n- 13: "Add an import pipeline": new storage, API and runtime pieces\n')
     expect(points.judgePrompt({ title: 't', request: '', kind: 'delivered', diff: null, stages: [], tests: [], verification: null, closure: null, children: [] })).toContain('Add an import pipeline')
@@ -61,11 +62,19 @@ describe('work point anchors', () => {
 
   it('falls back to the example anchors when the profile has none or an incomplete set', () => {
     const fallback = pointsWith({})
-    expect(fallback.WORK_POINTS_VERSION).toBe(`v2/anchors-example-1/${host.policyIdentity}`)
+    expect(fallback.WORK_POINTS_VERSION).toBe('v2/anchors-example-1')
     expect(fallback.WORK_POINT_ANCHORS.anchors.map(a => a.points)).toEqual([1, 8, 21])
     for (const workPointAnchors of [{ version: '', anchors: anchors.anchors }, { version: 'v', anchors: [] }, { version: 'v', anchors: [{ ...anchors.anchors[0], points: 4 }] }]) {
       expect(pointsWith({ workPointAnchors }).WORK_POINTS_VERSION).toBe(fallback.WORK_POINTS_VERSION)
     }
+  })
+
+  it('keeps one version across package releases and pins it to the prompt', () => {
+    const next = createOwnerMetrics({ ...host, policyIdentity: 'atelier-owner-metrics@9.9.9:other' }, { profile: () => ({ workPointAnchors: anchors }) })['work-points-v2']
+    expect(next.WORK_POINTS_VERSION).toBe('v2/anchors-test-7')
+    // A different prompt grades differently: raise RUBRIC in work-points-v2.ts together with this pair.
+    const digest = createHash('sha256').update(next.WORK_POINTS_PROMPT).digest('hex').slice(0, 16)
+    expect([next.WORK_POINTS_VERSION.split('/')[0], digest]).toEqual(['v2', 'c33f0d00c8accb32'])
   })
 
   it('reads the profile each time it is used', () => {
@@ -121,6 +130,27 @@ describe('work points v2 against the database', () => {
     db().prepare('UPDATE tasks SET updated_at=MAX(updated_at, ?) WHERE id=?').run(at + 1, taskId)
   }
   const code = (taskId: string, head: string, base = 'base') => stage(taskId, 'dev', { baseSha: base, commitSha: head, worktreePath: '/nowhere' })
+
+  it('credits work graded by an earlier release of the same standard again, and only that', async () => {
+    const same = task(), other = task()
+    await pass()
+    const stamp = (id: string, version: string) => db().prepare('UPDATE work_points_v2 SET version=? WHERE task_id=?').run(version, id)
+    stamp(same, `${WORK_POINTS_VERSION}/atelier-owner-metrics@1.3.33:abc`)
+    stamp(other, 'v2/anchors-older/atelier-owner-metrics@1.3.33:abc')
+    db().prepare('INSERT INTO work_points_v2_checks (task_id, version, points, rejudged, checked_at) VALUES (?, ?, 8, 8, ?)').run(same, `${WORK_POINTS_VERSION}/atelier-owner-metrics@1.3.33:abc`, NOW)
+    const from = NOW - 3 * DAY, credited = () => (db().prepare("SELECT COALESCE(SUM(credited_points),0) AS n FROM work_points_v2 WHERE state='credited' AND version=? AND live_at>=?").get(WORK_POINTS_VERSION, from) as { n: number }).n
+    expect(credited()).toBe(0)
+    judge.mockClear()
+    await pass(NOW + 1)
+    expect(credited()).toBe(8)
+    expect(row(other)?.version).toBe('v2/anchors-older/atelier-owner-metrics@1.3.33:abc')
+    expect(workPointsDrift(db(), NOW + 1).checks).toBe(1)
+    expect(judge).not.toHaveBeenCalled()
+    const changedAt = () => (db().prepare("SELECT value FROM efficiency_meta WHERE key='work_points_v2_changed_at'").get() as { value: string }).value
+    expect(changedAt()).toBe(String(NOW + 1))
+    await pass(NOW + 2)
+    expect(changedAt()).toBe(String(NOW + 1))
+  })
 
   it('keeps escaped and duplicate delivery keys, deployment barriers and highlight-only evidence', () => {
     const id = task(), row = { id, completed_at: NOW, directory: null }
