@@ -1,7 +1,8 @@
 import { useConnectionRead } from '../../view-ui/connection-read'
 import { useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ConnectionList, ConnectionDetail, RemoveConnection, syncTime, useConnectionNav } from '../../view-ui/Connections'
+import { ConnectionList, ConnectionDetail, RemoveConnection, syncTime } from '../../view-ui/Connections'
+import { useInboxConnectionNav } from '../../view-ui/useInboxConnectionNav'
 import { CredentialButton } from '../../view-ui/CredentialButton'
 import { Button } from '../../view-ui/Controls'
 import { SettingRow } from '../../view-ui/Layout'
@@ -31,7 +32,7 @@ function App() {
   const [problem, report] = useState('')
   const [busy, lock] = useState(false)
   const writing = useRef(false)
-  const nav = useConnectionNav(data?.connections.map(c => c.id) || [])
+  const nav = useInboxConnectionNav(data?.connections.map(c => c.id) || [])
   const selected = data?.connections.find(c => c.id === nav.selected)
   async function run(name, input = {}) {
     if (writing.current) return

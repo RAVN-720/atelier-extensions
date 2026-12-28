@@ -1,6 +1,7 @@
 'use strict'
 
 class Problem extends Error {}
+class Reconnect extends Problem {}
 function check(ok, message = '請確認 Discord 伺服器和頻道。') {
   if (!ok) throw new Problem(message)
 }
@@ -20,23 +21,25 @@ async function read(url, token, signal) {
     error.delay = Math.max(30000, (Number(result.headers.get('retry-after')) || 60) * 1000)
     throw error
   }
+  if (result.status === 401 || (!token && result.status === 404)) throw new Reconnect('請重新選擇保管庫憑證。')
   check(result.ok, '請確認 Discord 憑證和頻道權限。')
   return result.json()
 }
 
 async function webhook(value, signal) {
   const found = /^https:\/\/discord\.com\/api\/(?:v10\/)?webhooks\/([1-9]\d{0,19})\/[\w.-]{20,256}$/.exec(value)
-  check(found, '請選擇 Discord Webhook 網址。')
+  if (!found) throw new Reconnect('請選擇 Discord Webhook 網址。')
   const row = await read(value, null, signal)
   check(row.id === found[1] && row.type === 1 && snowflake(row.guild_id) && snowflake(row.channel_id))
   return { id: row.guild_id, channel: row.channel_id, name: label(row.name), webhookId: row.id }
 }
 
 async function bot(value, server, signal) {
-  check(/^[\w-]+\.[\w-]+\.[\w-]+$/.test(value), '請選擇 Discord Bot 權杖。')
+  if (!/^[\w-]+\.[\w-]+\.[\w-]+$/.test(value)) throw new Reconnect('請選擇 Discord Bot 權杖。')
   const get = path => read('https://discord.com/api/v10' + path, value, signal)
   const me = await get('/users/@me')
-  check(me.bot === true && snowflake(me.id) && (!server.botId || server.botId === me.id), '請選擇同一個 Discord Bot。')
+  check(me.bot === true && snowflake(me.id), '請選擇同一個 Discord Bot。')
+  if (server.botId && server.botId !== me.id) throw new Reconnect('請選擇同一個 Discord Bot。')
   return { id: me.id, name: label(me.username), get }
 }
 
@@ -123,4 +126,4 @@ async function poll(server, route, room, get, intake, signal, skips) {
   const roots = Object.keys(server.roots)
   for (const id of roots.slice(0, Math.max(0, roots.length - 4096))) delete server.roots[id]
 }
-module.exports = { skipChoices, Problem, check, link, start, snowflake, webhook, bot, channels, poll }
+module.exports = { skipChoices, Problem, Reconnect, check, link, start, snowflake, webhook, bot, channels, poll }

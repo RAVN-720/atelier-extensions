@@ -61,3 +61,21 @@ test('restores account rows during a pending refresh, without storing grants or 
   assert.doesNotMatch(JSON.stringify(saved),/sensitive/)
   assert.equal(saved.connections[0].name,'Updated')
 })
+
+test('a reconnect link opens the named server from the cached list, then keeps it open through refresh', async t => {
+  const w = new JSDOM('<div id="root"></div>', { runScripts:'outside-only', pretendToBeVisual:true }).window
+  t.after(() => w.close())
+  const cached = { connections: ['10','20'].map(id => ({ id, channel: id+'1', name:'Demo', routes:[], options:[] })) }
+  let refresh
+  w.atelierView = {
+    onState(fn){ fn({ active:true, locale:'zh-TW', params:{ connectionId:'20' } }) },
+    readConfirmed:async () => cached,
+    call:() => new Promise(done => { refresh = done })
+  }
+  w.eval(view)
+  const heading = await wait(() => w.document.querySelector('[data-part=connection-detail] h1'))
+  assert.equal(heading.textContent, 'Demo · 20')
+  refresh({ connections: [cached.connections[0], { ...cached.connections[1], name:'Studio' }] })
+  await wait(() => heading.textContent === 'Studio · 20')
+  assert.equal(heading, w.document.querySelector('[data-part=connection-detail] h1'))
+})
