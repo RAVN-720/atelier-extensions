@@ -126,17 +126,124 @@ test('badge and queue see one new service approval, ignoring history, unrelated 
     secrets:{read:key=>stored.get(key),write:(key,value)=>stored.set(key,value)}
   }
   const { reviewNotices } = require('./service-notices.cjs')
-  const observe = reviewNotices(workspace)
+  const { observe } = reviewNotices(workspace)
   const old = { id:'old',createdAt:2000,project:'Harbor',packageId:'atelier-slack-triage',
     request:{operation:'chat.postMessage',body:{text:'Open at noon.',metadata:'private'}} }
   await observe([old])
   const fresh = {...old,id:'new',createdAt:++now}
   await Promise.all([observe([old,fresh]),observe([fresh])])
-  await reviewNotices(workspace)([old,fresh])
-  await reviewNotices({...workspace,notifications:undefined})([fresh])
+  await reviewNotices(workspace).observe([old,fresh])
+  await reviewNotices({...workspace,notifications:undefined}).observe([fresh])
   assert.equal(posts.length,1)
   assert.equal(posts[0].kind,'operation')
   assert.equal(posts[0].body,'Open at noon.')
   assert.deepEqual(posts[0].target.params,{packageId:fresh.packageId,requestId:'new'})
   assert.doesNotMatch(JSON.stringify([...stored]),/private|Open at noon/)
+})
+
+test('draft retry survives restart with the original key and shares a record with service approvals', async t => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  let at = 1000, limited = true, reads = 0
+  const stored = new Map(), attempts = []
+  const secrets = {
+    async read(key) { reads++; return structuredClone(stored.get(key)) },
+    async write(key, value) {
+      await new Promise(resolve => setImmediate(resolve))
+      stored.set(key, structuredClone(value))
+    }
+  }
+  const start = () => createQueue({db,secrets,now:()=>at,notifications:{post(notice) {
+    attempts.push(notice)
+    if (limited && notice.kind === 'approval') throw Object.assign(new Error(),{code:'rate_limited'})
+  }}})
+  const queue = start()
+  const draft = queue.propose(origin, proposal)
+  await queue.reviews.flush()
+  const record = 'inbox-service-approvals-v1'
+  assert.deepEqual([...stored.keys()],[record])
+  assert.deepEqual(stored.get(record).drafts,{[draft.id]:{revision:1,due:61000}})
+  assert.doesNotMatch(JSON.stringify([...stored]),/Open at noon|case-4|Kai/)
+
+  const reopened = start()
+  const old = {id:'before',createdAt:100,project:'Linden',packageId:'atelier-slack-triage',
+    request:{operation:'chat.postMessage',body:{text:'Hours'}}}
+  await reopened.reviews.observe([old])
+  at++
+  const fresh = {...old,id:'after',createdAt:at}
+  const read = reopened.reviews.observe([fresh])
+  const dismissed = reopened.propose(origin,{...proposal,key:'case-5'})
+  const replaced = reopened.propose(origin,{...proposal,key:'case-6'})
+  const duplicate = reopened.reviews.observe([fresh])
+  await Promise.all([read,duplicate,reopened.reviews.flush()])
+  assert.equal(attempts.filter(p=>p.kind==='operation').length,1)
+  assert.equal(stored.get(record).since,1000)
+  assert.equal(Object.keys(stored.get(record).drafts).length,3)
+  reopened.dismiss(dismissed)
+  reopened.save({...replaced,body:'Later.'})
+
+  const retry = start()
+  at = 60999
+  await retry.tick()
+  const initialReads = reads
+  await retry.tick()
+  assert.equal(reads,initialReads)
+  assert.equal(attempts.length,4)
+  at = 61000
+  await retry.tick()
+  assert.deepEqual(attempts.at(-1),attempts[0])
+  assert.equal(stored.get(record).drafts[draft.id].due,121000)
+  limited = false
+  at = 121000
+  const resumed = start()
+  await Promise.all([resumed.tick(),resumed.tick(),resumed.reviews.observe([fresh])])
+  assert.deepEqual(attempts.slice(4),[attempts[0],attempts[0]])
+  assert.deepEqual(stored.get(record).drafts,{})
+  assert.deepEqual(stored.get(record).seen,{'atelier-slack-triage:after':1001})
+  await start().tick()
+  assert.equal(attempts.length,6)
+})
+
+test('a failed private record read or write cannot block a proposal or erase service history', async t => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  const legacy = {since:12,seen:{'atelier-slack-triage:old':32}}
+  let reads = 0, writes = 0, saved
+  const secrets = {
+    async read() { if (!reads++) throw new Error('unavailable'); return structuredClone(legacy) },
+    async write(key,value) { if (!writes++) throw new Error('unavailable'); saved = value }
+  }
+  const queue = createQueue({db,secrets,now:()=>100,notifications:{post() {
+    throw Object.assign(new Error(),{code:'rate_limited'})
+  }}})
+  const draft = queue.propose(origin,proposal)
+  await queue.reviews.flush()
+  await queue.tick()
+  await queue.tick()
+  assert.deepEqual(saved,{...legacy,drafts:{[draft.id]:{revision:1,due:60100}}})
+})
+
+test('an already running coordinator preserves reviews and deferrals written by the next host', async t => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  let record, at = 100
+  const secrets = {
+    read:()=>structuredClone(record),
+    write:(key,value)=>{ record = structuredClone(value) }
+  }
+  const start = () => createQueue({db,secrets,now:()=>at,notifications:{post(notice) {
+    if (notice.kind === 'approval') throw Object.assign(new Error(),{code:'rate_limited'})
+  }}})
+  const first = start(), second = start()
+  await first.tick()
+  await second.reviews.observe([])
+  const other = second.propose(origin,proposal)
+  await second.reviews.flush()
+  at++
+  const mine = first.propose(origin,{...proposal,key:'case-8'})
+  await first.reviews.flush()
+  await second.reviews.observe([{id:'op',createdAt:at,project:'Linden',packageId:'atelier-slack-triage',
+    request:{operation:'chat.postMessage',body:{text:'Hours'}}}])
+  assert.deepEqual(record.drafts,{[mine.id]:{revision:1,due:60101},[other.id]:{revision:1,due:60100}})
+  assert.deepEqual(record.seen,{'atelier-slack-triage:op':101})
 })

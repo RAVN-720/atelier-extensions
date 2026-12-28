@@ -41,7 +41,7 @@ function activateWorkspace(context, providers) {
   const direct = createDirect({...providers,accounts})
   const talk = createConversation({accounts})
   const queue = createQueue({
-    db, notifications:ws.notifications, intake:ws.intake, isClosed:()=>closed,
+    db, notifications:ws.notifications, secrets:ws.secrets, intake:ws.intake, isClosed:()=>closed,
     dmAccounts: () => accounts.all().filter(account => account.service === 'Slack'),
     validate: direct.validate,
     verifyReceipt(item, proof) {
@@ -99,10 +99,9 @@ function activateWorkspace(context, providers) {
   const rules = require('./skip-rules.cjs').skipRules(ws.serviceRequests, queue, core)
   const canIgnore = ['ignoreOptions','ignore','ignored','unignore'].every(name => typeof core?.[name] === 'function')
   // Only the person in Outbox can decide. Providers retain their own payload and single-use checks.
-  const observe = require('./service-notices.cjs').reviewNotices(ws)
   async function requests() {
     const result = await ws.serviceRequests?.list() ?? { items: [], failed: [] }
-    if (!closed && ws.serviceRequests) await observe(result.items)
+    if (!closed && ws.serviceRequests) await queue.reviews.observe(result.items)
     return result
   }
   view('reviewService', input => {
@@ -319,9 +318,16 @@ function activateWorkspace(context, providers) {
     // An unreadable vault item only costs the automatic approval, never the draft.
     const connectionId = isDM(input,origin.intakeProposal) ? await slack.bind(origin.projectId,origin.intakeProposal).catch(() => null) : null
     if (closed) throw new Error()
-    return queue.propose(origin,input,connectionId)
+    const draft = queue.propose(origin,input,connectionId)
+    await queue.reviews.flush()
+    return draft
   })
-  for (const op of ['claim','report','status','revise']) {
+  register('agent.revise', async input => {
+    const draft = queue.revise(ws.currentTask(),input)
+    await queue.reviews.flush()
+    return draft
+  })
+  for (const op of ['claim','report','status']) {
     register('agent.'+op, input => queue[op](ws.currentTask(),input))
   }
   // The host shows these to each run of their task and wakes it when related work finishes.
