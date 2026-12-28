@@ -8,7 +8,13 @@ const messageIdPattern = /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/
 const mime = 'application/vnd.google-apps.presentation'
 const command = 'atelier-outbox.agent.propose'
 const overlap = 5 * 60_000
-const messageFields = 'id,createdTime,deleted,author(me),assigneeEmailAddress,mentionedEmailAddresses'
+const messageFields = 'id,createdTime,deleted,author(me,permissionId,displayName),assigneeEmailAddress,mentionedEmailAddresses'
+
+function parseSource(key, target) {
+  const match = /^slides:([\w-]+):([\w-]+):([\w-][\w.-]*):[\w-][\w.-]*$/.exec(key)
+  if (!match || target !== root(match[2]) + '?disco=' + match[3]) return
+  return { account: match[1], id: match[2], discussion: match[3], kind: 'file', zh: '簡報', en: 'Presentation' }
+}
 
 function prompt(source) {
   return [
@@ -62,6 +68,9 @@ function events(file, config, watched, classify) {
         // The host's key names the account; the same message reads alike in every connection.
         id: [file.id, comment.id, reply].join(':'),
         self,
+        // Drive may omit the author's permission ID, even when it supplies a display name.
+        ...(typeof m.author?.permissionId === 'string' && /^[\w-]{1,128}$/.test(m.author.permissionId) &&
+          m.author.permissionId !== account && { author: { id: m.author.permissionId, name: m.author.displayName } }),
         projectId,
         recipient: account,
         key,
@@ -125,7 +134,7 @@ function createStore(db, connection) {
  * One connection's round. `shared` says another connection also reads this project's watched files.
  * `deliver` runs one delivery at a time across connections.
  */
-async function round({ client, store, config, intake, shared = false, alive = () => true, deliver = (work) => work() }) {
+async function round({ client, store, config, intake, shared = false, alive = () => true, deliver = (work) => work(), route = async event => (await intake.route(event)).action !== 'duplicate' }) {
   const { projectId, account, watchSince, scopeSince } = config
   if (client.account !== account) throw Object.assign(new Error('Another Google account'), { code: 'other_account' })
   const watched = config.fileId ? [root(config.fileId)] : (await intake.watched({ projectId })).filter((url) =>
@@ -151,7 +160,7 @@ async function round({ client, store, config, intake, shared = false, alive = ()
           q: "trashed=false and mimeType='" + mime + "'" + (!config.personal ? " and 'me' in owners" : ''),
           supportsAllDrives: 'true',
           includeItemsFromAllDrives: 'true',
-          fields: 'nextPageToken,incompleteSearch,files(id,ownedByMe)',
+          fields: 'nextPageToken,incompleteSearch,files(id,name,ownedByMe)',
         },
         'files',
       )
@@ -184,7 +193,7 @@ async function round({ client, store, config, intake, shared = false, alive = ()
         'comments',
       )
       const found = events({ ...file, comments }, { ...config, email: client.email, since: start }, watched, text => intake.messageCategory?.(text))
-      for (const { id, self, ...event } of found)
+      for (const { id, self, author, ...event } of found)
         await deliver(async () => {
           requireValue(alive())
           const { scope, key, at } = event
@@ -192,7 +201,7 @@ async function round({ client, store, config, intake, shared = false, alive = ()
             if (!store.routed(id)) await intake.invalidate({ projectId, recipient: account, scope, key, at })
           } else if (!store.routed(id, projectId) &&
             !intake.ignored?.({ projectId, url: event.target, category: event.messageCategory ?? null })) {
-            if ((await intake.route(event)).action !== 'duplicate') delivered++
+            if (await route(event, author, file.name)) delivered++
           }
           store.markRouted(id, projectId)
         })
@@ -205,4 +214,4 @@ async function round({ client, store, config, intake, shared = false, alive = ()
   return { delivered, failures, scanned: files.size, ...(discoveryError ? { discoveryError } : {}) }
 }
 
-module.exports = { prepare, createStore, round, events }
+module.exports = { prepare, createStore, round, events, parseSource }

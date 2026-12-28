@@ -170,7 +170,7 @@ function installed(t, { db = new DatabaseSync(':memory:'), secrets = {} } = {}) 
     await p.hold
     const from = Date.parse(u.searchParams.get('startModifiedTime'))
     return Response.json({
-      comments: d.comments.filter((c) => Date.parse(c.createdTime) >= from).map(({ author, ...c }) => ({ ...c, author: { me: author === account } })),
+      comments: d.comments.filter((c) => Date.parse(c.createdTime) >= from).map(({ author, ...c }) => ({ ...c, author: typeof author === 'object' ? author : { me: author === account } })),
     })
   })
   activate({
@@ -184,7 +184,7 @@ function installed(t, { db = new DatabaseSync(':memory:'), secrets = {} } = {}) 
       resume: async () => {},
 
       openStore: () => p.opened ? new DatabaseSync(':memory:') : (p.opened = true, db),
-      secrets: { read: async (k) => p.secrets[k] ?? null, remove: (k) => delete p.secrets[k] },
+      secrets: { read: async (k) => p.secrets[k] ?? null, write: async (k, v) => { p.secrets[k] = v }, remove: (k) => delete p.secrets[k] },
       credentials: {
         describe: (k) => {
           if (!p.items[k]) return null
@@ -216,11 +216,12 @@ function installed(t, { db = new DatabaseSync(':memory:'), secrets = {} } = {}) 
         projects: () => [{ id: 'one', name: 'One' }, { id: 'two', name: 'Two' }],
         authorize: (project, on) => (on ? p.grants.add(project) : p.grants.delete(project)),
         watched: ({ projectId }) => (p.watched[projectId] || []).map((id) => 'https://docs.google.com/presentation/d/' + id + '/edit'),
+        current: ({ projectId, key, target }) => p.routed.some(e => e.projectId === projectId && e.key === key && e.target === target),
         route: async (e) => {
           await new Promise((r) => setTimeout(r, 5))
           assert.ok(p.grants.has(e.projectId))
           p.routed.push(e)
-          return { action: 'created' }
+          return { action: 'created', taskId: 'task' }
         },
         invalidate: (e) => p.dropped.push(e),
       },
@@ -779,4 +780,51 @@ test('classify comments and replies in memory, consume ignored events and retain
   store.restart()
   delete intake.ignored
   assert.equal((await run()).delivered, 0)
+})
+
+test('auto-skip offers verified authors only and ignores exactly one discussion without hiding self replies', async t => {
+  const p = installed(t)
+  p.decks = { deck: { readers: ['alex'], comments: [] } }
+  await p.commands.connect({ credential: 'a' })
+  const [{ id }] = await p.list()
+  await p.enable(id, 'one', { owned: true })
+  await p.idle()
+  p.say('deck', 'topic', { displayName: 'Casey' })
+  p.say('deck', 'second', { displayName: 'Casey', permissionId: '123456' })
+  await p.round()
+  const sources = p.routed.map(({ projectId, key, target }) => ({ projectId, key, target, taskId: 'task' }))
+  const skip = p.commands.skipRules
+  const [topic, second, ...bad] = await skip({ op: 'options', sources: [
+    ...sources, { ...sources[0], taskId: 'different' }, { ...sources[1], target: sources[0].target },
+    { ...sources[1], key: sources[1].key.replace(':root', ':forged') },
+  ] })
+  assert.deepEqual(bad, [[], [], []])
+  assert.deepEqual(topic.map(o => o.kind), ['file', 'thread'])
+  assert.deepEqual(second.map(o => o.kind), ['sender', 'file', 'fileSender', 'thread'])
+  assert.equal(second[0].subject, '123456')
+  assert.match(second[0].label, /Casey/)
+  assert.doesNotMatch(JSON.stringify([await p.list(), p.routed]), /Casey|123456|commentReceipts/)
+  await assert.rejects(skip({ op: 'add', source: sources[0], ...second[0] }))
+  const { id: rule } = await skip({ op: 'add', source: sources[0], ...topic[1] })
+  const comments = p.decks.deck.comments
+  comments[0].replies = [message('skip', Date.now()), message('self', Date.now(), { author: { me: true } })]
+  comments[1].replies = [message('keep', Date.now())]
+  await p.round()
+  assert.equal(p.routed.length, 3)
+  assert.match(p.routed.at(-1).key, /:second:keep$/)
+  assert.equal(p.dropped.length, 1)
+  await skip({ op: 'remove', id: rule })
+  comments[0].replies.push(message('new', Date.now()))
+  await p.round()
+  assert.equal(p.routed.length, 4)
+  assert.match(p.routed.at(-1).key, /:topic:new$/)
+  assert.equal(p.dropped.length, 1)
+  // Pre-upgrade drafts have no receipt. Only exact host-confirmed document scopes are safe.
+  const account = JSON.parse(p.db.prepare('SELECT data FROM connections WHERE id=?').get(id).data)
+  delete account.commentReceipts
+  p.db.prepare('UPDATE connections SET data=? WHERE id=?').run(JSON.stringify(account), id)
+  const [prior, unverified] = await skip({ op: 'options', sources: [sources[1],
+    { ...sources[1], key: sources[1].key.replace(':root', ':unknown') }] })
+  assert.deepEqual(prior.map(o => o.kind), ['file', 'thread'])
+  assert.deepEqual(unverified, [])
 })

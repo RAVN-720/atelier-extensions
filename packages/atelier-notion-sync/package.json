@@ -1,6 +1,6 @@
 {
   "name": "atelier-notion-sync",
-  "version": "1.7.4",
+  "version": "1.7.5",
   "displayName": "Notion",
   "displayNames": {"zh-TW": "Notion", "en": "Notion"},
   "tags": ["notion", "comments", "sync"],
@@ -16,6 +16,7 @@
   "contributes": {
     "background": true,
     "commands": [
+      "atelier-notion-sync.skipRules",
       "atelier-notion-sync.agent.operations",
       "atelier-notion-sync.agent.request",
       "atelier-notion-sync.agent.result",
@@ -50,6 +51,7 @@
   "files": [
     "requests.cjs",
     "comment-rules.cjs",
+    "source-skips.cjs",
     "operations.cjs",
     "index.cjs",
     "notion.cjs",

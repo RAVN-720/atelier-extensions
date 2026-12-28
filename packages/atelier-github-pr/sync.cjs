@@ -212,6 +212,24 @@ async function outdate({ intake, store, account, item, name, projectId }) {
   return complete
 }
 
+// Match immutable GitHub ids. Names are display text and may be reused after a rename.
+function skipChoices(repo, { number, sender, from }) {
+  const pull = repo.id + ':' + number, label = repo.name + '#' + number
+  const person = Number.isSafeInteger(sender) && sender > 0 ? (from ? '@' + from : 'GitHub ' + sender) : null
+  return [
+    ...(person ? [{ kind: 'sender', subject: String(sender), label: person, labelEn: person }] : []),
+    { kind: 'pull', subject: pull, label: 'PR ' + label, labelEn: 'PR ' + label },
+    ...(person ? [{ kind: 'pullSender', subject: pull + ':' + sender,
+      label: 'PR ' + label + ' 中的 ' + person, labelEn: person + ' in PR ' + label }] : []),
+    { kind: 'repository', subject: String(repo.id), label: '儲存庫 ' + repo.name, labelEn: 'Repository ' + repo.name },
+    ...(person ? [{ kind: 'repositorySender', subject: repo.id + ':' + sender,
+      label: '儲存庫 ' + repo.name + ' 中的 ' + person, labelEn: person + ' in repository ' + repo.name }] : []),
+  ]
+}
+
+// Only the latest inbound event in a conversation can still have an actionable draft.
+const skipReceipt = (project, repo, number, thread) => 'skip:' + JSON.stringify([project, repo, number, thread ?? null])
+
 /**
  * One round for one connection. Each repository's listings are collected into a stored queue first and handed over
  * oldest first after that. A listing's place is saved only once what it held is queued, and every item has its own key,
@@ -221,7 +239,7 @@ async function outdate({ intake, store, account, item, name, projectId }) {
  * retries what was given up under those in `again`. `broken` holds why a rule cannot be followed, by its id; what the
  * round finds is added. `delivered` counts by rule.
  */
-async function round({ client, store, account, login, rules, only, again, broken, delivered, intake, now = Date.now, alive = () => true, onLogin = () => {}, onList, app }) {
+async function round({ client, store, skips, account, login, rules, only, again, broken, delivered, intake, now = Date.now, alive = () => true, onLogin = () => {}, onList, app }) {
   /** Accounts in one project do not outdate each other's events. */
   const recipient = String(account)
   /** The repositories to read, each with the rule it follows as it is now. */
@@ -385,7 +403,7 @@ async function round({ client, store, account, login, rules, only, again, broken
       // Do not turn an approval, change request or review invitation into an ignored acknowledgment.
       const category = !own && (item.kind === 'comment' || item.kind === 'review_comment' || item.state === 'COMMENTED')
         ? intake.messageCategory?.(body ?? '') : null
-      store.enqueue(repo.id, { ...item, ...(category && { category }), name: repo.name, from: user?.login ?? 'ghost', ...(own ? { own } : { triggers: found }), ...(unsure && { unsure }) })
+      store.enqueue(repo.id, { ...item, sender: user?.id, ...(category && { category }), name: repo.name, from: user?.login ?? 'ghost', ...(own ? { own } : { triggers: found }), ...(unsure && { unsure }) })
     }
   }
   const keyOf = (item) => ['github', account, item.kind, item.id].join(':')
@@ -425,6 +443,8 @@ async function round({ client, store, account, login, rules, only, again, broken
     // Under an earlier destination Atelier may have recorded it although the answer was lost: it is finished there.
     const destination = (row.destination = first && first !== projectId && tracked(first, item.key, event.target) ? first : projectId)
     if (intake.ignored?.({ projectId: destination, url: event.target, category: item.category })) return
+    if (await skips?.matches(destination, skipChoices(repo, item))) return
+    live(repo)
     if (first !== destination) store.prepare(item.key, { ...event, projectId: destination }, row.reduced)
     const send = (event) =>
       intake.route({ ...event, ...(item.category && { messageCategory: item.category }), projectId: destination, recipient, ...(workflowId && destination === projectId && { workflowId }), taskId: openTask(destination, repo, item.number) })
@@ -439,6 +459,9 @@ async function round({ client, store, account, login, rules, only, again, broken
       result = await send(event)
     }
     store.saveTask(destination, repo.id, item.number, result.taskId)
+    store.set(skipReceipt(destination, repo.id, item.number, item.thread), {
+      key: item.key, target: event.target, taskId: result.taskId, sender: item.sender, from: item.from,
+    })
     if (result.action !== 'duplicate') delivered.set(repo.rule.id, (delivered.get(repo.rule.id) ?? 0) + 1)
   }
   /** Hands over what waits for this repository. An item that fails waits for its own next try; the rest go on. */
@@ -819,4 +842,4 @@ async function round({ client, store, account, login, rules, only, again, broken
   live()
 }
 
-module.exports = { prepareStore, createStore, resolver, ruleOf, ownerName, outdate, round, triggers }
+module.exports = { skipChoices, skipReceipt, prepareStore, createStore, resolver, ruleOf, ownerName, outdate, round, triggers }

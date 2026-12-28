@@ -1,6 +1,6 @@
 {
   "name": "atelier-slides-sync",
-  "version": "1.7.4",
+  "version": "1.7.5",
   "displayName": "Google Slides",
   "displayNames": {"zh-TW": "Google 簡報", "en": "Google Slides"},
   "tags": ["google", "slides", "presentations", "comments"],
@@ -16,6 +16,7 @@
   "contributes": {
     "background": true,
     "commands": [
+      "atelier-slides-sync.skipRules",
       "atelier-slides-sync.list",
       "atelier-slides-sync.connect",
       "atelier-slides-sync.configure",
@@ -65,6 +66,7 @@
     "google-service.cjs",
     "requests.cjs",
     "comment-rules.cjs",
+    "source-skips.cjs",
     "drive.cjs",
     "sync.cjs",
     "dist/view.js",

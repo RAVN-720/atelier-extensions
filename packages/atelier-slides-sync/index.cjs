@@ -4,7 +4,7 @@ const { scope: slidesScope } = require('./operations.cjs')
 const driveScope = 'https://www.googleapis.com/auth/drive.readonly'
 const { randomUUID } = require('node:crypto')
 const { authorizedUser, openDrive, openDriveWith } = require('./drive.cjs')
-const { prepare, createStore, round } = require('./sync.cjs')
+const { prepare, createStore, round, parseSource } = require('./sync.cjs')
 
 const { commentRules } = require('./comment-rules.cjs')
 /** Where version 1 kept its only connection's credentials. */
@@ -62,6 +62,7 @@ exports.activate = (context) => {
         )
 
   const rules = commentRules({
+    context, service: 'Google Slides', parseSource,
     ws, db, controller, invalid,
     release: credential => credential ? ws.credentials.release(credential) : ws.secrets.remove(savedSecret),
     clear: key => createStore(db, key).clear(),
@@ -98,10 +99,10 @@ exports.activate = (context) => {
         }
       }
     },
-    sync({ account, rule, client, alive, deliver }) {
+    sync({ account, rule, client, alive, deliver, route }) {
       return round({
         client, store: createStore(db, rule.id), config: { ...account, ...rule },
-        intake: ws.intake, alive, deliver,
+        intake: ws.intake, alive, deliver, route,
         shared: !rule.fileId && all().some(c => c.id !== account.id && c.rules.some(r => r.enabled && r.projectId === rule.projectId)),
       })
     },

@@ -12,3 +12,10 @@ packages/*/requests.cjs
 packages/*/google-service.cjs
 packages/atelier-notion-sync/comment-rules.cjs
 packages/atelier-slides-sync/comment-rules.cjs
+
+# Shared intake rules copied by service/build.cjs.
+packages/atelier-notion-sync/source-skips.cjs
+packages/atelier-slides-sync/source-skips.cjs
+packages/atelier-asana-sync/source-skips.cjs
+packages/atelier-github-pr/source-skips.cjs
+packages/atelier-discord/source-skips.cjs

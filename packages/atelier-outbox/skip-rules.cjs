@@ -10,11 +10,15 @@ function skipRules(services, queue, core) {
   function resolve(item, task) {
     if (item?.state !== 'pending') return
     const proof = task ? null : queue.proof(item.id)
-    // Core Slack posts use a permalink. Other queue items carry their provider explicitly.
-    const provider = task ? (item.action === 'slack.post' && 'atelier-slack-triage') : proof?.packageId
-    if (!provider || (!task && proof.target !== item.target)) return
-    const { projectId, taskId, target } = item
-    return { provider, source: { projectId, taskId, target } }
+    // A source-bound proposal must stay with its intake provider. Core and
+    // legacy Asana drafts instead need the provider to prove the task link.
+    if (proof && proof.target !== item.target) return
+    const platform = task ? item.action.split('.')[0] : item.service?.toLowerCase()
+    const fallback = { slack: 'atelier-slack-triage', github: 'atelier-github-pr', asana: 'atelier-asana-sync' }
+    const provider = proof?.packageId ?? (Object.hasOwn(fallback, platform) && fallback[platform])
+    if (!provider || (task && platform === 'slack' && item.action !== 'slack.post')) return
+    const { projectId, taskId, target, createdAt } = item
+    return { provider, source: { projectId, taskId, target, createdAt, ...(proof?.key && { key: proof.key }) } }
   }
 
   async function decorate(items, drafts) {

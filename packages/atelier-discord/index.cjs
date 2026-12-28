@@ -1,5 +1,5 @@
 'use strict'
-const { Problem, check, start, link, snowflake, webhook, bot, channels, poll } = require('./discord.cjs')
+const { skipChoices, Problem, check, start, link, snowflake, webhook, bot, channels, poll } = require('./discord.cjs')
 const message = e => e instanceof Problem ? e.message : '無法同步，請檢查網路、專案授權和保管庫。'
 const storage = 'connections-v1'
 
@@ -25,6 +25,20 @@ exports.activate = context => {
       servers = saved || []
     }
   }
+  const skips = require('./source-skips.cjs').createSkipRules(context, 'Discord', async source => {
+    const match = /^discord:(\d+):(\d+):(\d+)$/.exec(source.key)
+    if (!match) return []
+    const [, guild, room, messageId] = match
+    if (source.target !== link(guild, room) + '/' + messageId) return []
+    await load()
+    const server = servers.find(row => row.id === guild && row.projectId === source.projectId)
+    if (!server?.bot) return []
+    const receipt = server.receipts?.[messageId]
+    if (receipt && (receipt.taskId !== source.taskId || receipt.room !== room)) return []
+    if (!receipt && !ws.intake.current?.({projectId: source.projectId, key: source.key, target: source.target})) return []
+    const route = server.routes.find(r => r.id === (receipt?.channel ?? room))
+    return route ? skipChoices(server, route, receipt?.user, receipt?.name) : []
+  })
   async function save(next) {
     signal.throwIfAborted()
     if (JSON.stringify(next) !== JSON.stringify(servers)) await ws.secrets.write(storage, next)
@@ -64,7 +78,7 @@ exports.activate = context => {
           const rooms = [route.id, ...threads.filter(t => t.type === 11 && t.guild_id === s.id &&
             t.parent_id === route.id && snowflake(t.id)).map(t => t.id)]
           for (const room of rooms) {
-            try { await poll(s, route, room, get, ws.intake, signal) }
+            try { await poll(s, route, room, get, ws.intake, signal, skips) }
             catch (e) {
               if (signal.aborted || e.delay) throw e
               error ||= e
@@ -116,7 +130,7 @@ exports.activate = context => {
     const s = structuredClone(current)
     if (method === 'bot') {
       if (handle === null) {
-        Object.assign(s, { bot: null, botId: null, botName: null, routes: [], options: [], cursors: {}, roots: {} })
+        Object.assign(s, { bot: null, botId: null, botName: null, receipts: {}, routes: [], options: [], cursors: {}, roots: {} })
       } else {
         const account = await bot(await read(handle, s.projectId), s, signal)
         Object.assign(s, { bot: handle, botId: account.id, botName: account.name, options: await channels(account.get, s) })

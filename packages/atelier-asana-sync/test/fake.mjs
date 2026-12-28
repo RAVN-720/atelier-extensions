@@ -237,7 +237,7 @@ export async function installation(t, options = {}) {
   const credentials = options.credentials === undefined ? fakeCredentials(asana) : options.credentials
   const clock = options.clock ?? { now: Date.parse('2026-12-10T00:00:00Z') }
   atelier.now = () => clock.now
-  const engine = createEngine({ dir, secrets, credentials, call: atelier.call, intake: options.intake === undefined ? atelier.intake : options.intake, network: asana.network, now: () => clock.now,
+  const engine = createEngine({ dir, secrets, credentials, skips: options.skips, call: atelier.call, intake: options.intake === undefined ? atelier.intake : options.intake, network: asana.network, now: () => clock.now,
     legacyToken: options.legacyToken ?? (() => 'legacy-token') })
   async function connect() {
     await engine.saveApp({ clientId: 'client1234', clientSecret: 'secret-value-1', scopeMode: 'scoped' })

@@ -447,7 +447,7 @@ dialog footer { margin-top:16px }
   .inbox main[data-pane=list] > :not(aside) { display:none }
   .inbox main[data-pane=detail] > aside { display:none }
   .inbox .queue { max-height:none }
-  .inbox .thread-back { display:inline-flex; min-width:36px; min-height:36px; border-radius:var(--r-full); margin-inline-start:-6px }
+  .inbox .thread-back { display:inline-flex; min-width:44px; min-height:44px; border-radius:var(--r-full); margin-inline-start:-6px }
   .inbox .thread > header { flex-wrap:wrap; row-gap:10px }
   .inbox .thread > header > .open-thread { margin-inline-start:auto }
 }
@@ -458,6 +458,9 @@ dialog footer { margin-top:16px }
   .inbox-top .btn, .display-menu .atelier-select-trigger { min-height:44px; min-width:44px }
   .inbox-top > .inbox-tabs { flex-basis:100% }
   .inbox .thread > header > .source-mark { display:none }
+  .inbox .thread > header > div { flex-basis:60% }
+  .inbox .thread > header > .btn { min-height:44px }
+  .inbox .thread > header > div > small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 }
 
 /* ---- The Slack conversation a draft answers ---- */
@@ -479,8 +482,18 @@ dialog footer { margin-top:16px }
 .talk-note .btn,.conversation .warning .btn { min-height:32px; padding:4px 12px; border-radius:var(--r-full) }
 
 .inbox[data-phone] { padding-inline:0 }
-.inbox[data-phone] .thread { padding:10px 4px }
-.inbox[data-phone] .talk-msg[data-target] { margin-inline:-4px }
+/* Keep the send menu relative to the viewport, even when its draft scrolls. */
+.inbox[data-phone] .thread { padding:10px 4px; backdrop-filter:none; animation-fill-mode:backwards }
+.inbox[data-phone] .send-menu {
+  position:fixed; inset:auto 8px 8px auto; width:min(360px,calc(100vw - 16px)); min-width:0;
+  max-height:calc(100vh - 16px); max-height:calc(100dvh - 16px); overflow:auto; overscroll-behavior:contain;
+}
+.inbox[data-phone] .send-menu > * { flex:none }
+.inbox[data-phone] .send-menu > button { min-height:44px; white-space:normal; text-align:start }
+.inbox[data-phone] .custom-time { flex-wrap:wrap }
+.inbox[data-phone] .custom-time input { flex-basis:220px; min-width:0; font-size:max(16px,var(--text-lg)) }
+.inbox[data-phone] .custom-time .btn { margin-inline-start:auto }
+.inbox[data-phone] .talk-msg[data-target] { margin-inline:0 }
 .inbox[data-phone] .draft { padding:12px 10px }
 .inbox[data-phone] .timeline blockquote { padding-inline:10px 4px }
 .inbox[data-phone] .draft-actions { gap:6px }
@@ -542,3 +555,9 @@ dialog footer { margin-top:16px }
 .inbox .agent-notes p { white-space:pre-wrap; line-height:1.6 }
 .inbox .talk-msg strong { overflow-wrap:anywhere; min-width:0 }
 .inbox[data-phone] .msg .receipt { min-width:44px; min-height:44px }
+
+.inbox .thread-history { min-width:0 }
+.inbox .thread-history > summary { cursor:pointer; color:var(--ink-2); font-size:var(--text-sm); line-height:1.5; padding-block:8px }
+.inbox .thread-history[open] > :not(summary) { margin-block:12px }
+.inbox[data-phone] .thread-history > summary { min-height:44px; padding-block:12px }
+.inbox .timeline blockquote { overflow-wrap:anywhere; white-space:pre-wrap }

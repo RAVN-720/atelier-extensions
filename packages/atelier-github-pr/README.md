@@ -55,6 +55,9 @@ get the same pass on upgrade. The original request id prevents duplicate tasks a
 
 ## Reading and handing over
 
+- In Outbox, the arrow next to 略過 can skip future GitHub notifications in this project from one sender, one PR,
+  that sender in that PR, the repository, or that sender in the repository. Sender choices require a verified GitHub
+  user ID. Rules follow numeric user and repository IDs across renames. Remove them in 忽略規則.
 - Every pull request has one task. While it is open, later comments go to it.
 - Issue comments, review comments and submitted reviews count. A review that only wraps inline comments does not count
   a second time. The account's own comments never open a task, and settle what came before them in the same place.

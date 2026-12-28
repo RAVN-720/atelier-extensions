@@ -192,7 +192,7 @@ function installed(t, w) {
         : Response.json({ code: 'unauthorized' }, { status: 401 })
     return w.fetch(address, { ...init, headers: { ...init.headers, Authorization: 'Bearer sample' } })
   })
-  const p = { commands: {}, grants: new Set(), released: [], routed: [], view: true }
+  const p = { commands: {}, secrets: {}, grants: new Set(), released: [], routed: [], view: true }
   p.items = {
     a: { id: 'a', name: 'A_TOKEN', scope: 'project', projectId: 'one', projectName: 'One', value: 'sample' },
     b: { id: 'b', name: 'B_TOKEN', scope: 'global', projectId: null, projectName: null, value: 'other' },
@@ -208,6 +208,7 @@ function installed(t, w) {
     workspace: {
       fromOwnView: () => p.view,
       openStore: () => db,
+      secrets: { read: async k => p.secrets[k] ?? null, write: async (k, v) => { p.secrets[k] = v } },
       credentials: {
         describe: (k) => {
           if (!p.items[k]) return null
@@ -223,10 +224,11 @@ function installed(t, w) {
       intake: {
         projects: () => [{ id: 'one', name: 'One', workflows: [{ id: 'flow', name: 'Flow' }] }, { id: 'two', name: 'Two', workflows: [] }],
         authorize: (project, on) => (on ? p.grants.add(project) : p.grants.delete(project)),
+        current: ({ projectId, key, target }) => p.routed.some(e => e.projectId === projectId && e.key === key && e.target === target),
         route: async (e) => {
           assert.ok(p.grants.has(e.projectId))
           p.routed.push(e)
-          return { action: 'created' }
+          return { action: 'created', taskId: 'task' }
         },
         invalidate() {},
       },
@@ -409,4 +411,43 @@ test('ignore individual comments without retaining text or suppressing self inva
   assert.doesNotMatch(JSON.stringify([w.routed, w.dropped]), /private words|thanks|hello/)
   delete w.intake.ignored
   assert.equal((await w.round()).delivered, 0)
+})
+
+test('auto-skip resolves the exact inbound author and page, consumes skipped comments and preserves other senders', async t => {
+  const w = world(t)
+  w.add(1)
+  w.add(2)
+  w.say(id(1), id(1), 1, 1, 1)
+  const p = installed(t, w)
+  await p.commands.connect({ credential: 'a' })
+  const [{ id: account }] = await p.list()
+  await p.commands.configure({ id: account, projectId: 'one', enabled: true })
+  await p.idle()
+  const { projectId, key, target } = p.routed[0]
+  const source = { projectId, taskId: 'task', key, target }
+  const skip = p.commands.skipRules
+  const [choices, ...bad] = await skip({ op: 'options', sources: [
+    source, { ...source, projectId: 'two' }, { ...source, taskId: 'other' },
+    { ...source, target: target + '0' }, { ...source, key: key.slice(0, -1) + '9' },
+  ] })
+  assert.deepEqual(bad, [[], [], [], []])
+  assert.deepEqual(choices.map(o => o.kind), ['sender', 'page', 'pageSender', 'thread'])
+  assert.equal(choices[0].subject, ME + ':' + OTHER)
+  assert.match(choices[2].label, /Page 1/)
+  assert.doesNotMatch(JSON.stringify(await p.list()), /commentReceipts/)
+  assert.doesNotMatch(p.db.prepare('SELECT data FROM connections').get().data, /private words/)
+  await assert.rejects(skip({ op: 'add', source, ...choices[0], subject: ME }))
+  const { id: rule } = await skip({ op: 'add', source, ...choices[2] })
+  w.say(id(1), id(1), 2, 2, 2)
+  w.say(id(1), id(1), 2, 3, 3, id(4, 'e'))
+  w.say(id(2), id(2), 3, 4, 4)
+  await p.commands.sync({ id: account })
+  await p.idle()
+  assert.deepEqual(p.routed.map(e => e.at).sort(), [1, 3, 4].map(n => Date.parse(iso(n))))
+  await skip({ op: 'remove', id: rule })
+  w.say(id(1), id(1), 2, 5, 5)
+  await p.commands.sync({ id: account })
+  await p.idle()
+  assert.equal(p.routed.length, 4)
+  assert.equal(p.routed.at(-1).at, Date.parse(iso(5)))
 })

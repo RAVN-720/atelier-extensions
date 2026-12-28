@@ -34,9 +34,10 @@ function setup(t) {
       describe:id=>items[id] && {id,name:id,projectId:id==='alternate'?'q':'p',projectName:'Demo',scope:id==='global'?'global':'project',available:true},
       read:async id=>items[id], release:id=>state.releases.push(id), withdrawShared:()=>{}
     },
-    secrets:{ read:async()=>structuredClone(state.saved), write:async(_key,v)=>{state.saved=structuredClone(v)} },
+    secrets:{ read:async key=>structuredClone(key==='connections-v1'?state.saved:state.rules),
+      write:async(key,v)=>{state[key==='connections-v1'?'saved':'rules']=structuredClone(v)} },
     intake:{ projects:()=>[{id:'p'}], authorize:(...args)=>state.grants.push(args),
-      route:async input=>{ if (state.fail) throw Error(token); state.events.push(input) } }
+      route:async input=>{ if (state.fail) throw Error(token); state.events.push(input); return {taskId:"task"} } }
   }
   let close
   state.mount = ()=> {
@@ -127,4 +128,36 @@ test('empty message content cannot silently advance a cursor',async ()=>{
   const server={id:'10',projectId:'p',cursors:{},roots:{}}
   await assert.rejects(poll(server,{id:'11',start:'1'},'11',async()=>[{...msg('11',id(1)),content:''}],{},new AbortController().signal),/Intent/)
   assert.deepEqual(server.cursors,{})
+})
+
+test('rules persist across restarts and match the parent channel and exact sender of a thread reply',async t=>{
+  const s=await configured(t)
+  const [root,reply,next,other,elsewhere,after]=[10,11,12,13,14,15].map(id)
+  s.threads=[{id:root,parent_id:'12',type:11,guild_id:'10'}]
+  s.rooms[root]=[msg(root,reply)]
+  await s.call('sync',{id:'10'})
+  const {key,target,projectId}=s.events[0]
+  const source={key,target,projectId,taskId:'task'}
+  const rules=input=>s.call('skipRules',input)
+  const [choices,stale]=await rules({op:'options',sources:[source,{...source,taskId:'wrong'}]})
+  assert.deepEqual(choices.map(c=>c.kind),['sender','channel','channelSender'])
+  assert.equal(choices[2].subject,'10:12:21')
+  assert.deepEqual(stale,[])
+  await assert.rejects(rules({op:'add',source,...choices[0],subject:'10:99'}))
+  s.own=false
+  await assert.rejects(rules({op:'add',source,...choices[0]}))
+  s.own=true
+  const [a,b]=await Promise.all([1,2].map(()=>rules({op:'add',source,...choices[2]})))
+  assert.equal(a.id,b.id)
+  assert.equal(b.created,false)
+  s.mount()
+  assert.equal((await rules({op:'list'})).length,1)
+  s.rooms[root]=[msg(root,next),{...msg(root,other),author:{id:'22',username:'Example member'}}]
+  s.rooms['13']=[msg('13',elsewhere)]
+  await s.call('sync',{id:'10'})
+  assert.deepEqual(s.events.slice(1).map(e=>e.target.split('/').at(-1)),[other,elsewhere])
+  await rules({op:'remove',id:a.id})
+  s.rooms[root]=[msg(root,after)]
+  await s.call('sync',{id:'10'})
+  assert.equal(s.events.length,4)
 })

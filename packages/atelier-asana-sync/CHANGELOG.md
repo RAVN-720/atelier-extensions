@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.6.8
+
+- Skip future Asana mentions from one sender, on one task, or from that sender on that task. Assignment imports and writeback stay independent.
+
 ## 2.6.0
 
 - Honor inbox ignore rules before importing assignments or routing mentions. Check each mention separately so other requests on the same task still arrive.

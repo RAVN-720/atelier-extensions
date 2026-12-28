@@ -1343,3 +1343,55 @@ test('Slack keeps every earlier reply visible even before the most recent outgoi
   await waitFor(()=>all('.conversation .msg').length===18)
   assert.deepEqual(all('.conversation .msg p').map(el=>el.textContent),messages.map(m=>m.text))
 })
+
+test('a phone keeps the same thread through a new question, a delayed original and its draft',async t=>{
+  const root='1766300000.000100', next='1766300400.000100'
+  const link=ts=>'https://north-notes.slack.com/archives/C0SAMPLE1/p'+ts.replace('.','')+'?thread_ts='+root
+  const first={...dmItem(),id:'first',recipient:'Sample channel',target:link(root),title:'Original topic',body:'Previous answer',context:'Old research',mode:'agent'}
+  const second={...first,id:'second',target:link(next),title:'New topic',body:'New answer',createdAt:1766300500000,context:'New research'}
+  const message={id:'question',projectId:first.projectId,project:first.project,workspace:'north-notes.slack.com',
+    author:'U0000000002',postedAt:1766300400000,text:'What about the other plan?',url:link(next),
+    tasks:[{id:'review',title:'Review plan',state:'replying'}]}
+  const state=revision=>({active:true,revision,params:{mode:'mobile'}})
+  let refresh,phase=0,release
+  const held=new Promise(resolve=>{release=resolve})
+  const {$,all}=mount(t,{
+    onState(cb){refresh=cb;cb(state(0));return ()=>{}},
+    async call(path,input){
+      if(path==='atelier-outbox.list')return structuredClone({
+        items:phase===2?[first,second]:[first],messages:phase?[message]:[],
+        names:{'north-notes.slack.com/U0000000002':'Kai'},timeZone:'UTC'})
+      if(path==='atelier-outbox.conversation'){
+        await held
+        return {...talk,kind:'channel',threaded:true,root,target:input.id==='first'?root:next,
+          messages:[{...talk.messages[0],ts:root},{...talk.messages[2],ts:next,text:message.text}]}
+      }
+      assert.fail(path)
+    }
+  })
+  await waitFor(()=>$('.thread-row [aria-current]'))
+  $('.thread-row [aria-current]').click()
+  const detail=await waitFor(()=>$('.thread'))
+  phase=1;refresh(state(1))
+  await waitFor(()=>$('.thread .working')&&$('.thread .earlier-drafts'))
+  assert.equal($('.thread'),detail)
+  assert.match($('.thread .timeline').textContent,/Kai.*What about the other plan/)
+  assert.match($('.thread .working').textContent,/Agent 正在回覆/)
+  assert.equal($('.earlier-drafts').open,false)
+  assert.equal($('.thread > .draft'),null)
+  assert.equal($('.thread .agent-notes'),null)
+  assert.equal($('.thread .open-thread').href,link(next))
+  phase=2;refresh(state(2))
+  await waitFor(()=>$('.thread > .draft .phone-preview')?.textContent.trim()==='New answer')
+  assert.equal($('.thread'),detail)
+  assert.equal($('.thread-row .count').textContent,'1')
+  assert.equal($('.thread h2').textContent,'New topic')
+  assert.match($('.thread .agent-notes').textContent,/New research/)
+  assert.doesNotMatch($('.thread .agent-notes').textContent,/Old research/)
+  release()
+  await waitFor(()=>$('.conversation [data-target]'))
+  assert.equal($('.conversation details').open,false)
+  assert.equal($('.conversation [data-target] p').textContent,message.text)
+  assert.equal($('.timeline blockquote'),null)
+  assert.equal(all('.thread-row').length,1)
+})
