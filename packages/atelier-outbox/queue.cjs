@@ -180,14 +180,17 @@ function createQueue({ db, now = Date.now, dispatch, relay, verifyReceipt, isClo
     }
   }
   function reviewerItem(row) {
-    const request = JSON.parse(row.payload).request || ''
+    const {request = '', ...draft} = JSON.parse(row.payload)
     const outcome = request && row.state === 'sent' && db.prepare('SELECT state,reason FROM outbox_requests WHERE id=?').get(row.id)
-    return {...item(row),request,requestState:outcome?.state || '',requestReason:outcome?.reason || ''}
+    return {...describe(row,draft),request,requestState:outcome?.state || '',requestReason:outcome?.reason || ''}
   }
   // Agent status, revisions, claims and delivery providers never carry a reviewer instruction.
   function item(row) {
-    const { project, projectId, task, taskId, intakeProposal } = JSON.parse(row.origin)
     const {request, ...draft} = JSON.parse(row.payload)
+    return describe(row,draft)
+  }
+  function describe(row,draft) {
+    const { project, projectId, task, taskId, intakeProposal } = JSON.parse(row.origin)
     if (isDM(draft,intakeProposal)) draft.mode = 'direct'
     return {
       id: row.id, project, projectId, task, taskId, ...draft, ...policy.describe(row),
@@ -616,8 +619,12 @@ function createQueue({ db, now = Date.now, dispatch, relay, verifyReceipt, isClo
       return {stopped:true}
     })
   }
+  // A slow task wake must not block the next poll from delivering unrelated replies.
+  let delivering = false
   async function tick() {
-    await deliveries()
+    if (delivering) return
+    delivering = true
+    try { await deliveries() } finally { delivering = false }
     if (!isClosed()) await relayRequests()
   }
   async function deliveries() {

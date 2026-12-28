@@ -32,7 +32,7 @@ const NO_SLACK_ACCOUNT = '找不到能回覆這則私訊的 Slack 帳號，請�
 function activateWorkspace(context, providers) {
   const ws = context.workspace
   const db = ws.openStore()
-  let closed = false, running = false
+  let closed = false, running = 0
   context.onDispose(() => { closed = true; if (!running) db.close() })
   db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL')
   const accounts = createAccounts({db,secrets:ws.secrets,credentials:ws.credentials,oauth:ws.oauth})
@@ -70,11 +70,11 @@ function activateWorkspace(context, providers) {
     }
   })
   async function poll() {
-    if (running || closed) return
-    running = true
+    if (closed) return
+    running++
     try { await queue.tick() }
     catch { console.warn('[atelier-outbox] Queue unavailable; checking again on the next tick') }
-    finally { running = false; if (closed) db.close() }
+    finally { running--; if (closed && !running) db.close() }
   }
   const timer = setInterval(poll,5000)
   timer.unref()

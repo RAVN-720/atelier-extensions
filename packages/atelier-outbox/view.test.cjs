@@ -1385,7 +1385,7 @@ test('a phone keeps the same thread through a new question, a delayed original a
   phase=2;refresh(state(2))
   await waitFor(()=>$('.thread > .draft .phone-preview')?.textContent.trim()==='New answer')
   assert.equal($('.thread'),detail)
-  assert.equal($('.thread-row .count').textContent,'1')
+  assert.equal((await waitFor(()=>$('.thread-row .count'))).textContent,'1')
   assert.equal($('.thread h2').textContent,'New topic')
   assert.match($('.thread .agent-notes').textContent,/New research/)
   assert.doesNotMatch($('.thread .agent-notes').textContent,/Old research/)
@@ -1395,6 +1395,29 @@ test('a phone keeps the same thread through a new question, a delayed original a
   assert.equal($('.conversation [data-target] p').textContent,message.text)
   assert.equal($('.timeline blockquote'),null)
   assert.equal(all('.thread-row').length,1)
+})
+
+test('switching threads before blur saves the instruction on its original draft',async t=>{
+  const items=[0,1].map(i=>({id:String(i),projectId:'p',taskId:'t',task:'Docs',project:'Example',
+    revision:1,service:'Desk',recipient:'Desk',target:'Case '+i,title:'Reply '+i,body:'Text '+i,
+    attachments:[],mode:'agent',state:'pending',createdAt:100-i}))
+  const {$,all,type}=mount(t,{
+    async call(path,input){
+      if(path==='atelier-outbox.list')return {items:structuredClone(items)}
+      if(path==='atelier-outbox.save'){
+        const row=items[input.id]
+        return {...Object.assign(row,{request:input.request,revision:row.revision+1})}
+      }
+      assert.fail(path)
+    }
+  })
+  ;(await waitFor(()=>$('[data-part=add-request]'))).click()
+  type(await waitFor(()=>$('[data-part=request] textarea')),'Review the copy')
+  all('.thread-row button[aria-current]').at(-1).click()
+  await waitFor(()=>$('.thread textarea.body')?.value==='Text 1')
+  await waitFor(()=>items[0].request==='Review the copy')
+  assert.equal(items[1].request,undefined)
+  assert.ok($('[data-part=add-request]'))
 })
 
 for (const locale of ['zh-TW','en']) test('a reviewer can add, retry, remove and approve instructions without a reply in '+locale,async t=>{

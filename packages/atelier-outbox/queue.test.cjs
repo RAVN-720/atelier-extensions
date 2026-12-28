@@ -308,6 +308,25 @@ const event = (n,slides=false) => {
     context:'New example',risk:'low',category:'received',body:'收到，謝謝！'}]
 }
 
+test('scheduled instructions wait until due and recheck their source after restart',async t=>{
+  for (const stale of [false,true]) {
+    let active=true
+    const {queue,attempts,requests,advance,restart}=fixture(t,{intake:{current:()=>active}})
+    const saved=queue.save({...queue.propose(...event(1)),body:'',request:'Update notes'})
+    queue.decide({items:[saved],action:'schedule',sendAt:200})
+    await queue.tick()
+    assert.equal(requests.length,0)
+    advance(100)
+    active=!stale
+    const resumed=restart()
+    await resumed.tick()
+    await resumed.tick()
+    assert.equal(resumed.list().items[0].state,stale?'superseded':'sent')
+    assert.equal(requests.length,stale?0:1)
+    assert.equal(attempts.length,0)
+  }
+})
+
 test('bound plan supports feedback, selective action removal, revision checks and per-action proof',async t=>{
   const {queue,attempts,requests}=fixture(t,{intake:{current:()=>true}})
   const [host,proposal]=event(1,true)
