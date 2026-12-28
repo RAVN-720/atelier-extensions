@@ -556,7 +556,7 @@ describe('mention restart recovery through the service sweep', () => {
     const { recordOwnerMentions } = await vi.importActual<typeof import('@atelier-main/owner-mentions')>('@atelier-main/owner-mentions')
     const source = `source-${handle}`, run = `run-${handle}`, root = `root-${handle}`, child = `child-${handle}`, now = Date.now()
     db.prepare("INSERT INTO conversations (id, title, runtime, created_at, updated_at) VALUES (?, 'Source', 'claude', ?, ?), (?, 'Run', 'claude', ?, ?)").run(source, now, now, run, now, now)
-    const [mention] = recordOwnerMentions(db, { sourceKind: 'chat', sourceId: source, sourceMessageId: `user-${handle}`, content: `@${handle}` })
+    const [mention] = recordOwnerMentions(db, { sourceKind: 'chat', sourceId: source, sourceMessageId: `user-${handle}`, content: `@${handle}`, author: { kind: 'user' } } as Parameters<typeof recordOwnerMentions>[1])
     db.prepare("UPDATE owner_mentions SET status='thinking', resident_turn_id=? WHERE id=?").run(root, mention.id)
     db.prepare("INSERT INTO owner_past_conversations (owner_id, conversation_id, retired_at, purpose) VALUES (?, ?, ?, 'run')").run(owner.id, run, now)
     db.prepare("INSERT INTO owner_runs (id, owner_id, conversation_id, kind, title, status, mention_id, started_at) VALUES (?, ?, ?, 'mention', 'Mention', 'running', ?, ?)").run(run, owner.id, run, mention.id, now)
