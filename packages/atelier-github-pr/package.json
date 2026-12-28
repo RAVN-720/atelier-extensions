@@ -100,7 +100,7 @@
   },
   "files": [
     "requests.cjs",
-    "skip-rules.cjs",
+    "source-skips.cjs",
     "operations.cjs",
     "README.md",
     "index.cjs",

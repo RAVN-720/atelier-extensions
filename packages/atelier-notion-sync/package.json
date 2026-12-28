@@ -51,7 +51,7 @@
   "files": [
     "requests.cjs",
     "comment-rules.cjs",
-    "skip-rules.cjs",
+    "source-skips.cjs",
     "operations.cjs",
     "index.cjs",
     "notion.cjs",

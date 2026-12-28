@@ -1,6 +1,6 @@
 'use strict'
 const { randomUUID } = require('node:crypto')
-const { createSkipRules } = require('./skip-rules.cjs')
+const { createSkipRules } = require('./source-skips.cjs')
 
 // Rules keep their own checkpoints. Legacy accounts use the old account ID as
 // their first rule ID, so the first read after upgrading resumes in place.

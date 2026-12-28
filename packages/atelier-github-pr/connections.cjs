@@ -417,7 +417,7 @@ exports.activateConnections = (context) => {
       return 'Bearer ' + value
     }))
 
-  const skips = require('./skip-rules.cjs').createSkipRules(context, 'GitHub', async source => {
+  const skips = require('./source-skips.cjs').createSkipRules(context, 'GitHub', async source => {
     const { projectId, taskId, target, key } = source || {}
     const pull = parsePull(target)
     if (!projectId || !taskId || !pull) return []

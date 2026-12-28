@@ -12,7 +12,7 @@ const manifest = require('../extension.json')
 async function fixture(t) {
   const dir = await mkdtemp(join(tmpdir(), 'asana-sync-host-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
-  for (const file of ['index.cjs', 'extension.json', 'requests.cjs', 'skip-rules.cjs', 'operations.cjs', 'rules.mjs']) await copyFile(join(__dirname, '..', file), join(dir, file))
+  for (const file of ['index.cjs', 'extension.json', 'requests.cjs', 'source-skips.cjs', 'operations.cjs', 'rules.mjs']) await copyFile(join(__dirname, '..', file), join(dir, file))
   await writeFile(join(dir, 'client.mjs'), 'export const daemonClient = () => () => {}')
   await writeFile(join(dir, 'engine.mjs'), `
     export const calls = []

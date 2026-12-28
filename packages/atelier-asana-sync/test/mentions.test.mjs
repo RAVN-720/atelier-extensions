@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createSkipRules } from '../skip-rules.cjs'
+import { createSkipRules } from '../source-skips.cjs'
 import { mentions, plainText, skipOptions } from '../mentions.mjs'
 import { SECTIONS, USERS, asanaTask, installation, ruleA, fakeSecrets } from './fake.mjs'
 

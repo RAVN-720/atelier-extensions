@@ -25,7 +25,7 @@ exports.activate = context => {
       servers = saved || []
     }
   }
-  const skips = require('./skip-rules.cjs').createSkipRules(context, 'Discord', async source => {
+  const skips = require('./source-skips.cjs').createSkipRules(context, 'Discord', async source => {
     const match = /^discord:(\d+):(\d+):(\d+)$/.exec(source.key)
     if (!match) return []
     const [, guild, room, messageId] = match

@@ -57,7 +57,7 @@ function register(host) {
   const { allowed } = require('./requests.cjs')
   const context = { id, workspace: host.caller,
     commands: { ValidationError, register(name, handler) { serviceCommands[name] = handler } } }
-  const skips = require('./skip-rules.cjs').createSkipRules({
+  const skips = require('./source-skips.cjs').createSkipRules({
     ...context, workspace: { fromOwnView, secrets, intake: host.intake }
   }, 'Asana', async source => {
     const { skipOptions } = await import('./mentions.mjs')

@@ -14,8 +14,8 @@ packages/atelier-notion-sync/comment-rules.cjs
 packages/atelier-slides-sync/comment-rules.cjs
 
 # Shared intake rules copied by service/build.cjs.
-packages/atelier-notion-sync/skip-rules.cjs
-packages/atelier-slides-sync/skip-rules.cjs
-packages/atelier-asana-sync/skip-rules.cjs
-packages/atelier-github-pr/skip-rules.cjs
-packages/atelier-discord/skip-rules.cjs
+packages/atelier-notion-sync/source-skips.cjs
+packages/atelier-slides-sync/source-skips.cjs
+packages/atelier-asana-sync/source-skips.cjs
+packages/atelier-github-pr/source-skips.cjs
+packages/atelier-discord/source-skips.cjs
