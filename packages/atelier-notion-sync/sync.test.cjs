@@ -178,7 +178,7 @@ test('requests keep their distance and wait as long as Notion asks', async () =>
 })
 
 /** The package with fake vault items: token `sample` is one person, `other` another. */
-function installed(t, w, db = new DatabaseSync(':memory:'), before) {
+function installed(t, w, db = new DatabaseSync(':memory:'), before, notifications) {
   const people = { sample: ME, other: OTHER }
   t.mock.method(globalThis, 'fetch', async (address, init) => {
     const token = init.headers.Authorization.slice(7)
@@ -202,13 +202,14 @@ function installed(t, w, db = new DatabaseSync(':memory:'), before) {
   p.db = db
   if (before) Object.assign(p, { secrets: before.secrets, grants: before.grants, routed: before.routed })
   activate({
-    id: 'sync',
+    id: 'atelier-notion-sync',
     onDispose: (fn) => (p.dispose = fn),
     commands: { register: (name, fn) => (p.commands[name.split('.')[1]] = fn), ValidationError: Error },
     workspace: {
+      notifications,
       fromOwnView: () => p.view,
       openStore: () => db,
-      secrets: { read: async k => p.secrets[k] ?? null, write: async (k, v) => { p.secrets[k] = v } },
+      secrets: { read: async k => p.secrets[k] ?? null, write: async (k, v) => { p.secrets[k] = v }, remove: k => delete p.secrets[k] },
       credentials: {
         describe: (k) => {
           if (!p.items[k]) return null
@@ -241,6 +242,50 @@ function installed(t, w, db = new DatabaseSync(':memory:'), before) {
   }
   return p
 }
+
+test('a lost Notion sign-in opens its connection once, excluding history, comments and denied pages', async t => {
+  const w = world(t), posts = []
+  w.add(1)
+  w.say(id(1), id(1), 1, 1, 1)
+  const p = installed(t, w, undefined, undefined, { post: input => posts.push(input) })
+  await p.commands.connect({ credential: 'a' })
+  const [{ id: key }] = await p.list()
+  const sync = async () => { await p.commands.sync({ id: key }); await p.idle() }
+  p.secrets = {} // Existing account, before notices were supported.
+  p.items.a.value = 'expired'
+  await p.commands.configure({ id: key, projectId: 'one', enabled: true })
+  await p.idle()
+  await sync()
+  p.items.a.value = 'sample'
+  await sync()
+  assert.equal(p.routed.length, 1)
+  w.fail.search = [403, 'restricted_resource']
+  await sync()
+  assert.deepEqual(posts, [])
+  delete w.fail.search
+  p.items.a.value = 'expired'
+  await sync()
+  await sync()
+  assert.equal(posts.length, 1)
+  assert.equal(posts[0].kind, 'reconnect')
+  assert.equal(posts[0].memberId, 'member_admin')
+  assert.deepEqual(posts[0].target, {
+    kind: 'view', viewId: 'atelier-notion-sync.connection', params: { connectionId: key }
+  })
+  const [settings, destination] = require('./package.json').contributes.views
+  assert.equal(destination.id, posts[0].target.viewId)
+  assert.equal(destination.slot, 'workspace.page')
+  assert.equal(destination.script, settings.script)
+  assert.deepEqual(destination.procedures, settings.procedures)
+  assert.deepEqual(destination.hostRequests, settings.hostRequests)
+  assert.doesNotMatch(JSON.stringify(posts), /private words|A_TOKEN|expired/)
+  await p.commands.connect({ id: key, credential: 'c' })
+  await p.idle()
+  delete p.items.c
+  await sync()
+  assert.equal(posts.length, 2)
+  assert.notEqual(posts[0].key, posts[1].key)
+})
 
 test('settings: each connection has its own vault item, account and destination project', async (t) => {
   const w = world(t)
