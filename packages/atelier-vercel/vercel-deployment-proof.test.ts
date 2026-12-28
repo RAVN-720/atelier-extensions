@@ -226,7 +226,8 @@ function customVercelFixture() {
   const project = { id: 'prj_example', name: f.vercel.name, accountId: 'team_example', targets: { production: { id: current.id } } }
   const provider = vi.fn(async (url: string) => {
     if (url === 'https://api.vercel.com/v4/aliases/www.example.com?slug=acmecorps-projects') return { ok: true, status: 200, json: async () => structuredClone(alias) }
-    if (url === 'https://api.vercel.com/v9/projects/prj_example?slug=acmecorps-projects') return { ok: true, status: 200, json: async () => structuredClone(project) }
+    if (url === 'https://api.vercel.com/v9/projects/prj_example?slug=acmecorps-projects'
+      || url === 'https://api.vercel.com/v9/projects/trip-system?slug=acmecorps-projects') return { ok: true, status: 200, json: async () => structuredClone(project) }
     if (url === `https://api.vercel.com/v13/deployments/${current.id}?slug=acmecorps-projects&withGitRepoInfo=true`) return { ok: true, status: 200, json: async () => structuredClone(current) }
     if (url === `https://api.vercel.com/v13/deployments/${f.vercel.id}?slug=acmecorps-projects&withGitRepoInfo=true`) return { ok: true, status: 200, json: async () => structuredClone(deployment) }
     throw new Error(`Unexpected provider URL ${url}`)
@@ -253,6 +254,37 @@ describe('Vercel custom-domain publication identity', () => {
     expect(result.state).toBe('success')
     expect(result.evidence).toMatchObject([{ commit, liveCommit: f.current.gitSource.sha, statusId: f.statuses[0].id,
       supersededDeploymentId: f.vercel.id, deploymentId: f.current.id, domainAlias: { hostname: f.alias.alias, deploymentId: f.current.id } }])
+  })
+  it.each(['custom domain', 'project only'])('proves a blocked merge through later production (%s)', async kind => {
+    const f = customVercelFixture()
+    if (kind === 'project only') {
+      f.statuses.splice(1, 1, { ...f.statuses[0], id: 42, state: 'failure', created_at: '2026-10-28T11:07:55Z',
+        target_url: 'https://vercel.com/teams/invite' })
+      Reflect.deleteProperty(f.input.deploymentTargets[0], 'url')
+    }
+    f.statuses[0].state = 'failure'
+    Object.assign(f.alias, { deploymentId: f.current.id, deployment: { id: f.current.id } })
+    const proof = await verifyRepositoryDeployment(f.input, f.options)
+    const result = await verifyRepositoryTargets(proof, f.input, f.options)
+    expect(result.state).toBe('success')
+    expect(result.evidence).toMatchObject([{ commit, liveCommit: f.current.gitSource.sha, statusId: f.statuses[0].id,
+      supersededDeploymentId: f.vercel.id, deploymentId: f.current.id }])
+  })
+  it.each(['an older commit', 'a commit outside the default branch'])('blocks a failed merge when the domain serves %s', async kind => {
+    const f = customVercelFixture()
+    f.statuses[0].state = 'failure'
+    Object.assign(f.alias, { deploymentId: f.current.id, deployment: { id: f.current.id } })
+    const proof = await verifyRepositoryDeployment(f.input, f.options)
+    const run = f.run.getMockImplementation()!
+    f.run.mockImplementation(async (repo, program, args, signal) => {
+      if (program === 'git' && args[0] === 'merge-base' && (kind === 'an older commit'
+        ? args[2] === commit && args[3] === f.current.gitSource.sha
+        : args[2] === f.current.gitSource.sha && args[3] === 'refs/remotes/origin/main')) {
+        throw Object.assign(new Error('unrelated'), { code: 1 })
+      }
+      return run(repo, program, args, signal)
+    })
+    await expect(verifyRepositoryTargets(proof, f.input, f.options)).rejects.toBeInstanceOf(InvalidDeployment)
   })
   type Custom = ReturnType<typeof customVercelFixture>
   const aliasChange = (changes: Record<string, unknown>) => (f: Custom) => { Object.assign(f.alias, changes) }

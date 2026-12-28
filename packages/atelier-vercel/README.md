@@ -57,23 +57,30 @@ independent of post-merge deployment proof and does not use the Vercel token.
 
 ## Production deployment evidence
 
+Deploy Watch passes a target when the verifier returns `success`. It checks
+again on `pending`, for example if the domain changes during verification.
+If a failed merge build has no qualifying later release, Deploy Watch blocks.
+After the release goes live, retry deployment verification on the task.
+
 Vercel requires a configured `VERCEL_TOKEN` for a read-only exact deployment
 lookup. The commit status supplies its deployment ID; the fresh provider
-response must match team, project, GitHub repository, merged SHA and production
-target, with a published ready state. Generated hostname prefixes cannot prove
-project identity. GitHub-only historical Vercel receipts are insufficient for
-activation; obtain a fresh provider receipt during shadow verification. This
-direct lookup avoids scanning unrelated same-SHA deployments and shares the
-existing request/deadline limits. Even with a pinned status context, the
-verifier checks the latest Vercel status for the same team and project across
-context names. A newer failure, pending attempt or ambiguous identity blocks
-an older success. Statuses for other identified projects are independent.
+response must match team, project, GitHub repository, merged SHA and
+production target, with a published ready state. Generated hostname prefixes
+cannot prove project identity. The verifier reads current Vercel data even
+when GitHub statuses are cached. This direct lookup avoids scanning
+unrelated same-SHA deployments and shares the existing request/deadline
+limits. Even with a pinned status context, the verifier checks the latest
+Vercel status for the same team and project across context names. A newer
+failure, pending attempt or ambiguous identity blocks an older success.
+Statuses for other identified projects are independent.
 
 When a successful status points to a missing deployment (404 or 410), a
-project-bound target can use the project's current production deployment.
-It must pass the same identity and publication checks and Git must prove
-that its commit contains the merge. The receipt records both deployment
-IDs and the live commit. Permission errors stop verification.
+target without a custom hostname can use the project's current production
+deployment. A successful status for a custom hostname still requires the
+original deployment even after a 404 or 410. The current deployment must
+pass the same identity and publication checks. Git must prove that its
+commit contains the merge. The evidence records both deployment IDs and the
+live commit. Permission errors stop verification.
 
 A custom hostname always requires a fresh alias lookup, including when the
 target specifies a project identity. The alias must identify the exact
@@ -81,15 +88,25 @@ hostname, project and deployment. A legacy URL-only target needs one team
 among its candidate statuses.
 
 If the alias has moved, the verifier looks up the project by the alias's
-project ID. Its production target must match the alias. The latest status for
-the selected project on the merge commit must be successful, and the original
-deployment must still be readable and published. Both deployments must have
-the same project ID and GitHub repository. Each deployment's team ID must
-match the project owner's account ID. The new deployment must be
-published to production at a descendant of the merge commit. The verifier
-reads the alias again after the Git check and retries if the binding changed.
-The receipt preserves the original status and deployment IDs, the live
-deployment ID, both commits and the public alias identifiers.
+project ID. Its production target must match the alias. If the merge status
+succeeded, the original deployment must still be readable and published.
+Both deployments must have the same project ID and GitHub repository. Each
+deployment's team ID must match the project owner's account ID. The new
+deployment must be published to production at a descendant of the merge
+commit. The verifier reads the alias again after the Git check and retries
+if the binding changed. The evidence preserves the original status and
+deployment IDs, the live deployment ID, both commits and the public alias
+identifiers.
+
+When Vercel blocks, cancels or fails the merge build, the verifier checks
+the current production deployment without relying on the failed build. The
+deployment must have `readyState: READY` and `aliasAssigned: true`. If
+Vercel reports a ready substate, it must be `PROMOTED`. The project, team
+and repository must match, and the live commit must be a later commit on the
+default branch that contains the merge. For a saved target without a URL,
+the verifier checks the project's production deployment ID again after the
+Git checks. The evidence keeps the failed status ID and records the commit
+now in production.
 
 ## Merged target branch previews
 
