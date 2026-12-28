@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import manifest from '../extension.json' with { type: 'json' }
 import { SECTIONS, USERS, WORKSPACE, asanaTask, installation, ruleA, ruleB } from './fake.mjs'
 
 const alex = { gid: USERS.alex, name: 'Alex', email: 'alex@example.org' }
@@ -141,4 +142,67 @@ test('a host without the vault picker hides it and keeps OAuth', async t => {
   const view = await env.engine.view()
   assert.deepEqual([view.supported.vault, view.supported.oauth, view.accounts[0].kind], [false, true, 'oauth'])
   await assert.rejects(env.engine.connectItem({ credential: 'a' }), /請先更新 Atelier/)
+})
+
+test('a lost sign-in opens the affected account once across rules and restarts, without replaying history', async t => {
+  const original = await vaultEnv(t)
+  const [{ id }] = await original.connectItem('a')
+  await original.engine.saveRules({ rules: [ruleA(id), ruleB(id)] })
+  original.asana.valid.delete('token-a')
+  assert.equal(await original.failure(), 'account') // Hosts without inbox support still sync.
+
+  const posts = []
+  const restart = () => installation(t, { ...original, notifications: { post: input => posts.push(input) } })
+  const env = await restart()
+  await env.engine.run('scheduled')
+  await env.engine.run('scheduled')
+  env.credentials.add('a', alex)
+  await env.engine.run('scheduled')
+  env.credentials.locked = true
+  await env.engine.run('scheduled')
+  env.credentials.locked = false
+  env.asana.fail = () => 403
+  await env.engine.run('scheduled')
+  assert.deepEqual(posts, [])
+  env.asana.fail = () => undefined
+  env.asana.valid.delete('token-a')
+  await env.engine.run('scheduled')
+  await env.engine.run('manual')
+  const after = await restart()
+  await after.engine.run('scheduled')
+  assert.equal(posts.length, 1)
+  assert.equal(posts[0].memberId, 'member_admin')
+  assert.equal(posts[0].kind, 'reconnect')
+  assert.deepEqual(posts[0].target, {
+    kind: 'view', viewId: 'atelier-asana-sync.connection', params: { connectionId: id }
+  })
+  const [settings, destination] = manifest.contributes.views
+  assert.equal(destination.id, posts[0].target.viewId)
+  assert.equal(destination.slot, 'workspace.page')
+  assert.equal(destination.script, settings.script)
+  assert.deepEqual(destination.procedures, settings.procedures)
+  assert.deepEqual(destination.hostRequests, settings.hostRequests)
+  assert.doesNotMatch(JSON.stringify(posts), /token-a|A_ASANA_TOKEN|@example/)
+  after.credentials.add('a', alex, 'replacement')
+  await after.engine.run('scheduled')
+  after.credentials.items.delete('a')
+  await after.engine.run('scheduled')
+  assert.equal(posts.length, 2)
+  assert.notEqual(posts[0].key, posts[1].key)
+})
+
+test('an expired access token that refreshes is silent, a refused renewal posts once', async t => {
+  const posts = []
+  const env = await installation(t, { notifications: { post: input => posts.push(input) } })
+  const id = await env.connect()
+  await env.engine.saveRules({ rules: [ruleA(id)] })
+  env.asana.valid.delete('access-1')
+  await env.engine.run('scheduled')
+  assert.deepEqual(posts, [])
+  env.clock.now += 2 * 3600_000
+  env.asana.fail = (method, path) => path === '/-/oauth_token' ? 400 : undefined
+  await env.engine.run('scheduled')
+  await env.engine.run('scheduled')
+  assert.equal(posts.length, 1)
+  assert.match(posts[0].body, /重新連接/)
 })

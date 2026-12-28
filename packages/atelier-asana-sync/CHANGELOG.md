@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.7.0
+
+- A working account that loses authorization gets one inbox notice with a link to reconnect it (Atelier API 1.40). Comments that tag you still go through their tasks.
+
 ## 2.6.9
 
 - Check Asana every 15 minutes, counted from the last stored round, so a host restart neither repeats a round nor postpones the next one.

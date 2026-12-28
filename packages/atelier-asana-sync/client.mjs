@@ -5,7 +5,7 @@ const api = 'https://app.asana.com/api/1.0'
  * `{ refresh: true }` once when Asana answers 401, so an expired OAuth access
  * token renews mid-run.
  */
-export function asanaClient(token, network = fetch) {
+export function asanaClient(token, network = fetch, onRefused) {
   if (!token) throw new Error('Missing Asana credential')
   const provide = typeof token === 'function' ? token : async () => token
   async function request(method, path, query, body) {
@@ -20,8 +20,15 @@ export function asanaClient(token, network = fetch) {
         ...(body ? { 'content-type': 'application/json' } : {}) },
       ...(body ? { body: JSON.stringify({ data: body }) } : {})
     })
-    let response = await send(false)
-    if (response.status === 401 && typeof token === 'function') response = await send(true)
+    let response
+    try {
+      response = await send(false)
+      if (response.status === 401 && typeof token === 'function') response = await send(true)
+    } catch (error) {
+      if (error?.account) await onRefused?.()
+      throw error
+    }
+    if (response.status === 401) await onRefused?.()
     if (!response.ok) throw Object.assign(new Error(`Asana ${method} returned HTTP ${response.status}`), { status: response.status })
     const parsed = await response.json()
     if (!parsed || !Object.hasOwn(parsed, 'data')) throw new Error('Invalid Asana response')

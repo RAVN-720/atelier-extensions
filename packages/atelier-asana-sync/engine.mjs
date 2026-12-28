@@ -7,6 +7,7 @@ import { UserError, gid, matchesRule, needsWorkflowCheck, normalizeRules, ownerO
 import { SOURCE, RuleStopped, agentWorkflowFor, copiesFor, eligibleWorkflows, importRule, readRuleTasks, refreshRelations, settlePending, syncParents, taskUrl } from './import.mjs'
 import { writeBack } from './writeback.mjs'
 import { importMentions } from './mentions.mjs'
+import { reconnect } from './reconnect.cjs'
 
 const refreshMarginMs = 60_000
 const optionLimit = 2000
@@ -41,9 +42,21 @@ const workspacesOf = user => (user?.workspaces ?? []).filter(row => gid(row?.gid
  * reads the version 1 token from the project vault. `intake` is the host's grant-checked
  * way to add to existing work, absent on hosts without it.
  */
-export function createEngine({ dir, secrets, credentials = null, skips, legacyToken, call, intake = null, network = fetch, now = Date.now }) {
+export function createEngine({ dir, secrets, credentials = null, notifications, skips, legacyToken, call, intake = null, network = fetch, now = Date.now }) {
   const store = createStore(dir)
   const refreshing = new Map()
+  const notices = reconnect({ id: 'atelier-asana-sync', workspace: { secrets, notifications } }, 'atelier-asana-sync.connection')
+
+  // A delayed response for an old grant must not affect its replacement.
+  async function refused(account) {
+    if (!notifications) return
+    const current = (await store.read().catch(() => null))?.accounts.find(row => row.id === account.id)
+    if (!current?.connected || current.grant !== account.grant) return
+    await notices.failed(account.id, 'account', {
+      title: 'Asana 需要重新登入',
+      body: account.kind === 'oauth' ? '請重新連接 Asana 帳號，才能繼續同步。' : '請重新選擇這個帳號的 Asana 個人存取權杖。'
+    })
+  }
 
   async function load() {
     const state = await store.read()
@@ -56,10 +69,10 @@ export function createEngine({ dir, secrets, credentials = null, skips, legacyTo
   }
 
   /** A refusal counts only while the account still signs in the way that was refused. */
-  async function markReconnect({ id, kind }) {
+  async function markReconnect(account) {
     await store.update(state => {
-      const account = state.accounts.find(row => row.id === id && row.kind === kind)
-      if (account) account.needsReconnect = true
+      const current = state.accounts.find(row => row.id === account.id && row.grant === account.grant)
+      if (current?.connected) current.needsReconnect = true
     })
   }
 
@@ -122,7 +135,7 @@ export function createEngine({ dir, secrets, credentials = null, skips, legacyTo
   function clientFor(state, accountId) {
     const account = state.accounts.find(row => row.id === accountId)
     if (!account?.connected || account.needsReconnect) return null
-    return asanaClient(tokenProvider(account), network)
+    return asanaClient(tokenProvider(account), network, () => refused(account))
   }
 
   /** A version 1 account learns its Asana user from its token; a refused token needs reconnecting. */
@@ -178,9 +191,12 @@ export function createEngine({ dir, secrets, credentials = null, skips, legacyTo
       for (const rule of enabled) {
         const counts = result.rules[rule.id] = ruleCounts()
         const asana = clientOf(state, rule.accountId)
+        const account = state.accounts.find(row => row.id === rule.accountId)
+        if (account?.connected && account.needsReconnect) await refused(account)
         if (!asana || !rule.assigneeGids.length) { Object.assign(counts, { failure: 'account' }); fetched.set(rule.id, null); continue }
         try {
           const tasks = await readRuleTasks(asana, rule)
+          await notices.healthy(rule.accountId)
           counts.fetched = tasks.size
           fetched.set(rule.id, tasks)
         } catch (error) {
@@ -323,10 +339,10 @@ export function createEngine({ dir, secrets, credentials = null, skips, legacyTo
     let row = state.accounts.find(item => item.id === id)
     if (!row) state.accounts.push(row = { id })
     for (const key of ['credential', 'credentialName', 'atelierProjectId']) delete row[key]
-    Object.assign(row, { ...access, name: text(me.name), email: text(me.email), userGid: me.gid, workspaces: workspacesOf(me), connected: true, needsReconnect: false })
+    Object.assign(row, { ...access, grant: randomUUID(), name: text(me.name), email: text(me.email), userGid: me.gid, workspaces: workspacesOf(me), connected: true, needsReconnect: false })
     // A migrated rule waits for its account's user before it knows whose tasks to import.
     for (const rule of state.rules) if (rule.accountId === id && !rule.assigneeGids.length) rule.assigneeGids = [me.gid]
-  })
+  }).then(() => notices.healthy(id))
 
   /** Revokes and forgets an OAuth grant. Revocation is best effort; the local token is gone either way. */
   async function removeGrant(accountId) {
@@ -539,9 +555,15 @@ export function createEngine({ dir, secrets, credentials = null, skips, legacyTo
   async function authorizeService({ account, userGid, credential }) {
     const row = (await load()).accounts.find(c => c.id === account && c.connected && !c.needsReconnect)
     if (!row || row.userGid !== userGid || (row.credential ?? row.kind) !== credential) throw accountError()
-    const token = await tokenProvider(row)()
-    if ((await userOf(token))?.gid !== row.userGid) throw accountError()
-    return 'Bearer ' + token
+    try {
+      const token = await tokenProvider(row)()
+      if ((await userOf(token))?.gid !== row.userGid) throw accountError()
+      await notices.healthy(row.id)
+      return 'Bearer ' + token
+    } catch (error) {
+      if (error?.account || error?.status === 401) await refused(row)
+      throw error
+    }
   }
 
   return { store, load, authorizeService, run, writebackOnly, view, saveApp, startConnect, finishConnect, connectItem, disconnect, options, preview, saveRules,

@@ -21,7 +21,7 @@ export function useAsanaSync(view: ViewBridge) {
   const read = useCallback(<T>(name: string, input: unknown) => view.call(`${ns}.${name}`, input) as Promise<T>, [view])
   const openExternal = useCallback((url: string) => view.openExternal(url), [view])
 
-  return { ...settings, write, read, openExternal }
+  return { ...settings, view, write, read, openExternal }
 }
 
 export type AsanaSync = ReturnType<typeof useAsanaSync>
