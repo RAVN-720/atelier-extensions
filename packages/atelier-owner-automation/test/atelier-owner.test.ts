@@ -293,3 +293,26 @@ it('limits recovery lookups to linked tasks and preserves the legacy exclusion s
   expect(() => eligibleTaskIds({ taskRecoveries, openTaskRecoveryIds } as unknown as Host, db, links)).toThrow('reader failed')
   expect(taskRecoveries).toHaveBeenCalledTimes(1)
 })
+
+it('retries a wake that cannot start ever less often, and runs once per new signal', async () => {
+  enable(); signal('s1')
+  const started: number[] = []
+  mocks.run.mockImplementation(() => { started.push(Date.now()); throw new Error('CLI unavailable') })
+  const sweepFor = async (minutes: number) => {
+    for (let minute = 0; minute < minutes; minute += 5) { await ownerSweep(); vi.setSystemTime(Date.now() + 5 * 60_000) }
+  }
+  await sweepFor(11 * 60)
+  const waits = started.slice(1).map((time, i) => time - started[i])
+  expect(waits.length).toBeGreaterThan(3)
+  expect(waits.length).toBeLessThan(8)
+  expect(waits).toEqual([...waits].sort((a, b) => a - b))
+  // Once it runs, the same signal is settled; only a new one wakes the owner again.
+  mocks.run.mockImplementation((input: TestChatInput, onQueued?: (id: string) => void) => { started.push(Date.now()); return Promise.resolve(writeTurn(input, onQueued)) })
+  await sweepFor(5 * 60)
+  const settled = started.length
+  await sweepFor(8 * 60)
+  expect(started).toHaveLength(settled)
+  signal('s2')
+  await sweepFor(30)
+  expect(started).toHaveLength(settled + 1)
+})

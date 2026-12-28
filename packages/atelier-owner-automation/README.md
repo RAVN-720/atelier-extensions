@@ -17,15 +17,20 @@ Version 1.3 follows the core rename of the user owner: scope `user`, wake reason
 Version 1.4 uses the optional host methods `dueProjectProgress` and
 `projectProgressBrief`. A project owner wakes for open `project_progress`
 signals outside quiet hours, at least three hours after the last successful
-progress wake. The existing four automatic wakes per day, quota, admission,
-single-run and failure controls apply. Core marks the signal IDs delivered
+progress wake. Quota, admission, single-run and failure
+controls apply. Core marks the signal IDs delivered
 when the run succeeds. Ordinary task updates advance the task cursor silently,
 including on older hosts.
 
-The owner asks the responsible parent to resolve or revalidate the work and
-records the outcome after checking evidence. The parent keeps local decisions
-and human approvals stay with the user. Set `ATELIER_OWNER_PROJECT_PROGRESS=off`
+The owner acts on each signal itself or through the responsible parent and
+records the outcome after checking evidence. Set `ATELIER_OWNER_PROJECT_PROGRESS=off`
 on the daemon to stop new progress wakes.
+
+Version 1.6 removes the daily wake count. A wake starts for something new: a
+changed task state, a new signal, alarm, score or mood, or the day's review.
+Failed wakes in a row wait 15 minutes, doubling to 4 hours. An older host keeps
+no count and gets a fixed 2-hour wait. A prompt score that stays as low as at
+the last wake is not news.
 
 ### Daily workflow review
 
@@ -50,8 +55,7 @@ Version 1.5.2 computes the signal count, cursor, limited examples, coalescing an
 Version 1.5.3 uses the optional bounded signal reader for scheduled wakes and both owner ledgers. Earlier hosts keep their full reader and use Rust to select the same samples, timestamps and counts.
 
 Rust checks project ambiguity, host timeout bounds, review times and wake
-backoff. Owner sweeps check only the first row beyond the rotation threshold
-and count distinct automatic wakes only up to the daily allowance. The host
+backoff. Owner sweeps check only the first row beyond the rotation threshold. The host
 retains opt-in checks, owner creation, admission and wake settlement.
 
 Run sh rust/panel.sh after editing rust/panel.rs to regenerate the browser labels, active status rules and rate display plans. Run the usual catalog generator for translated text.

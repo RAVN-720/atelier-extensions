@@ -49,6 +49,12 @@ it('retains token/APNs routing and safe error codes through the real SDK without
       input: { workspace: 'lab', endpoint: 'https://c.example' },
       expected: { workspace: 'lab', endpoint: 'https://c.example' }
     },
+    {
+      token: 'device-d',
+      input: { senderId: 'coach', senderName: 'Coach', avatarUrl: 'https://a.example/push-avatar/ops/image.png' },
+      expected: { senderId: 'coach', senderName: 'Coach', avatarUrl: 'https://a.example/push-avatar/ops/image.png' }
+    },
+    { token: 'device-e', input: { senderId: 'coach', senderName: 'Coach', avatarUrl: undefined }, expected: { senderId: 'coach', senderName: 'Coach' } },
     { token: 'synthetic-device', input: {}, expected: {} },
     { token: 'synthetic-device', input: { workspace: 'ops', endpoint: '' }, expected: { workspace: 'ops' } },
     { token: 'synthetic-device', input: { endpoint: 'https://b.example' }, expected: { endpoint: 'https://b.example' } },
@@ -66,7 +72,7 @@ it('retains token/APNs routing and safe error codes through the real SDK without
       data: { message: {
         token,
         notification: { title: 'Atelier', body: '有工作需要你查看。' },
-        apns: { headers: { 'apns-topic': 'ai.atelier.mobile', 'apns-push-type': 'alert', 'apns-priority': '10' }, payload: { aps: { sound: 'default' } } }
+        apns: { headers: { 'apns-topic': 'ai.atelier.mobile', 'apns-push-type': 'alert', 'apns-priority': '10' }, payload: { aps: { sound: 'default', 'mutable-content': 1, 'thread-id': 'conversation' } } }
       } }
     })
     expect(messageOf(request).data).toStrictEqual({ ...base, ...expected })

@@ -40,10 +40,11 @@ vi.mock('@atelier-main/measurement-commit', () => ({ measurementCommit: async ()
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { noteOwnerWakeFailure } from '@atelier-main/owner-wake-settlement'
 import { residentBusy, sweepOwners } from '@atelier-main/owners'
 import { ownerAutomation } from '@atelier-main/owner-automation'
 import { createOwnerAutomationHost } from '@atelier-main/owner-automation-host'
-import { createOwnerLoop, PROMPTS_OWNER_ON_FILE, OWNER_MAX_DAILY_WAKES, OWNER_ROTATE_AFTER_MESSAGES } from '../src/owners'
+import { createOwnerLoop, PROMPTS_OWNER_ON_FILE, OWNER_ROTATE_AFTER_MESSAGES } from '../src/owners'
 import { registerOwnerAutomation } from './extension'
 import { finishOwnerRun, settleOrphanedOwnerRuns } from '@atelier-main/owner-runs'
 import { ChatRunError } from '@atelier-main/chat-run'
@@ -288,15 +289,11 @@ describe('project progress', () => {
     ]))
   })
 
-  it.each(['quiet hours', 'daily cap', 'failure backoff'])('retains open signals during %s', async gate => {
+  it.each(['quiet hours', 'failure backoff'])('retains open signals during %s', async gate => {
     const owner = project()
     signal('pending')
     if (gate === 'quiet hours') at('2026-10-20T15:00:00Z')
-    if (gate === 'daily cap') {
-      for (let i = 0; i < OWNER_MAX_DAILY_WAKES; i++)
-        db.prepare("INSERT INTO owner_wake_log (owner_id, date, reason, at) VALUES (?, '2026-10-20', 'project_progress', ?)").run(owner.id, i)
-    }
-    if (gate === 'failure backoff') writeOwnerState(db, `owners-failure:${owner.id}`, Date.now())
+    if (gate === 'failure backoff') noteOwnerWakeFailure(db, owner.id, Date.now())
     await sweepOwners()
     expect(runRows(owner.id)).toEqual([])
     expect(db.prepare('SELECT state FROM project_progress_signals').get()).toEqual({ state: 'open' })
@@ -425,10 +422,9 @@ describe('pace alarm wake', () => {
     expect(runRows(dispatch.id)).toEqual([])
   })
 
-  it('wakes the cost-efficiency owner once per episode with the cause snapshot, past the daily cap', async () => {
+  it('wakes the cost-efficiency owner once per episode with the cause snapshot', async () => {
     const dispatch = addOwner('dispatch'), other = addOwner('shop')
     for (const owner of [dispatch, other]) db.prepare("INSERT INTO owner_wake_log (owner_id, date, reason, at) VALUES (?, '2026-10-20', 'daily_review', 0)").run(owner.id)
-    for (let i = 0; i < OWNER_MAX_DAILY_WAKES; i++) db.prepare("INSERT INTO owner_wake_log (owner_id, date, reason, at) VALUES (?, '2026-10-20', 'task_update', ?)").run(dispatch.id, 1000 + i)
     addTask('t-burn')
     request('r1', 't-burn', 2_400_000); request('r2', 't-burn', 600_000, 1)
     mocks.pace.mockReturnValue([alarm(Date.now())])
@@ -457,7 +453,7 @@ describe('prompt score wake', () => {
     VALUES (?, 'daily', 'v1', '2026-10-20', ?, '[]', ?, ?)`).run(id, JSON.stringify({ duplication: 90, contradiction: 90, length: 90, clarity: 90, layering: 90, score }), finishedAt, finishedAt)
   const reviewed = (ownerId: string) => db.prepare("INSERT INTO owner_wake_log (owner_id, date, reason, at) VALUES (?, '2026-10-20', 'daily_review', 0)").run(ownerId)
 
-  it('wakes @prompts once per new low-scoring run, within the cap and coalesced like task updates', async () => {
+  it('wakes @prompts once per new low-scoring run, coalesced like task updates, and not again while the score stays as low', async () => {
     const prompts = addOwner('prompts'), other = addOwner('shop')
     reviewed(prompts.id); reviewed(other.id)
     scoreRun('run-1', Date.now() - HOUR, 72)
@@ -472,24 +468,52 @@ describe('prompt score wake', () => {
     scoreRun('run-2', Date.now(), 70)
     await sweepOwners()
     expect(mocks.run).toHaveBeenCalledTimes(1)
+    vi.setSystemTime(Date.now() + 3 * HOUR)
+    await sweepOwners()
+    expect(mocks.run).toHaveBeenCalledTimes(2)
+    // The same low score again is no news; a lower one is.
+    for (const [id, score, runs] of [['run-3', 70, 2], ['run-4', 71, 2], ['run-5', 69, 3]] as const) {
+      vi.setSystemTime(Date.now() + 3 * HOUR)
+      scoreRun(id, Date.now(), score)
+      await sweepOwners()
+      expect(mocks.run, id).toHaveBeenCalledTimes(runs)
+    }
   })
 
 })
 
-describe('daily cap', () => {
+describe('no daily count', () => {
   const seedWakes = (ownerId: string, count: number) => { for (let i = 0; i < count; i++) db.prepare("INSERT INTO owner_wake_log (owner_id, date, reason, at) VALUES (?, '2026-10-20', 'task_update', ?)").run(ownerId, 1000 + i) }
 
-  it('skips the fifth automatic wake and logs one skipped_limit', async () => {
+  it('runs a wake with something new after many the same day, and nothing without news', async () => {
     const owner = addOwner('shop')
-    seedWakes(owner.id, OWNER_MAX_DAILY_WAKES)
-    await sweepOwners(); await sweepOwners()
-    expect(mocks.run).not.toHaveBeenCalled()
-    expect(wakeRows(owner.id).filter(row => row.reason === 'skipped_limit')).toHaveLength(1)
+    seedWakes(owner.id, 12)
+    await sweepOwners()
+    expect(runRows(owner.id)).toMatchObject([{ kind: 'daily_review' }])
+    for (let i = 0; i < 20; i++) {
+      vi.setSystemTime(Date.now() + 20 * 60_000)
+      await sweepOwners()
+    }
+    expect(mocks.run).toHaveBeenCalledTimes(1)
   })
 
-  it('lets owners.wake through, uncapped, without logging it as an automatic wake', async () => {
+  it('retries a run that keeps failing ever less often', async () => {
+    const owner = addOwner('shop'), started: number[] = []
+    mocks.run.mockImplementation(() => { started.push(Date.now()); return Promise.reject(new Error('CLI failed')) })
+    for (let minute = 0; minute < 11 * 60; minute += 5) {
+      await sweepOwners()
+      await vi.waitFor(() => expect(runRows(owner.id).some(run => run.status === 'running')).toBe(false))
+      vi.setSystemTime(Date.now() + 5 * 60_000)
+    }
+    const waits = started.slice(1).map((time, i) => time - started[i])
+    expect(waits.length).toBeGreaterThan(3)
+    expect(waits.length).toBeLessThan(8)
+    expect(waits).toEqual([...waits].sort((a, b) => a - b))
+  })
+
+  it('lets owners.wake through without logging it as an automatic wake', async () => {
     const owner = addOwner('shop')
-    seedWakes(owner.id, OWNER_MAX_DAILY_WAKES)
+    seedWakes(owner.id, 12)
     await expect(ownersHandlers['owners.wake']({ ownerId: owner.id, note: 'look now' } as never)).resolves.toEqual({ accepted: true })
     expect(turns()[0].content).toMatch(/^\[owner wake · manual\]\nNote from the user: look now/)
     expect(wakeRows(owner.id).at(-1)).toEqual({ date: '2026-10-20', reason: 'manual' })
@@ -532,7 +556,7 @@ describe('mention restart recovery through the service sweep', () => {
     const { recordOwnerMentions } = await vi.importActual<typeof import('@atelier-main/owner-mentions')>('@atelier-main/owner-mentions')
     const source = `source-${handle}`, run = `run-${handle}`, root = `root-${handle}`, child = `child-${handle}`, now = Date.now()
     db.prepare("INSERT INTO conversations (id, title, runtime, created_at, updated_at) VALUES (?, 'Source', 'claude', ?, ?), (?, 'Run', 'claude', ?, ?)").run(source, now, now, run, now, now)
-    const [mention] = recordOwnerMentions(db, { sourceKind: 'chat', sourceId: source, sourceMessageId: `user-${handle}`, content: `@${handle}` })
+    const [mention] = recordOwnerMentions(db, { sourceKind: 'chat', sourceId: source, sourceMessageId: `user-${handle}`, content: `@${handle}`, author: { kind: 'user' } } as Parameters<typeof recordOwnerMentions>[1])
     db.prepare("UPDATE owner_mentions SET status='thinking', resident_turn_id=? WHERE id=?").run(root, mention.id)
     db.prepare("INSERT INTO owner_past_conversations (owner_id, conversation_id, retired_at, purpose) VALUES (?, ?, ?, 'run')").run(owner.id, run, now)
     db.prepare("INSERT INTO owner_runs (id, owner_id, conversation_id, kind, title, status, mention_id, started_at) VALUES (?, ?, ?, 'mention', 'Mention', 'running', ?, ?)").run(run, owner.id, run, mention.id, now)
@@ -649,7 +673,7 @@ describe('durable wake settlement', () => {
     const reset = observedAt + HOUR, deadline = knownReset ? reset : observedAt + 15 * 60_000
     addTask('settled', 'done'); link(owner.id, 'settled'); form('waiting'); mood()
     // Three real earlier wakes leave one slot; a known-reset failure must not consume it.
-    if (knownReset) for (let i = 0; i < OWNER_MAX_DAILY_WAKES - 1; i++) {
+    if (knownReset) for (let i = 0; i < 3; i++) {
       db.prepare("INSERT INTO owner_wake_log (owner_id,date,reason,at) VALUES (?,'2026-10-20','task_update',?)").run(owner.id, i)
     }
     db.prepare("INSERT INTO conversations (id,title,runtime,created_at,updated_at) VALUES ('recovered-chat','Wake','claude',?,?)").run(started, started)

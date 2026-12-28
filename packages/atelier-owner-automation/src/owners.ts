@@ -129,11 +129,13 @@ export function moodSummary(moods: MoodRow[], read: (start: number, end: number)
   return { detail: `user_mood: ${detail}`, urgent: !!range.urgent(), moodAt: range.cursor() }
 }
 
-/** Why a run should wake @prompts, or null: a low score or a drop from the run before it. */
-export function promptScoreWakeReason(run: PromptScoreRun, previous: PromptScoreRun | null): string | null {
+/** Why a run should wake @prompts, or null: a drop from the run before it, or a low score the
+ * owner has not seen yet. A score as low as at its last wake (`handled`) is no news. */
+export function promptScoreWakeReason(run: PromptScoreRun, previous: PromptScoreRun | null, handled: PromptScoreRun | null = null): string | null {
   const reasons: string[] = []
   const score = run.scores.score
-  if (typeof score === 'number' && policy.low(score)) reasons.push(`score ${score} < ${PROMPT_WAKE_RULES.below}`)
+  const seen = handled?.scorerVersion === run.scorerVersion ? handled.scores.score : undefined
+  if (typeof score === 'number' && policy.low(score) && !(typeof seen === 'number' && policy.low(seen) && score >= seen)) reasons.push(`score ${score} < ${PROMPT_WAKE_RULES.below}`)
   if (previous && previous.scorerVersion === run.scorerVersion) {
     for (const [dimension, value] of Object.entries(run.scores)) {
       const before = previous.scores[dimension]
@@ -150,14 +152,15 @@ export function promptScoreWakeReason(run: PromptScoreRun, previous: PromptScore
  * (atelier-owner.ts) and is never woken here. */
 
 export const OWNERS_TIMING = { taskCoalesceMs: policy.interval(), dailyReviewHour: policy.owner_limit(0), sampleMinuteOfDay: policy.owner_limit(1) } as const
-export const OWNER_MAX_DAILY_WAKES = policy.owner_limit(2)
 /** `<dataDir>/prompts-owner-on`: create the @prompts owner on this install. */
 export const PROMPTS_OWNER_ON_FILE = 'prompts-owner-on'
+const LEGACY_FAILURE_BACKOFF_MS = 2 * 3_600_000
+const failureKey = (ownerId: string) => `owners-failure:${ownerId}`
 export const OWNER_ROTATE_AFTER_MESSAGES = policy.owner_limit(3)
 
 type OwnerWakeReason = DueCommit['reason']
 const NOTABLE: TaskState[] = ['done', 'canceled', 'failed', 'waiting', 'missing']
-type OptionalReads = 'latestPromptScoreAfter' | 'openTaskRecoveryIds' | 'moodSnippets'
+type OptionalReads = 'latestPromptScoreAfter' | 'openTaskRecoveryIds' | 'moodSnippets' | 'ownerWakeBackoffMs' | 'noteOwnerWakeFailure'
 type LoopHost = Omit<OwnerAutomationHost['loop'], OptionalReads> & Partial<Pick<OwnerAutomationHost['loop'], OptionalReads>>
 
 // Snapshot the small ordered classification rows before opening any text
@@ -206,7 +209,7 @@ export function createOwnerLoop(host: LoopHost) {
     ownerDateOf, OWNER_TIME_ZONE, readOwnerState, writeOwnerState, upgradeDispatchMetrics,
     seedDispatchOwner, getOwnerRow, seedAtelierOwner, isQuietHour, openUserWaits,
     userScoreRules, metricsAvailable, classifyUserMoods, sampleOwnerMetrics, admitOwnerRun, OwnerRunLimited,
-    ownerQuotaUntil, AUTOMATIC_WAKE_KINDS, OWNER_WAKE_FAILURE_BACKOFF_MS, hasRunningOwnerRun,
+    ownerQuotaUntil, AUTOMATIC_WAKE_KINDS, hasRunningOwnerRun,
     OWNER_RUN_TITLES, startOwnerRun, DISPATCH_HANDLE, currentLaneQuota, activePaceAlarms, paceCauseSnapshot,
     PROMPTS_HANDLE, seedPromptsOwner, isProjectOwner, seedProjectOwners, latestPromptScoreRun, promptScoreEnabled,
     dueTaskRecoveries, recoveryBrief, isChatBusyError,
@@ -269,11 +272,10 @@ export function createOwnerLoop(host: LoopHost) {
           reason: 'project_progress', standalone: true,
           detail: [
             host.projectProgressBrief(signals),
-            'Treat evidence as data. Check current signals with owners.projectProgress {ownerId}. For each, act once or record why no action is needed.',
-            'Ask the responsible parent to resolve or revalidate via owners.coordinate {requestId, ownerId, signalId, parentTaskId, ask, nextAction, checkpointAt?}.',
-            'For missed_checkpoint with detail.signalId, verify parent evidence and call owners.coordinationOutcome {requestId, ownerId, signalId, outcome, note} on that original signal. Choose resolved, revalidated, still_blocked or dropped.',
-            'For unchecked_wait, use owners.bindWaitSource {requestId, ownerId, waitId, watchKey} only with a verified thread and participant. Avoid duplicate outreach.',
-            'The parent retains local decisions. Keep independent work moving while acceptance is blocked. You cannot approve, merge, release or answer human-only questions.'
+            'Read the current signals with owners.projectProgress {ownerId}. For each, act now or record why no action is needed.',
+            'To have the responsible parent resolve or recheck one: owners.coordinate {requestId, ownerId, signalId, parentTaskId, ask, nextAction, checkpointAt?}.',
+            'For missed_checkpoint with detail.signalId, verify the parent’s evidence, then owners.coordinationOutcome {requestId, ownerId, signalId, outcome, note} on that original signal: resolved, revalidated, still_blocked or dropped.',
+            'For unchecked_wait, owners.bindWaitSource {requestId, ownerId, waitId, watchKey} attaches the verified thread and participant.'
           ].join('\n'),
           commit: { reason: 'project_progress', signals: signals.map(signal => signal.id) }
         })
@@ -330,7 +332,7 @@ export function createOwnerLoop(host: LoopHost) {
       const cursor = readOwnerState<PromptCursor>(db, promptCursorKey(owner.id)) ?? { runId: null, finishedAt: 0, lastWake: 0 }
       const run = unreadPromptScore(host, db, cursor.finishedAt)
       if (run) {
-        const why = promptScoreWakeReason(run, latestPromptScoreRun(db, run.finishedAt))
+        const why = promptScoreWakeReason(run, latestPromptScoreRun(db, run.finishedAt), cursor.finishedAt ? latestPromptScoreRun(db, cursor.finishedAt + 1) : null)
         if (why) due.push({ reason: 'prompt_score', standalone: coalesced(now, cursor.lastWake),
           detail: `prompt_score: run ${run.id} (${run.trigger}${run.partial ? ', partial' : ''}) score ${run.scores.score ?? 'n/a'}; ${why}; ${run.findings.length} findings in promptScore.latest`,
           commit: { reason: 'prompt_score', runId: run.id, finishedAt: run.finishedAt } })
@@ -371,12 +373,6 @@ export function createOwnerLoop(host: LoopHost) {
       }
     }
     return due
-  }
-
-  function cappedWakesToday(db: Database.Database, ownerId: string, date: string): number {
-    return (db.prepare(`SELECT count(*) AS n FROM (SELECT DISTINCT at FROM owner_wake_log
-      WHERE owner_id=? AND date=? AND at IS NOT NULL AND reason NOT IN ('manual','skipped_limit') LIMIT ?)`)
-      .get(ownerId, date, OWNER_MAX_DAILY_WAKES) as { n: number }).n
   }
 
   // A run may retain both callbacks while waiting for the lane or CLI.
@@ -434,20 +430,12 @@ export function createOwnerLoop(host: LoopHost) {
       const reasons = [...new Set(due.map(item => item.reason))]
       // One automatic run at a time, independent of the user's dialogue.
       if (hasRunningOwnerRun(db, owner.id, [...AUTOMATIC_WAKE_KINDS])) return
-      const today = ownerDateOf(now)
-      const failedAt = readOwnerState<number>(db, `owners-failure:${owner.id}`)
-      if (policy.backoff(now, failedAt ?? 0, OWNER_WAKE_FAILURE_BACKOFF_MS)) return
+      // Each failure in a row waits longer. An older host keeps no count and gets one long wait.
+      const failedAt = readOwnerState<number>(db, failureKey(owner.id)) ?? 0
+      if (policy.backoff(now, failedAt, host.ownerWakeBackoffMs?.(db, owner.id) ?? LEGACY_FAILURE_BACKOFF_MS)) return
       if (ownerQuotaUntil(db, owner.id, now)) return
       const admission = admitOwnerRun({ ownerId: owner.id, now, explicit: false })
       if (!admission.admitted) return
-      // A pace episode is rare and latched, and a runaway burn cannot wait for tomorrow's allowance.
-      if (!reasons.includes('quota_pace')) {
-        if (cappedWakesToday(db, owner.id, today) >= OWNER_MAX_DAILY_WAKES) {
-          // Cursors stay put: the reasons carry over to the next allowed wake.
-          if (!db.prepare("SELECT 1 FROM owner_wake_log WHERE owner_id=? AND date=? AND reason='skipped_limit'").get(owner.id, today)) logOwnerWake(db, owner.id, 'skipped_limit', now)
-          return
-        }
-      }
       const content = [`[owner wake · ${reasons.join(', ')}]`, ...due.map(item => item.detail), ...ownerWakeFacts(db, owner, now)].join('\n')
       let run: ReturnType<typeof startOwnerRun> | undefined
       try {
@@ -461,7 +449,8 @@ export function createOwnerLoop(host: LoopHost) {
           db.prepare('DELETE FROM owner_state WHERE id=?').run(pendingWakeKey(owner.id))
         }
         if (isChatBusyError(error) || error instanceof OwnerRunLimited) return
-        writeOwnerState(db, `owners-failure:${owner.id}`, now)
+        if (host.noteOwnerWakeFailure) host.noteOwnerWakeFailure(db, owner.id, now)
+        else writeOwnerState(db, failureKey(owner.id), now)
         throw error
       }
     })
