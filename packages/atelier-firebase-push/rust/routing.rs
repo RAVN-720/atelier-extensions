@@ -6,7 +6,7 @@ const POLICY: &str = r#"{
   "app":"atelier-push", "title":"Atelier", "redacted":"delivery-failed",
   "message":{"token":null,"data":{},"notification":{"title":null,"body":null},
     "apns":{"headers":{"apns-topic":"ai.atelier.mobile","apns-push-type":"alert","apns-priority":"10"},
-            "payload":{"aps":{"sound":"default"}}}}
+            "payload":{"aps":{"sound":"default","mutable-content":1}}}}
 }"#;
 
 #[no_mangle]
@@ -18,7 +18,7 @@ pub extern "C" fn policy_len() -> usize {
     POLICY.len()
 }
 
-const FIELDS: [&str; 10] = [
+const FIELDS: [&str; 13] = [
     "taskId",
     "conversationId",
     "interactionId",
@@ -29,6 +29,9 @@ const FIELDS: [&str; 10] = [
     "endpoint",
     "memberId",
     "deviceId",
+    "senderId",
+    "senderName",
+    "avatarUrl",
 ];
 
 // The bridge exposes synchronous local handles for one SDK call. Never hold
@@ -78,11 +81,11 @@ fn routing_preserves_field_order_and_first_named_app() {
         4,
         |i| i >= 1,
         |app| assert_eq!(app, Some(1)),
-        |k| matches!(k, "deviceId" | "workspace" | "secret"),
+        |k| matches!(k, "avatarUrl" | "deviceId" | "workspace" | "secret"),
         |k| fields.push(k),
     );
     assert_eq!(index, Some(1));
-    assert_eq!(fields, ["workspace", "deviceId"]);
+    assert_eq!(fields, ["workspace", "deviceId", "avatarUrl"]);
     assert_eq!(
         plan(
             0,
