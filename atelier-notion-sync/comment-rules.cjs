@@ -4,8 +4,8 @@ const { createSkipRules } = require('./source-skips.cjs')
 
 // Rules keep their own checkpoints. Legacy accounts use the old account ID as
 // their first rule ID, so the first read after upgrading resumes in place.
-exports.commentRules = ({ context, service, parseSource, db, ws, invalid, controller, explain, release, open, sync, settings, clear, checkpoints }) => {
-  const running = new Map(), statuses = new Map()
+exports.commentRules = ({ context, service, parseSource, db, ws, invalid, controller, explain, release, open, sync, settings, clear, checkpoints, every = 5 * 60_000 }) => {
+  const running = new Map(), statuses = new Map(), tried = new Map()
   const closed = () => controller.signal.aborted
   function decode(row) {
     if (!row) return null
@@ -92,6 +92,18 @@ exports.commentRules = ({ context, service, parseSource, db, ws, invalid, contro
     return next
   }
 
+  // The host restarts many times a day. The last completed round is stored with
+  // its account, so a restart neither repeats it nor postpones the next one.
+  function remember(id, rule, status) {
+    const c = get(id), last = {}
+    for (const r of c.rules) {
+      const kept = r.id === rule ? status : c.last?.[r.id]
+      if (kept) last[r.id] = kept
+    }
+    save({ ...c, last })
+    if (status) statuses.set(rule, status)
+  }
+
   // Run one client per account, including its rate limiter, across selected
   // rules. Edits cancel stale work and queue a fresh pass for that account.
   async function drain(id, job) {
@@ -109,9 +121,13 @@ exports.commentRules = ({ context, service, parseSource, db, ws, invalid, contro
           const api = await client
           if (!alive()) break
           const result = await sync({ account, rule, client: api, alive, deliver: inTurn, route: routeFor(account) })
-          if (alive()) statuses.set(rule.id, { ...result, at: Date.now() })
+          if (alive()) remember(id, rule.id, { ...result, at: Date.now() })
         } catch (e) {
-          if (alive()) statuses.set(rule.id, { ...statuses.get(rule.id), ...explain(e) })
+          if (alive()) {
+            const previous = statuses.get(rule.id) ?? get(id).last?.[rule.id]
+            remember(id, rule.id)
+            statuses.set(rule.id, { ...previous, ...explain(e) })
+          }
         }
         job.current.delete(rule.id)
       }
@@ -120,6 +136,7 @@ exports.commentRules = ({ context, service, parseSource, db, ws, invalid, contro
   function run(id, rule, restart = false) {
     const ids = active(get(id)).map(r => r.id).filter(key => rule === undefined || key === rule)
     if (!ids.length) return
+    if (rule === undefined) tried.set(id, Date.now())
     const existing = running.get(id)
     if (existing) {
       for (const key of ids) if (restart || !existing.current.has(key)) existing.pending.add(key)
@@ -134,11 +151,27 @@ exports.commentRules = ({ context, service, parseSource, db, ws, invalid, contro
       } else if (job.pending.size) run(id)
     })
   }
-  const runAll = () => { for (const c of all()) if (active(c).length) run(c.id) }
-  const timer = setInterval(runAll, 5 * 60_000)
-  timer.unref()
+  let timer
+  /** Runs the accounts whose round is due, then waits for the next one. */
+  function runDue() {
+    clearTimeout(timer)
+    if (closed()) return
+    const now = Date.now()
+    let wait = every
+    for (const c of all()) {
+      const rules = active(c)
+      if (!rules.length) continue
+      const done = Math.min(...rules.map(r => c.last?.[r.id]?.at ?? 0))
+      const since = now - Math.max(done, tried.get(c.id) ?? 0)
+      // A clock set back must not postpone the round.
+      if (since < 0 || since >= every) run(c.id)
+      else wait = Math.min(wait, every - since)
+    }
+    timer = setTimeout(runDue, Math.max(wait, 1000))
+    timer.unref?.()
+  }
   function dispose() {
-    clearInterval(timer)
+    clearTimeout(timer)
     controller.abort()
     if (!running.size) db.close()
   }
@@ -146,7 +179,7 @@ exports.commentRules = ({ context, service, parseSource, db, ws, invalid, contro
   function summary(c) {
     const job = running.get(c.id)
     const rules = c.rules.map(({ watchSince, scopeSince, ...r }) => ({
-      ...r, status: statuses.get(r.id) ?? null, busy: !!r.enabled && !!(job?.current.has(r.id) || job?.pending.has(r.id)),
+      ...r, status: statuses.get(r.id) ?? c.last?.[r.id] ?? null, busy: !!r.enabled && !!(job?.current.has(r.id) || job?.pending.has(r.id)),
     }))
     const first = rules[0]
     return {
@@ -230,5 +263,5 @@ exports.commentRules = ({ context, service, parseSource, db, ws, invalid, contro
       run(id, rule)
     },
   }
-  return { all, read: get, summary, settle, connect, runAll, dispose, commands }
+  return { all, read: get, summary, settle, connect, runDue, dispose, commands }
 }
