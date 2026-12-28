@@ -1,6 +1,6 @@
 {
   "name": "atelier-outbox",
-  "version": "2.25.1",
+  "version": "2.26.0",
   "displayName": "Outbox",
   "displayNames": {"zh-TW": "待發送匣", "en": "Outbox"},
   "tags": ["messages", "review"],
@@ -119,6 +119,7 @@
     "direct.cjs",
     "discord.cjs",
     "workspace.cjs",
+    "skip-rules.cjs",
     "threads.cjs",
     "rich-text.cjs",
     "serialize.cjs",

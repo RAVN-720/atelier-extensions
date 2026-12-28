@@ -315,3 +315,41 @@ test('service approvals count individually and only the human view can decide', 
   await call('reviewService')
   assert.deepEqual(decisions, [request])
 })
+
+test('a Slack event supplies all skip choices, persists the selected rule and filters the next inbound message', async t => {
+  const f = require('../atelier-slack-triage/test-host.cjs').open(t)
+  const slot = await f.connect('alpha')
+  await f.commands.route({slot,channel:'*',projectId:'first',days:1,enabled:true})
+  f.say('alpha','C100001','<@UALPHA> Hello')
+  await f.read()
+  const {key,target} = f.routed[0]
+  const commands={}, clean=[]
+  const origin={task:'Sample',taskId:'task-1',project:'Example',projectId:'first',conversationId:'chat',
+    intakeProposal:{packageId:'atelier-slack-triage',key,target}}
+  const ctx={
+    id:'atelier-outbox',features:{register(){}},timeZone:()=> 'UTC',onDispose:f=>clean.push(f),
+    commands:{ValidationError:Error,register:(k,f)=>commands[k]=f},
+    workspace:{openStore:()=>new (require('node:sqlite').DatabaseSync)(':memory:'),fromOwnView:()=>true,currentTask:()=>origin,
+      verify(){},intake:{current:()=>true},taskOutbox:{list:()=>[],ignoreOptions(){},ignore(){},ignored:()=>[],unignore(){},
+        names:refs=>({names:Object.fromEntries(refs.flatMap(r=>r.ids.map(id=>[r.workspace+'/'+id,id==='UOTHER'?'Casey':'team'])))})},
+      serviceRequests:{list:()=>({items:[],failed:[]}),skipProviders:()=>['atelier-slack-triage'],
+        skipRules:(provider,input)=>{assert.equal(provider,'atelier-slack-triage');return f.commands.skipRules(input)}}}
+  }
+  t.after(()=>clean.reverse().forEach(f=>f()))
+  require('./index.cjs').activate(ctx)
+  const call=(k,v)=>commands['atelier-outbox.'+k](v)
+  await call('agent.propose',{key,target,title:'Example',body:'Draft',service:'Slack',recipient:'Team'})
+  const [item]=(await call('list')).items
+  assert.deepEqual(item.skipOptions.map(o=>o.label),['使用者 @Casey','頻道 #team','頻道 #team 中的 @Casey'])
+  const skipRule=item.skipOptions[2]
+  await assert.rejects(call('dismiss',{...item,revision:-1,skipRule}))
+  assert.deepEqual(await call('ignored'),[])
+  await call('dismiss',{...item,skipRule})
+  const [saved]=await call('ignored')
+  assert.equal(saved.subject,skipRule.subject)
+  f.say('alpha','C100001','<@UALPHA> again')
+  await f.read()
+  assert.equal(f.routed.length,1)
+  await call('unignore',{id:saved.id})
+  assert.deepEqual(await call('ignored'),[])
+})

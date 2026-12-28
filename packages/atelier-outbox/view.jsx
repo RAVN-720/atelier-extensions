@@ -5,6 +5,7 @@ import { compiledMessages, getLocale, useLocale as useUiLocale } from '../../vie
 const { t: uiText } = compiledMessages(viewCatalog)
 // 訊息匣: every outgoing message by conversation thread, this package's proposals and core task-outbox drafts alike.
 import { Fragment, useState, useEffect, useLayoutEffect, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { ArrowDownUp, ArrowLeft, ArrowRight, Bot, CalendarClock, Check, EyeOff, PenLine, ChevronDown, CircleAlert, CircleHelp, CirclePause, Clock, ExternalLink, FileText, Github, Hourglass, ListTodo, MessageSquare, MessageSquareReply,
   Paperclip, Presentation, Rows3, Search, Send, Settings2, SkipForward, Slack, SlidersHorizontal, Undo2, WifiOff, X } from 'lucide-react'
@@ -55,7 +56,7 @@ const failure = error => error?.message || uiText('目前無法完成操作，�
 // A refusal that 直接送出設定 fixes: no account for the DM or the GitHub comment, or its vault item is gone.
 const needsAccount = error => ['slack_account_missing', 'account_missing'].includes(error?.code)
 const stamp = row => ({ id: row.id, revision: row.revision })
-const matches = (a, b) => a.id === b.id && a.revision === b.revision
+const matches = (a, b) => a.id === b.id && a.revision === b.revision && JSON.stringify(a.skipOptions) === JSON.stringify(b.skipOptions)
 const LEAVE_MS = 220, MENU_MS = 160, TOAST_MS = 2600, UNDO_MS = 6000
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -393,6 +394,63 @@ function TimeMenu({ menu, zone, proposal, selected, onPick, title = uiText('送�
 
 const emptyMessage = d => d.editable && !d.actions?.length && !d.body.trim()
 
+const ruleLabel = rule => getLocale() === 'en' && rule.labelEn ? rule.labelEn : rule.label
+
+// The thread scrolls independently. Keep the menu outside its clipping region
+// and within the visible viewport when the keyboard moves the anchor.
+function SkipMenu({ menu, options, pick, busy }) {
+  const trigger = menu.trigger.current
+  const [style, place] = useState()
+  useLayoutEffect(() => {
+    const viewport = window.visualViewport
+    function position() {
+      const rect = trigger.getBoundingClientRect()
+      const x = viewport?.offsetLeft || 0, y = viewport?.offsetTop || 0
+      const w = viewport?.width || window.innerWidth, h = viewport?.height || window.innerHeight
+      const width = Math.min(340, w - 16)
+      const left = Math.max(x + 8, Math.min(rect.left, x + w - width - 8))
+      const above = rect.top - y - 14, below = y + h - rect.bottom - 14
+      if (Math.max(above, below) < 150 || rect.bottom < y || rect.top > y + h) {
+        place({ left, width, top: y + 8, maxHeight: h - 16 })
+      } else place(above >= below
+        ? { left, width, bottom: window.innerHeight - rect.top + 6, top: 'auto', maxHeight: above, transformOrigin: 'bottom left' }
+        : { left, width, top: rect.bottom + 6, maxHeight: below })
+    }
+    position()
+    window.addEventListener('resize', position)
+    window.addEventListener('scroll', position, true)
+    viewport?.addEventListener('resize', position)
+    viewport?.addEventListener('scroll', position)
+    return () => {
+      window.removeEventListener('resize', position)
+      window.removeEventListener('scroll', position, true)
+      viewport?.removeEventListener('resize', position)
+      viewport?.removeEventListener('scroll', position)
+    }
+  }, [trigger])
+  const title = uiText('自動略過來自…的訊息')
+  return createPortal(<Popover role="menu" label={title} trigger={menu.trigger} className="pop skip-menu" style={style}
+    data-state={menu.state} inert={!menu.open} onClose={menu.close}>
+    <small className="menu-title">{title}</small>
+    {options.map(rule => <Pressable key={rule.kind + ':' + rule.subject} role="menuitem" disabled={busy}
+      onClick={() => { menu.close(false); pick({ kind: rule.kind, subject: rule.subject }) }}>{ruleLabel(rule)}</Pressable>)}
+  </Popover>, trigger.closest('.inbox'))
+}
+
+function SkipButton({ d, act, busy }) {
+  useUiLocale()
+  const menu = useMenu()
+  const once = <Button disabled={busy} onClick={() => act('dismiss', d)}>{uiText("略過")}</Button>
+  const options = d.item.skipOptions
+  if (!options?.length) return once
+  return <div data-part="skip" className="split-skip" data-open={menu.open || undefined}>
+    {once}
+    <Button ref={menu.trigger} className="split-arrow" disabled={busy} aria-label={uiText('自動略過來自…的訊息')}
+      aria-haspopup="menu" aria-expanded={menu.open} onClick={() => menu.setOpen(!menu.open)}><ChevronDown/></Button>
+    {menu.mounted && <SkipMenu menu={menu} options={options} busy={busy} pick={rule => act('dismiss', d, rule)}/>}
+  </div>
+}
+
 // Slack-style: the main half approves as proposed, the arrow changes when.
 function SendButton({ d, zone, busy, send }) {
   useUiLocale()
@@ -559,7 +617,7 @@ function Draft({ mobile, d, zone, rule, settings, act, busy, update, save, rever
         <Button disabled={busy} onClick={() => act('cancel', d)}><Undo2/>{r.automatic ? uiText('取消自動送出') : uiText('取消排程')}</Button>
         {d.reschedulable && <><RescheduleButton d={d} zone={zone} busy={busy} move={when => act(when === null ? 'send' : 'reschedule', d, when)}/></>}
       </> : <>
-        <Button disabled={busy} onClick={() => act('dismiss', d)}>{uiText("略過")}</Button>
+        <SkipButton key={JSON.stringify(d.item.skipOptions)} d={d} act={act} busy={busy}/>
         <Button aria-pressed={asking} disabled={busy} onClick={() => { setAsking(!asking); if (mobile && !asking) edit('feedback') }}><MessageSquareReply/>{uiText("請 Agent 修改")}</Button>
         {outbox && editable && r.mode === 'agent' && <Button variant="icon" className="attach" title={uiText("新增附件")} aria-label={uiText("新增附件")} disabled={busy || adding}
           onClick={() => input.current.click()}><Paperclip/></Button>}
@@ -752,7 +810,10 @@ function useQueue() {
         const draft = drafts.current.get(id)
         try {
           const next = await call('save', { ...stamp(draft), body: draft.body, mentions: draft.mentions, actions: draft.actions, attachments: draft.attachments.map(f => f.id ? { id: f.id } : { name: f.name, mimeType: f.mimeType, dataBase64: f.dataBase64 }) })
-          put([next])
+          // A local edit returns a bare queue row. Keep the same source's
+          // menu until the next provider refresh revalidates its scopes.
+          const sameSource = next.projectId === draft.projectId && next.taskId === draft.taskId && next.target === draft.target
+          put([sameSource && draft.skipOptions && !next.skipOptions ? { ...next, skipOptions: draft.skipOptions } : next])
           const latest = drafts.current.get(id)
           if (!latest || latest === draft) {
             setDraft(id, null)
@@ -905,7 +966,7 @@ function IgnoreRules({ target, close, changed }) {
         <div role="radiogroup" aria-label={uiText('忽略範圍')}>
           {rows.map(rule => <label key={rule.kind + ':' + rule.subject} className="line">
             <Radio name="scope" checked={choice === rule} disabled={busy} onChange={() => { if (!pending.current) select(rule) }}/>
-            <span>{rule.label}</span>
+            <span>{ruleLabel(rule)}</span>
           </label>)}
         </div>
         <p>{uiText('符合的訊息會從「正在處理中」隱藏，之後也不再同步。既有任務會繼續執行，草稿會保留。這項操作不會送出訊息。')}</p>
@@ -916,8 +977,8 @@ function IgnoreRules({ target, close, changed }) {
       </> : <>
         <p>{uiText('取消忽略後會恢復同步新訊息。既有任務不受影響。')}</p>
         {rows.map(rule => <section className="line" key={rule.id} data-append-key={rule.id}>
-          <div><small>{rule.project} · {rule.service}</small><p>{rule.label}</p></div>
-          <Button className="end" disabled={busy} aria-label={uiText('取消忽略') + ' ' + rule.label} onClick={() => apply(rule)}>{uiText('取消忽略')}</Button>
+          <div><small>{rule.project} · {rule.service}</small><p>{ruleLabel(rule)}</p></div>
+          <Button className="end" disabled={busy} aria-label={uiText('取消忽略') + ' ' + ruleLabel(rule)} onClick={() => apply(rule)}>{uiText('取消忽略')}</Button>
         </section>)}
       </>)}
     </div>
@@ -1089,16 +1150,17 @@ function Inbox() {
   }
   // One decision on one draft, through the queue that owns it.
   async function run(kind, d, value) {
+    const skip = kind === 'dismiss' && value ? { skipRule: value } : {}
     if (d.origin === 'core') {
       const edited = kind === 'send' || kind === 'schedule' ? coreEdit(d) : {}
       const input = kind === 'send' ? { action: 'approve', sendAt: null, ...edited } : kind === 'schedule' ? { action: 'approve', sendAt: value, ...edited }
         : kind === 'revise' ? { action: 'revise', feedback: value } : kind === 'reschedule' ? { action: 'reschedule', sendAt: value } : { action: kind }
-      await call('taskDecide', { ...d.ref, ...input })
+      await call('taskDecide', { ...d.ref, ...input, ...skip })
       setCoreBodies(m => { const n = new Map(m); n.delete(d.id); return n })
       return
     }
     const ref = await confirmed(d)
-    if (kind === 'dismiss') return void await call('dismiss', ref)
+    if (kind === 'dismiss') return void await call('dismiss', { ...ref, ...skip })
     if (kind === 'revise') return void await call('feedback', { ...ref, feedback: value })
     await decide([ref], kind, value)
   }
@@ -1124,7 +1186,7 @@ function Inbox() {
   const said = (kind, d, value) => kind === 'send' ? uiText('已核准送出')
     : kind === 'schedule' || kind === 'reschedule' ? uiText('已排程 ') + hm(value, zone) + uiText('，可在「已排程」取消')
     : kind === 'cancel' ? (d.origin === 'outbox' ? uiText('已取消排程，回到需要我處理') : uiText('已取消排程，訊息沒有送出'))
-    : kind === 'dismiss' ? uiText('已略過') : uiText('已交回「') + d.task + uiText('」修改')
+    : kind === 'dismiss' ? value ? uiText('已略過，可在「忽略規則」取消自動略過。') : uiText('已略過') : uiText('已交回「') + d.task + uiText('」修改')
   // A decision that moves the thread to another tab collapses its row, then the list updates.
   async function act(kind, d, value) {
     if (running.current) return false
@@ -1254,7 +1316,7 @@ function Inbox() {
           {[...threadsModule.sources, 'linear', 'calendar', 'other'].filter(s => present.includes(s) || source === s).map(s =>
             <Pressable key={s} aria-pressed={source === s} onClick={() => { setSource(source === s ? '' : s); pick(new Set()) }} title={sourceName(s)}>
               <SourceMark source={s} name={sourceName(s)} size="sm"/>{sourceName(s)}</Pressable>)}
-          {ignore && <Pressable className="end" aria-haspopup="dialog" onClick={() => configure('ignored')}><EyeOff/>{uiText('忽略規則')}</Pressable>}
+          {(ignore || (tab === 'pending' && data.canIgnore && !data.previews)) && <Pressable className="end" aria-haspopup="dialog" onClick={() => configure('ignored')}><EyeOff/>{uiText('忽略規則')}</Pressable>}
         </div>
         <Queue motionScope={JSON.stringify([tab,source,needle,grouping,ordering])} ignore={ignore} rows={rows} zone={zone} current={item?.id} onSelect={choose} grouping={grouping} picked={picked} toggle={toggle} selectable={selectable} leaving={leaving}
           skip={skippable ? skip : null} busy={busy}/>

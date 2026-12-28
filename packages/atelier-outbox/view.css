@@ -254,15 +254,17 @@ dialog footer { margin-top:16px }
 .display-menu .setting svg { width:15px; height:15px }
 .display-menu .atelier-field { width:150px }
 
-.split-send { display:flex; gap:1px }
-.split-send > .btn { border-radius:var(--r-full) 0 0 var(--r-full); padding-inline:16px 12px }
-.split-send > .split-arrow { border-radius:0 var(--r-full) var(--r-full) 0; padding-inline:10px 12px; min-width:0 }
+:is(.split-send,.split-skip) { display:flex; gap:1px }
+:is(.split-send,.split-skip) > .btn { border-radius:var(--r-full) 0 0 var(--r-full); padding-inline:16px 12px }
+:is(.split-send,.split-skip) > .split-arrow { border-radius:0 var(--r-full) var(--r-full) 0; padding-inline:10px 12px; min-width:0 }
 .split-arrow svg { transition:transform var(--in-med) var(--in-ease) }
-.split-send[data-open] .split-arrow svg { transform:rotate(180deg) }
+:is(.split-send,.split-skip)[data-open] .split-arrow svg { transform:rotate(180deg) }
 .send-menu { bottom:calc(100% + 6px); top:auto; transform-origin:bottom right; min-width:300px }
 .menu-title { padding:4px 10px 6px; color:var(--ink-2) }
-.send-menu > button { justify-content:start; gap:10px; padding:9px 10px; border-radius:9px; font-weight:550; transition:background-color var(--in-fast) var(--in-ease) }
-.send-menu > button:hover,.send-menu > button:focus-visible { background:var(--hover-wash); outline:none }
+.skip-menu { position:fixed; min-width:0; overflow:auto; overscroll-behavior:contain; transform-origin:top left }
+.skip-menu > button { min-height:44px; flex:none; white-space:normal; overflow-wrap:anywhere; text-align:start }
+:is(.skip-menu,.send-menu) > button { justify-content:start; gap:10px; padding:9px 10px; border-radius:9px; font-weight:550; transition:background-color var(--in-fast) var(--in-ease) }
+:is(.skip-menu,.send-menu) > button:is(:hover,:focus-visible) { background:var(--hover-wash); outline:none }
 .send-menu > button[aria-checked=true] { color:var(--accent-text,var(--ink)) }
 .send-menu > button[aria-checked=true]::after { content:'✓'; margin-left:8px }
 .send-menu > button small { font-weight:500 }
@@ -481,7 +483,8 @@ dialog footer { margin-top:16px }
 .inbox[data-phone] .talk-msg[data-target] { margin-inline:-4px }
 .inbox[data-phone] .draft { padding:12px 10px }
 .inbox[data-phone] .timeline blockquote { padding-inline:10px 4px }
-.inbox[data-phone] .draft-actions { gap:10px }
+.inbox[data-phone] .draft-actions { gap:6px }
+.inbox[data-phone] .draft-actions > .btn:not(.icon-btn) { white-space:normal; padding-inline:8px }
 .inbox[data-phone] .draft-actions .btn, .phone-editor .btn { min-height:44px; min-width:44px }
 .inbox[data-phone] .phone-preview {
   display:block; text-align:start; min-height:48px; white-space:pre-wrap; overflow-wrap:anywhere;

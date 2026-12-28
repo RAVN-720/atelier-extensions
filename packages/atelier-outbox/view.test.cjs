@@ -1250,3 +1250,60 @@ test('a failed refresh keeps rows, only a sustained delay shows the quiet retry,
   await waitFor(()=>attempts===4 && !$('[data-part=sync-hint]'))
   assert.equal($('.thread-row'),row)
 })
+
+for(const origin of ['core','outbox'])test('auto-skip uses only provider scopes and the reviewed '+origin+' draft',async t=>{
+  const writes=[]
+  let refresh
+  const draft={projectId:'p',project:'Shop',id:'d1',task:'Check',taskId:'task',revision:origin==='core'?'rev':1,
+    service:'Slack',action:'slack.post',recipient:'Desk',target:thread,title:'Reply',body:'Done',attachments:[],mode:'agent',state:'pending',createdAt:1000}
+  const {w,$,all,button}=mount(t,{
+    onState(cb){refresh=cb;cb({active:true,params:{mode:'mobile'}});return ()=>{}},
+    async call(path,input){
+      if(path==='atelier-outbox.list')return {items:[],canIgnore:true,[origin==='core'?'core':'items']:[structuredClone(draft)]}
+      if(path==='atelier-outbox.conversation')throw Error('Offline')
+      writes.push([path,JSON.parse(JSON.stringify(input))])
+    }
+  })
+  await waitFor(()=>button('略過'))
+  assert.equal($('.split-skip'),null)
+  assert.ok(button('忽略規則'))
+  draft.skipOptions=[{kind:'sender',subject:'u',label:'Casey'},{kind:'channel',subject:'c',label:'#news'},
+    {kind:'sender-channel',subject:'both',label:'Casey 在 #news'}]
+  refresh({active:true,revision:2,params:{mode:'mobile'}})
+  const arrow=await waitFor(()=>$('.split-skip .split-arrow'))
+  arrow.click()
+  await waitFor(()=>$('.skip-menu'))
+  assert.deepEqual(all('.skip-menu button').map(b=>b.textContent),draft.skipOptions.map(o=>o.label))
+  w.document.activeElement.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}))
+  await waitFor(()=>!$('.skip-menu'))
+  assert.equal(w.document.activeElement,arrow)
+  assert.deepEqual(writes,[])
+  arrow.click()
+  ;(await waitFor(()=>button('Casey 在 #news'))).click()
+  await waitFor(()=>writes.length)
+  const decision={id:'d1',revision:draft.revision,skipRule:{kind:'sender-channel',subject:'both'}}
+  assert.deepEqual(writes,[origin==='core'?['atelier-outbox.taskDecide',{...decision,action:'dismiss'}]:['atelier-outbox.dismiss',decision]])
+  ;(await waitFor(()=>!button('略過')?.disabled && button('略過'))).click()
+  await waitFor(()=>writes.length===2)
+  assert.deepEqual(writes[1][1],{id:draft.id,revision:draft.revision,...(origin==='core'?{action:'dismiss'}:{})})
+})
+
+test('editing a draft keeps the provider menu when the save response is a bare queue row',async t=>{
+  let saved=false
+  const draft={projectId:'p',project:'Shop',id:'r1',task:'Request',taskId:'other',revision:1,service:'Asana',recipient:'Casey',
+    target:'https://app.asana.com/0/1/9',title:'Reply',body:'Done',attachments:[],mode:'agent',state:'pending',createdAt:1000}
+  const {w,$,type}=mount(t,{
+    async call(path,args){
+      if(path==='atelier-outbox.list')return {items:[{...draft,skipOptions:[{kind:'task',subject:'9',label:'Checklist'}]}]}
+      if(path==='atelier-outbox.save'){saved=true;return {...draft,revision:2,body:args.body}}
+      assert.fail(path)
+    }
+  })
+  const box=await waitFor(()=>$('.thread textarea.body'))
+  const arrow=$('.split-skip .split-arrow')
+  type(box,'Changed')
+  box.dispatchEvent(new w.FocusEvent('focusout',{bubbles:true}))
+  await waitFor(()=>saved)
+  arrow.click()
+  await waitFor(()=>$('.skip-menu button')?.textContent==='Checklist')
+})

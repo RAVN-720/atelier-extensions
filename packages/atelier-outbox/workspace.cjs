@@ -95,6 +95,7 @@ function activateWorkspace(context, providers) {
   }
   // Core task-outbox drafts share the page (API 1.25); an older host has none to show.
   const core = ws.taskOutbox
+  const rules = require('./skip-rules.cjs').skipRules(ws.serviceRequests, queue, core)
   const canIgnore = ['ignoreOptions','ignore','ignored','unignore'].every(name => typeof core?.[name] === 'function')
   // Only the person in Outbox can decide. Providers retain their own payload and single-use checks.
   const requests = () => ws.serviceRequests?.list() ?? { items: [], failed: [] }
@@ -106,12 +107,23 @@ function activateWorkspace(context, providers) {
     const queued = queue.list(), drafts = core ? core.list() : []
     // Slack names come from the host (API 1.26); without them the page shows the ids.
     const working = core?.messages ? core.messages({includeSynced:true}) : {items:[],pending:false}
-    const people = core?.names ? core.names([...[...queued.items.map(fromOutbox),...drafts.map(fromCore)].map(slackRef),...working.items.map(messageRef)].filter(ref => ref?.ids.length)) : {names:{},pending:false}
     const visible = core?.mentions ? drafts.map(draft => {
       const platform = draft.action.split('.')[0]
       return typeof draft.body === 'string' && ['github','asana','slack'].includes(platform)
         ? {...draft,mentionPlatform:platform} : draft
     }) : drafts
+    if (canIgnore) await rules.decorate(queued.items, visible)
+    const people = core?.names ? core.names([...[...queued.items.map(fromOutbox),...visible.map(fromCore)].map(slackRef),...working.items.map(messageRef)].filter(ref => ref?.ids.length)) : {names:{},pending:false}
+    for (const item of [...queued.items, ...visible]) {
+      if (!item.skipOptions || !item.target.includes('.slack.com/')) continue
+      const host = new URL(item.target).hostname
+      const named = label => label.replace(/\b[UWCG][A-Z0-9]+\b/g, id => {
+        const name = people.names[host + '/' + id]
+        return name ? (/^[UW]/.test(id) ? '@' : '#') + name : id
+      })
+      item.skipOptions = item.skipOptions.map(option => ({ ...option, label: named(option.label),
+        ...(option.labelEn && { labelEn: named(option.labelEn) }) }))
+    }
     return {...queued,requests:await requests(),core:visible,messages:working.items,names:people.names,namesPending:people.pending || working.pending,timeZone:context.timeZone(),
       canIgnore,canSkip:typeof core?.skip === 'function' && typeof core?.restore === 'function'}
   })
@@ -167,6 +179,10 @@ function activateWorkspace(context, providers) {
   })
   view('taskDecide', input => {
     if (!core) throw new Error('請更新 Atelier 後再處理任務草稿。')
+    if (input?.skipRule) {
+      if (input.action !== 'dismiss') throw new Error('請重新確認略過操作。')
+      return rules.dismiss(input, true)
+    }
     return core.decide(input)
   })
   // 略過 under 正在處理中 (API 1.31): the host stops the task's run and closes it as canceled; nothing is sent.
@@ -187,8 +203,8 @@ function activateWorkspace(context, providers) {
   }
   ignoreCommand('ignoreOptions', ({messageId}) => core.ignoreOptions({messageId}))
   ignoreCommand('ignore', ({messageId,kind,subject}) => core.ignore({messageId,kind,subject}))
-  ignoreCommand('ignored', () => core.ignored())
-  ignoreCommand('unignore', ({id}) => core.unignore({id}))
+  ignoreCommand('ignored', rules.list)
+  ignoreCommand('unignore', ({id}) => rules.remove(id))
   const voice = createVoice({db,ws,ValidationError:context.commands.ValidationError,closed:() => closed})
   view('voiceProjects', voice.projects)
   view('voice', voice.get)
@@ -269,7 +285,7 @@ function activateWorkspace(context, providers) {
     if (action === 'send') void poll()
     return result
   })
-  view('dismiss',queue.dismiss)
+  view('dismiss', input => input?.skipRule ? rules.dismiss(input) : queue.dismiss(input))
   view('feedback',async input => {
     const {origin,id,token,feedback} = queue.feedback(input)
     const {taskId,projectId,conversationId,recordId} = origin

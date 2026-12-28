@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.13.5
+
+- Outbox can skip future messages from a sender, a channel, or a sender in a channel. Each rule applies within one project and Slack workspace.
+
 ## 1.13.0
 
 - Dispatch up to four conversations at once after a shorter batching window. Reuse the original DM task and recognize replies sent by the owner through an app.

@@ -129,7 +129,7 @@ function open(t, { db = new DatabaseSync(':memory:'), secrets = {}, granted = []
       onDispose: (fn) => (dispose = fn),
       commands: { ValidationError: Error, register: (name, fn) => (commands[name.split('.')[1]] = patient(fn)) },
       workspace: {
-        fromOwnView: () => true,
+        fromOwnView: () => f.fromOwnView !== false,
         openStore: () => new Proxy(db, { get: (o, k) => (k === 'close' ? () => {} : o[k].bind?.(o) ?? o[k]) }),
         secrets: {
           read: async (k) => secrets[k],

@@ -1,6 +1,6 @@
 {
   "name": "atelier-slack-triage",
-  "version": "1.13.4",
+  "version": "1.13.5",
   "displayName": "Slack",
   "displayNames": {"zh-TW": "Slack", "en": "Slack"},
   "tags": ["slack", "messages", "sync"],
@@ -21,6 +21,7 @@
       "atelier-slack-triage.agent.result",
       "atelier-slack-triage.requests",
       "atelier-slack-triage.review",
+      "atelier-slack-triage.skipRules",
       "atelier-slack-triage.list",
       "atelier-slack-triage.channels",
       "atelier-slack-triage.route",
@@ -60,6 +61,7 @@
     "slack.cjs",
     "mentions.cjs",
     "notifications.cjs",
+    "skip-rules.cjs",
     "groups.cjs",
     "dm.cjs",
     "dm-prompt.cjs",
