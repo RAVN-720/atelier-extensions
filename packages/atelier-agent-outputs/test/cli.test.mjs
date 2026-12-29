@@ -146,6 +146,14 @@ describe('agent outputs archive', () => {
     expect(agentDeps.client.cancelLargeFile).not.toHaveBeenCalled(); expect(agentDeps.uploadArchive).not.toHaveBeenCalled()
   })
 
+  it('stops at zstd-missing on Windows, before the process scan the prune needs', async () => {
+    const path = capture()
+    const report = await run({}, { zstd: join(root, 'missing'), platform: 'win32' })
+    expect(report.domains['agent-outputs']).toMatchObject({ status: 'skipped', reason: 'zstd-missing' })
+    expect(existsSync(path)).toBe(true); expect(report.freedBytes).toBe(0)
+    expect(agentDeps.scan).not.toHaveBeenCalled(); expect(agentDeps.uploadArchive).not.toHaveBeenCalled()
+  })
+
   it('plans capture prune in a dry run without locking, writing, or deleting', async () => {
     const path = capture(), report = await run({ dryRun: true }), result = report.domains['agent-outputs']
     expect(existsSync(path)).toBe(true); expect(result.prunePlanned).toEqual(['theme-tokens/captures/run-a'])

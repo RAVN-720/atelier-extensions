@@ -233,7 +233,9 @@ export async function runArchiveJob(spec, options, injected = {}) {
       deps.zstd ??= deps.locateZstd({ preferred: spec.caps.zstd, platform: deps.platform })
       try { accessSync(deps.zstd, constants.X_OK) } catch { archiveBlocked = 'zstd-missing' }
       if (!archiveBlocked) try { config = deps.loadConfig(); client = deps.client || createB2Client() } catch (error) { archiveBlocked = 'b2-config-invalid'; log(errorText(error)) }
-      if (archiveBlocked && !spec.prune) { result.reason = archiveBlocked; return report }
+      // Windows has no ps/lsof process scan yet, and the prune needs one: a
+      // blocked archive reports its own reason there instead of process-scan-failed.
+      if (archiveBlocked && (!spec.prune || deps.platform === 'win32')) { result.reason = archiveBlocked; return report }
       if (!archiveBlocked) {
         // An earlier run stopped mid-upload or mid-delete. Its sources that still
         // exist are archived again under a new prefix; an unfinished large file
