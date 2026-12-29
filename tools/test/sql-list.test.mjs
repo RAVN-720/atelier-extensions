@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { selection } from '../affected.mjs'
-import { sqlList } from '../sql-list.mjs'
+import { applyExemptions, sqlList } from '../sql-list.mjs'
 import { manifest, REPO, tempDir, writeTree } from './helpers.mjs'
 
 function fixture(t, source) {
@@ -82,4 +82,72 @@ test('rejects incomplete inventories, invalid versions and unreadable JavaScript
 
 test('owner metrics bumps exercise the shipped service in affected tests', () => {
   assert(selection(['packages/atelier-owner-metrics/package.json'], new Map()).checks.includes('tools/test/owner-sql.test.mjs'))
+})
+
+test('argument-free and non-string literal calls cannot be SQL', t => {
+  const { out } = fixture(t, [
+    'session.prepare()', 'spec.prepare({ options })', 'db.exec([1])', 'db.prepare(function () {})',
+    'db.exec(() => 1)', 'db.prepare(42)', 'db.prepare(-2)', 'db.exec((/x/))', 'db.prepare(plan.sql)',
+    'let mixed = /test/', 'mixed = db', 'mixed.exec(plan.update)'
+  ].join(';'))
+  assert.deepEqual(sqlList(out).packages[0].sites.map(site => site.call), ['db.prepare(plan.sql)', 'mixed.exec(plan.update)'])
+})
+
+test('recording distinguishes receivers and arguments without changing this or evaluation order', t => {
+  const source = `
+    module.exports = (pattern, row, db, events) => {
+      const read = () => { events.push('receiver'); return db }
+      const arg = () => { events.push('argument'); return row.sql }
+      pattern.exec(row.text)
+      pattern.exec('abc')
+      db.prepare(row.count)
+      for (const value of [row.count, row.sql]) db.prepare(value)
+      row.absent?.prepare(arg()).all()
+      row.prepare?.(arg())
+      return read()['prepare'](arg(), 3)
+    }`
+  const { root, out, records } = fixture(t, source)
+  writeTree(root, {
+    'packages/demo/index.cjs': source,
+    'packages/demo/run.test.cjs': `
+      const assert = require('node:assert/strict')
+      const events = []
+      const db = { get prepare() {
+        events.push('getter')
+        return function(value, n) {
+          assert.equal(this, db)
+          events.push('invoke')
+          return n
+        }
+      } }
+      const row = { text: 'SELECT fixture', sql: 'SELECT 1', count: 2 }
+      assert.equal(require('./index.cjs')(/abc/, row, db, events), 3)
+      assert.deepEqual(events, [...Array(3).fill(['getter', 'invoke']).flat(), 'receiver', 'getter', 'argument', 'invoke'])
+    `
+  })
+  execFileSync(process.execPath, ['--require', join(REPO, 'tools/sql-record.cjs'), 'packages/demo/run.test.cjs'],
+    { cwd: root, env: { ...process.env, NODE_OPTIONS: '', ATELIER_SQL_RECORDINGS: records } })
+  const list = sqlList(out, records)
+  assert.deepEqual(list.packages[0].sites.map(site => [site.kind, site.statements]), [
+    ['nonSql', []], ['nonSql', []], ['nonSql', []], ['recorded', ['SELECT 1']],
+    ['unverified', []], ['unverified', []], ['recorded', ['SELECT 1']]
+  ])
+  const entry = { package: 'demo', file: 'index.cjs', call: 'db.prepare(value)', reason: 'Wrong claim' }
+  writeTree(root, { 'exceptions.json': [entry] })
+  assert.throws(() => applyExemptions(list, join(root, 'exceptions.json')), /Unused/)
+})
+
+test('reviewed exemptions match package, file and exact unresolved call only', t => {
+  const { root, out } = fixture(t, 'helper.prepare(item.key); db.prepare("SELECT 1")')
+  const entry = { package: 'demo', file: 'index.cjs', call: 'helper.prepare(item.key)', reason: 'A queue key' }
+  function apply(entries) {
+    writeTree(root, { 'exceptions.json': entries })
+    return applyExemptions(sqlList(out), join(root, 'exceptions.json')).packages[0].sites
+  }
+  assert.deepEqual(apply([entry]).map(site => site.kind), ['exempt', 'static'])
+  assert.throws(() => apply([entry, entry]), /Unused/)
+  for (const patch of [{ package: 'other' }, { file: 'other.js' }, { call: 'helper.prepare( item.key )' },
+    { call: 'db.prepare("SELECT 1")' }, { reason: ' ' }, { extra: 'x' }]) {
+    assert.throws(() => apply([{ ...entry, ...patch }]), /SQL exemption/)
+  }
 })

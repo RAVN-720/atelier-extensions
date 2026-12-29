@@ -48,7 +48,7 @@ export function selection(paths, sources, extra = []) {
   for (const path of paths) {
     if (owner(path)) names.add(owner(path))
     if (owner(path) === 'atelier-owner-metrics') check('owner-sql')
-    if (/^tools\/sql-(calls|list|record|gate)\./.test(path)) check('sql-list', 'sql-gate', 'owner-sql', 'auto-dist')
+    if (/^tools\/sql-(calls|list|record|gate|exempt)\./.test(path)) check('sql-list', 'sql-gate', 'owner-sql', 'auto-dist')
     if (/^packages\/[^/]+\/(package|extension)\.json$/.test(path)) {
       check('stage-dist', 'verify-dist')
       if (existsSync('packages/' + owner(path) + '/operations.cjs')) check('service-requests')

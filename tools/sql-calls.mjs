@@ -5,6 +5,8 @@ import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
 const ts = require(existsSync(new URL('./typescript.cjs', import.meta.url)) ? './typescript.cjs' : 'typescript')
 const hash = value => createHash('sha256').update(value).digest('hex')
+// Only copy SQL-like text from ambiguous methods into the public inventory.
+export const looksLikeSql = text => /^\s*(?:(?:select|values|with|insert|replace|update|delete|create|alter|drop|begin|end|commit|rollback|savepoint|release|pragma|explain|vacuum|attach|detach|reindex|analyze)\b|--|\/\*)/i.test(text)
 export const serverScript = file => /\.[cm]?js$/.test(file) && !/(^|\/)(__tests__|tests?)\/|\.(test|spec)\./.test(file)
 
 // Never evaluate a candidate expression. Only fold literal strings and immutable
@@ -33,15 +35,23 @@ export function calls(file, source) {
     getCanonicalFileName: name => name, useCaseSensitiveFileNames: () => true,
     fileExists: () => false, readFile: () => undefined, getNewLine: () => '\n'
   }).getTypeChecker()
-  function initializer(node, constantOnly = true) {
+  function initializer(node) {
     const decl = checker.getSymbolAtLocation(node)?.valueDeclaration
-    if (decl && ts.isVariableDeclaration(decl) && (!constantOnly || decl.parent.flags & ts.NodeFlags.Const)) return decl.initializer
+    if (decl && ts.isVariableDeclaration(decl) && (decl.parent.flags & ts.NodeFlags.Const)) return decl.initializer
   }
   function regex(node) {
     if (!node) return false
     if (ts.isParenthesizedExpression(node)) return regex(node.expression)
     if (ts.isConditionalExpression(node)) return regex(node.whenTrue) && regex(node.whenFalse)
     return ts.isRegularExpressionLiteral(node) || ts.isNewExpression(node) && node.expression.getText() === 'RegExp'
+  }
+  function nonString(node) {
+    if (!node) return true
+    if (ts.isParenthesizedExpression(node)) return nonString(node.expression)
+    return ts.isObjectLiteralExpression(node) || ts.isArrayLiteralExpression(node) ||
+      ts.isFunctionExpression(node) || ts.isArrowFunction(node) || ts.isRegularExpressionLiteral(node) ||
+      ts.isNumericLiteral(node) || ts.isBigIntLiteral(node) ||
+      ts.isPrefixUnaryExpression(node) && ts.isNumericLiteral(node.operand)
   }
   function literal(node, depth = 0) {
     if (!node || depth > 12) return
@@ -65,15 +75,25 @@ export function calls(file, source) {
   const sites = []
   const occurrences = new Map()
   for (const { node, method } of found) {
+    const argument = node.arguments[0]
+    if (nonString(argument)) continue
     const receiver = node.expression.expression
-    if (method === 'exec' && regex(ts.isIdentifier(receiver) ? initializer(receiver, false) : receiver)) continue
+    if (method === 'exec' && regex(ts.isIdentifier(receiver) ? initializer(receiver) : receiver)) continue
     const offset = node.getStart()
     const line = tree.getLineAndCharacterOfPosition(offset).line + 1
-    const argument = node.arguments[0]
-    const identity = JSON.stringify([file, node.getText()])
+    const call = node.getText()
+    const identity = JSON.stringify([file, call])
     const occurrence = occurrences.get(identity) ?? 0
     occurrences.set(identity, occurrence + 1)
-    sites.push({ argument, offset, line, key: hash(identity + occurrence), text: literal(argument) })
+    // Instrument the callee, preserving its receiver and argument order. Leave
+    // super and nested optional chains intact rather than breaking short circuits.
+    const hook = receiver.kind === ts.SyntaxKind.SuperKeyword || ts.isOptionalChain(receiver) ? null : {
+      end: receiver.end, calleeEnd: node.expression.end, method,
+      optionalReceiver: !!node.expression.questionDotToken, optionalCall: !!node.questionDotToken
+    }
+    const value = literal(argument)
+    const text = method === 'exec' && value && !looksLikeSql(value) ? undefined : value
+    sites.push({ call, hook, offset, line, key: hash(identity + occurrence), text })
   }
   return sites
 }

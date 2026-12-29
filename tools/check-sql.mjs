@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { sqlList } from './sql-list.mjs'
+import { applyExemptions, sqlList } from './sql-list.mjs'
 import { gate } from './sql-gate.mjs'
 import { REPO_ROOT, stage } from './stage-dist.mjs'
 
@@ -24,9 +24,10 @@ try {
   execFileSync('npm', ['run', 'test:affected'], { stdio: 'inherit', cwd: REPO_ROOT,
     env: { ...process.env, ATELIER_SQL_RECORDINGS: records, NODE_OPTIONS: '--require=' + JSON.stringify(hook) } })
   stage({ out })
-  writeFileSync(artifact, JSON.stringify(sqlList(out, records)))
+  const exemptions = join(REPO_ROOT, 'tools/sql-exempt.json')
+  writeFileSync(artifact, JSON.stringify(applyExemptions(sqlList(out, records), exemptions)))
   const cache = join(homedir(), '.local/share/atelier-public-dist/sql')
-  if (await gate({ out, dist, artifact, cache })) console.log('Extension SQL check passed')
+  if (await gate({ out, dist, artifact, exemptions, cache })) console.log('Extension SQL check passed')
   else process.exitCode = 1
 } finally {
   rmSync(work, { recursive: true, force: true })

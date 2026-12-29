@@ -45,16 +45,18 @@ export function packageSql(dir, recordings) {
       if (views.has(file) || !serverScript(file)) continue
       const source = readFileSync(path, 'utf8')
       const digest = hash(source)
-      for (const { line, key, offset, text } of calls(file, source)) {
+      for (const { line, key, offset, text, call } of calls(file, source)) {
         const observed = records.get(JSON.stringify([id, file, digest, offset]))
         const statements = new Set()
         // Slack prefixes physical tables with a random connection id. Use the
         // exact canonical names from its runtime statement contract.
-        for (const sql of observed ?? []) statements.add(id === 'atelier-slack-triage'
+        for (const sql of observed ?? []) if (typeof sql === 'string') statements.add(id === 'atelier-slack-triage'
           ? sql.replace(/\b(?:s[a-f0-9]{16}|secondary)_/g, '') : sql)
         if (text?.trim()) statements.add(text)
-        const kind = text?.trim() ? 'static' : statements.size ? 'recorded' : 'unverified'
-        sites.push({ file, line, key, kind, statements: [...statements].sort() })
+        // A non-SQL invocation never masks SQL at a polymorphic site.
+        const nonSql = observed?.has(null) && !observed.has(false)
+        const kind = text?.trim() ? 'static' : statements.size ? 'recorded' : nonSql ? 'nonSql' : 'unverified'
+        sites.push({ file, line, key, call, kind, statements: [...statements].sort() })
       }
     }
   }
@@ -77,9 +79,27 @@ export function sqlList(out, recordings) {
   return { digest, packages }
 }
 
+// Only exact, reviewed calls that are still unresolved can be exempted.
+export function applyExemptions(list, path) {
+  const entries = json(path)
+  if (!Array.isArray(entries)) throw new Error('Invalid SQL exemptions')
+  for (const entry of entries) {
+    if (!entry || Object.keys(entry).length !== 4 ||
+        !['package', 'file', 'call', 'reason'].every(key => typeof entry[key] === 'string' && entry[key].trim())) {
+      throw new Error('Invalid SQL exemption')
+    }
+    const pkg = list.packages.find(pkg => pkg.id === entry.package)
+    const matches = pkg?.sites.filter(site => site.file === entry.file && site.call === entry.call &&
+      site.kind === 'unverified' && !site.statements.length)
+    if (!matches?.length) throw new Error(`Unused SQL exemption for ${entry.package}/${entry.file}: ${entry.call}`)
+    for (const site of matches) site.kind = 'exempt'
+  }
+  return list
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [, , out, recordings, destination] = process.argv
-  const list = sqlList(out, recordings)
+  const list = applyExemptions(sqlList(out, recordings), new URL('./sql-exempt.json', import.meta.url))
   writeFileSync(destination, JSON.stringify(list) + '\n')
   for (const { id, version, sites } of list.packages) {
     const count = kind => sites.filter(site => site.kind === kind).length

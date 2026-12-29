@@ -17,22 +17,69 @@ function fixture(t, before, after) {
   write(dist, before, '1.0.0')
   write(out, after, '1.1.0')
   const logs = []
-  const run = (check, list = sqlList(out), readOnly = true) => {
-    writeTree(root, { 'sql-list.json': list })
-    return gate({ out, dist, artifact: join(root, 'sql-list.json'), cache, check, log: line => logs.push(line), readOnly })
+  const run = (check, list = sqlList(out), readOnly = true, entries = []) => {
+    writeTree(root, { 'sql-list.json': list, 'sql-exempt.json': entries })
+    return gate({ out, dist, exemptions: join(root, 'sql-exempt.json'), artifact: join(root, 'sql-list.json'), cache, check, log: line => logs.push(line), readOnly })
   }
   return { out, dist, cache, write, logs, run }
 }
 
-test('unchanged SQL and shifted existing sites only warn, unchanged versions make no requests', async t => {
-  const source = 'db.prepare("SELECT 1")\ndb.exec(plan.sql)'
+test('unchanged SQL makes no requests and inherited gaps get just one summary', async t => {
+  const source = 'db.prepare("SELECT 1")\ndb.exec(plan.sql)\ndb.exec(plan.sql)'
   const { run, logs, out, write, cache } = fixture(t, source, '\n' + source)
-  assert(await run(() => result({ ...approved, approved: false })))
-  assert.equal(logs.length, 2)
-  assert(logs.every(line => line.startsWith('existing demo@1.1.0')))
+  assert(await run(() => assert.fail('no new statements')))
+  assert.deepEqual(logs, ['existing demo@1.1.0 unverified call sites 2'])
   assert(!existsSync(cache))
-  write(out, source, '1.0.0')
+  write(out, 'db.prepare("SELECT 2")', '1.0.0')
   assert(await run(() => assert.fail('unchanged version')))
+})
+
+test('only sends the distinct new SQL and reports missing columns and unknown reasons', async t => {
+  const source = 'db.prepare("SELECT 1")'
+  const { run, logs } = fixture(t, source, source + '\ndb.prepare("SELECT x FROM logs")\ndb.prepare("SELECT 2")\ndb.prepare("SELECT 2")')
+  const calls = []
+  assert(!await run(({ statements }) => {
+    calls.push(statements)
+    return result({ ...approved, missingColumns: ['x'] }, { ...approved, unknown: true, reason: 'timeout' })
+  }))
+  assert.deepEqual(calls, [['SELECT x FROM logs', 'SELECT 2']])
+  assert.equal(logs.length, 2)
+  assert.match(logs[0], /index.cjs:2 missing column x/)
+  assert.match(logs[1], /index.cjs:3 unknown .*timeout/)
+})
+
+test('only unresolved calls can have empty non-SQL marks or exact reviewed exemptions', async t => {
+  const { out, run } = fixture(t, '', 'pattern.exec(value)\ndb.prepare("SELECT 1")')
+  const list = sqlList(out)
+  const [dynamic, literal] = list.packages[0].sites
+  const check = () => result(approved)
+  dynamic.kind = 'nonSql'
+  assert(await run(check, list))
+  dynamic.statements = ['SELECT 2']
+  assert(!await run(check, list))
+  dynamic.statements = []
+  dynamic.kind = 'exempt'
+  assert(!await run(check, list))
+  const entry = { package: 'demo', file: 'index.cjs', call: 'pattern.exec(value)', reason: 'Pattern matcher' }
+  assert(await run(check, list, true, [entry]))
+  assert(!await run(check, list, true, [{ ...entry, call: 'pattern.exec(other)' }]))
+  dynamic.kind = 'recorded'
+  dynamic.statements = ['SELECT 1']
+  assert(!await run(check, list, true, [entry]))
+  literal.kind = 'nonSql'
+  literal.statements = []
+  assert(!await run(check, list))
+})
+
+test('an exemption never hides SQL recorded at an identical call in the same file', async t => {
+  const { out, run, logs } = fixture(t, '', 'helper.exec(value)\nhelper.exec(value)')
+  const list = sqlList(out)
+  const [a, b] = list.packages[0].sites
+  a.kind = 'exempt'
+  Object.assign(b, { kind: 'recorded', statements: ['SELECT 2'] })
+  const entry = { package: 'demo', file: 'index.cjs', call: 'helper.exec(value)', reason: 'Pattern matcher' }
+  assert(!await run(() => result({ ...approved, approved: false }), list, true, [entry]))
+  assert.match(logs[0], /index.cjs:2 unapproved .*SELECT 2/)
 })
 
 test('a previously resolved argument becoming opaque is a new gap', async t => {
@@ -48,7 +95,7 @@ test('new statements, unknown results and a second identical unverified call fai
   ].join('\n'))
   assert(!await run(() => result({ ...approved, missingRights: ['UPDATE checks'] },
     { ...approved, missingTables: ['absent'] }, { ...approved, unknown: true })))
-  assert.match(logs.join('\n'), /index.cjs:2 unverified.*\n.*missing right UPDATE checks.*\n.*missing table absent.*\n.*unknown operation/)
+  assert.match(logs.filter(line => line.startsWith('blocked')).join('\n'), /index.cjs:2 unverified.*\n.*missing right UPDATE checks.*\n.*missing table absent.*\n.*unknown operation/)
   for (const data of [result(), result({}), { applicable: false, results: [] }, null]) {
     assert(!await run(() => data))
     assert.match(logs.at(-1), /unavailable or invalid/)
@@ -88,7 +135,7 @@ test('digest and inventory bind the list even if all SQL has been removed from t
 
 test('batches stay bounded and typed host fragments never change literal admission', async () => {
   const text = 'SELECT {{host.OWNER_TASK_IDS_SQL}}'
-  const statements = Array.from({ length: 256 }, (_, i) => 'SELECT ' + i)
+  const statements = Array.from({ length: 16 }, (_, i) => 'SELECT ' + i)
   const calls = []
   const candidate = { id: 'atelier-owner-metrics', version: '1.0.0',
     sites: [{ kind: 'static', statements }, { kind: 'recorded', statements: [text] }] }
@@ -115,7 +162,9 @@ test('only the authorization header receives the credential, never logs or error
   assert.deepEqual(await production(input, { config, request }), result())
   const logs = []
   const broken = args => production(args, { config, request: () => { throw Error(token) } })
-  assert(!await compareSql({ ...input, version: '1.0.0', sites: [] }, undefined, broken, line => logs.push(line)))
+  const site = { file: 'index.cjs', line: 1, kind: 'static', statements: ['SELECT 1'] }
+  assert(!await compareSql({ ...input, version: '1.0.0', sites: [site] }, undefined, broken, line => logs.push(line)))
+  assert.match(logs[0], /unavailable or invalid/)
   assert(!logs.join('').includes(token))
   await assert.rejects(broken(input), { message: 'Production SQL check unavailable' })
 })

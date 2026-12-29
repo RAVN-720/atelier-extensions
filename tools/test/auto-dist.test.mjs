@@ -13,7 +13,7 @@ const build = { id: 123, repository: repo, head_repository: repo, head_sha: head
   path: '.github/workflows/prepare-dist.yml', status: 'completed', conclusion: 'success' }
 const released = { ...build, event: 'workflow_dispatch', path: '.github/workflows/public-dist.yml' }
 
-function fixture({ candidate = build, previous = [], advanced = false, tamper = false, hits = false, missing = false, allow = () => true } = {}) {
+function fixture({ candidate = build, previous = [], advanced = false, tamper = false, hits = false, missing = false, entries = [], allow = () => true } = {}) {
   const requests = [], logs = [], checks = []
   let output, source, scanned = false
   const run = (command, args) => {
@@ -21,6 +21,7 @@ function fixture({ candidate = build, previous = [], advanced = false, tamper = 
       if (args.includes('clone')) {
         if (args.includes('--branch=main')) source = args.at(-1)
         mkdirSync(args.at(-1))
+        if (args.includes('--branch=main')) writeTree(source, { 'tools/sql-exempt.json': entries })
         return ''
       }
       if (args.includes('rev-parse')) return head
@@ -126,4 +127,11 @@ test('blocking before dispatch never consumes publication attempts, including on
   await assert.rejects(expired.check(false), /SQL publication blocked/)
   assert.match(expired.logs[0], /demo@1.0.0 sql-list.json:1 missing/)
   assert.equal(expired.requests.length, 0)
+})
+
+test('the installed gate checks the scanned checkout for stale exemptions', async () => {
+  const f = fixture({ entries: [{ package: 'demo', file: 'index.cjs', call: 'r.exec(value)', reason: 'Pattern matcher' }] })
+  await assert.rejects(f.check(), /SQL publication blocked/)
+  assert.equal(f.requests.length, 0)
+  assert.equal(f.checks.length, 0)
 })

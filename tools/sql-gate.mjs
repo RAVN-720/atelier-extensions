@@ -3,7 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSy
 import { join } from 'node:path'
 import { dataDir } from './ci-policy.mjs'
 import { fingerprint } from './public-dist.mjs'
-import { packageSql, sqlList } from './sql-list.mjs'
+import { applyExemptions, packageSql, sqlList } from './sql-list.mjs'
 
 const json = path => JSON.parse(readFileSync(path, 'utf8'))
 const short = text => text.replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, 90)
@@ -45,10 +45,13 @@ export async function production(input, { request = fetch, config = join(dataDir
 function findings(row) {
   const strings = list => Array.isArray(list) && list.every(item => typeof item === 'string' && item.trim())
   requireValid(typeof row.approved === 'boolean' && typeof row.unknown === 'boolean' &&
-    strings(row.missingTables) && strings(row.missingRights))
+    strings(row.missingTables) && strings(row.missingRights) &&
+    (row.missingColumns === undefined || strings(row.missingColumns)) &&
+    (row.reason === undefined || typeof row.reason === 'string'))
   return [
     ...(!row.approved ? ['unapproved'] : []),
-    ...(row.unknown ? ['unknown operation or relation'] : []),
+    ...(row.unknown ? ['unknown operation or relation' + (row.reason ? ' (' + short(row.reason) + ')' : '')] : []),
+    ...(row.missingColumns ?? []).map(name => 'missing column ' + short(name)),
     ...row.missingTables.map(name => 'missing table ' + short(name)),
     ...row.missingRights.map(name => 'missing right ' + short(name))
   ]
@@ -57,47 +60,57 @@ function findings(row) {
 export async function compareSql(candidate, previous, check = production, log = console.error) {
   const { id, version, sites } = candidate
   const oldGaps = new Set(previous?.sites.filter(site => site.kind === 'unverified').map(site => site.key))
-  const known = new Set(previous?.sites.flatMap(site => site.statements))
+  // Compare the actual request values so a host slot never matches a literal.
+  const known = new Set(previous?.sites.flatMap(site =>
+    site.statements.map(sql => JSON.stringify(statement(id, site.kind, sql)))))
   const queries = new Map()
-  let blocked = false
-  function problem(site, reason, sql, existing = false) {
-    if (!existing) blocked = true
-    const location = site ? short(site.file) + ':' + site.line : 'package.json:1'
-    log(`${existing ? 'existing' : 'blocked'} ${id}@${version} ${location} ${reason} | ${short(sql) || '-'}`)
+  let blocked = false, inherited = 0
+  function problem(site, reason, sql) {
+    blocked = true
+    log(`blocked ${id}@${version} ${short(site.file)}:${site.line} ${reason} | ${short(sql) || '-'}`)
   }
   for (const site of sites) {
-    if (site.kind === 'unverified') problem(site, 'unverified call site', '', oldGaps.has(site.key))
-    for (const sql of site.statements) if (!queries.has(sql)) queries.set(sql, site)
+    if (site.kind === 'unverified') {
+      if (oldGaps.has(site.key)) inherited++
+      else problem(site, 'unverified call site', site.call)
+    }
+    for (const sql of site.statements) {
+      const value = statement(id, site.kind, sql)
+      const key = JSON.stringify(value)
+      if (!known.has(key) && !queries.has(key)) queries.set(key, { site, sql, value })
+    }
   }
+  if (inherited) log(`existing ${id}@${version} unverified call sites ${inherited}`)
 
-  // Include existing statements for diagnostics. An unavailable or malformed
-  // check always blocks, even a version bump with zero SQL.
-  const batches = [[]]
+  // In the worst case every new statement needs the bounded EXPLAIN fallback.
+  const batches = []
   let size = 0
-  for (const [sql, site] of queries) {
-    const bytes = Buffer.byteLength(sql)
+  for (const [key, entry] of queries) {
+    const { site, sql, value } = entry
+    const bytes = typeof value === 'string' ? Buffer.byteLength(sql) : Buffer.byteLength(value.before + value.after) + 256
     if (bytes > 65536) {
-      problem(site, 'statement exceeds check limit', sql, known.has(sql))
+      problem(site, 'statement exceeds check limit', sql)
       continue
     }
-    if (batches.at(-1).length >= 256 || size + bytes > 900_000) {
+    const encoded = Buffer.byteLength(key)
+    if (!batches.length || batches.at(-1).length >= 16 || size + encoded > 900_000) {
       batches.push([])
       size = 0
     }
-    batches.at(-1).push(sql)
-    size += bytes
+    batches.at(-1).push(entry)
+    size += encoded
   }
   for (const batch of batches) {
     try {
-      const result = await check({ id, statements: batch.map(sql => statement(id, queries.get(sql).kind, sql)) })
+      const result = await check({ id, statements: batch.map(entry => entry.value) })
       requireValid(result.applicable === true && Array.isArray(result.results) && result.results.length === batch.length)
       const issues = result.results.map(findings)
       issues.forEach((reasons, index) => {
-        const sql = batch[index]
-        for (const reason of reasons) problem(queries.get(sql), reason, sql, known.has(sql))
+        const { site, sql } = batch[index]
+        for (const reason of reasons) problem(site, reason, sql)
       })
     } catch {
-      problem(queries.get(batch[0]), 'production SQL check unavailable or invalid', batch[0] ?? '')
+      problem(batch[0].site, 'production SQL check unavailable or invalid', batch[0].sql)
       break
     }
   }
@@ -109,18 +122,20 @@ export async function compareSql(candidate, previous, check = production, log = 
 function validate(candidate, parsed) {
   requireValid(candidate.id === parsed.id && candidate.version === parsed.version &&
     Array.isArray(candidate.sites) && candidate.sites.length === parsed.sites.length)
-  parsed.sites.forEach(({ file, line, key, kind, statements }, index) => {
+  parsed.sites.forEach(({ file, line, key, kind, statements, call }, index) => {
     const site = candidate.sites[index]
-    requireValid(site.file === file && site.line === line && site.key === key && Array.isArray(site.statements))
+    requireValid(site.file === file && site.line === line && site.key === key && site.call === call && Array.isArray(site.statements))
     if (kind === 'unverified' && site.kind === 'recorded') {
       requireValid(site.statements.length && site.statements.every(sql => typeof sql === 'string' && sql.trim()))
+    } else if (kind === 'unverified' && (site.kind === 'nonSql' || site.kind === 'exempt')) {
+      requireValid(!site.statements.length)
     } else {
       requireValid(site.kind === kind && JSON.stringify(site.statements) === JSON.stringify(statements))
     }
   })
 }
 
-export async function gate({ out, dist, artifact, cache, check, log = console.error, readOnly = true }) {
+export async function gate({ out, dist, artifact, exemptions, cache, check, log = console.error, readOnly = true }) {
   const parsed = sqlList(out)
   const changed = parsed.packages.filter(({ id, version }) => {
     const dir = join(dist, id)
@@ -137,6 +152,12 @@ export async function gate({ out, dist, artifact, cache, check, log = console.er
     list = json(artifact)
     requireValid(list.digest === parsed.digest && Array.isArray(list.packages) && list.packages.length === parsed.packages.length)
     parsed.packages.forEach((pkg, index) => validate(list.packages[index], pkg))
+    // Recompute exemptions after validating recordings. Two identical call
+    // expressions can have different observations at different offsets.
+    const claims = list.packages.flatMap(pkg => pkg.sites.filter(site => site.kind === 'exempt'))
+    for (const site of claims) site.kind = 'unverified'
+    if (exemptions) applyExemptions(list, exemptions)
+    requireValid(claims.every(site => site.kind === 'exempt'))
   } catch {
     for (const pkg of changed.length ? changed : [{ id: 'distribution', version: '-' }]) {
       log(`blocked ${pkg.id}@${pkg.version} sql-list.json:1 missing or invalid SQL artifact | -`)
@@ -154,9 +175,15 @@ export async function gate({ out, dist, artifact, cache, check, log = console.er
       previous = packageSql(published)
       const file = cache && join(cache, fingerprint(published) + '.json')
       if (file && existsSync(file)) {
-        const stored = json(file)
-        validate(stored, previous)
-        previous = stored
+        // A parser upgrade can invalidate older recordings. In that case
+        // retain only the static baseline from the published files.
+        try {
+          const stored = json(file)
+          validate(stored, previous)
+          previous = stored
+        } catch {
+          log(`${pkg.id}@${pkg.version} using static baseline for incompatible cache`)
+        }
       }
     }
     if (!await compareSql(candidate, previous, check, log)) passed = false

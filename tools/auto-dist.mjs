@@ -79,7 +79,8 @@ export async function checkRelease({ run = host, scan = scanDist, checkOnly = fa
       // The gate diagnoses missing artifacts per version. Never accept a partial download.
       rmSync(dir, { recursive: true, force: true })
     }
-    if (!await gate({ out, dist, artifact: join(dir, 'sql-list.json'), cache, check, log, readOnly: checkOnly })) {
+    const exemptions = join(root, 'tools/sql-exempt.json')
+    if (!await gate({ out, dist, exemptions, artifact: join(dir, 'sql-list.json'), cache, check, log, readOnly: checkOnly })) {
       throw new Error('SQL publication blocked')
     }
     requireCheck(clean() && fingerprint(out) === output && tip() === head && api('/commits/dist').sha === publishedHead)
