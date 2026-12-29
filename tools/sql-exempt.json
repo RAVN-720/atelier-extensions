@@ -1,0 +1,32 @@
+[
+  {
+    "package": "atelier-firebase-push",
+    "file": "dist/index.cjs",
+    "call": "guest.prepare(apps.length)",
+    "reason": "The routing Wasm guest selects a messaging app. Its argument is the number of apps."
+  },
+  {
+    "package": "atelier-github-pr",
+    "file": "sync.cjs",
+    "call": "store.prepare(item.key, { ...event, projectId: destination }, row.reduced)",
+    "reason": "This queue helper receives an event key and payload. The SQL is recorded at db.prepare inside run."
+  },
+  {
+    "package": "atelier-github-pr",
+    "file": "sync.cjs",
+    "call": "store.prepare(item.key, { ...event, projectId: destination }, true)",
+    "reason": "The reduced delivery uses the same queue helper and passes an event key. SQL is checked at db.prepare inside run."
+  },
+  {
+    "package": "atelier-prompt-scoring",
+    "file": "dist/workflow-prompt-score.js",
+    "call": "exports.EMPHASIS.exec(row.text)",
+    "reason": "The exported emphasis pattern is a RegExp that matches words in a prompt."
+  },
+  {
+    "package": "atelier-prompt-scoring",
+    "file": "index.cjs",
+    "call": "EMPHASIS2.exec(row.text)",
+    "reason": "The bundled emphasis word matcher is a RegExp assigned to a var in generated JavaScript."
+  }
+]
