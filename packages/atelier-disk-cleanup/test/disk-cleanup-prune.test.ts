@@ -81,12 +81,27 @@ it('runs a bounded asynchronous Node child with paths as arguments and maps its 
   expect(warn).not.toHaveBeenCalled()
 })
 it.each([
-  { platform: 'win32', expected: { freedBytes: 0, deleted: 0, skipped: { 'artifact-retention': 'data-path-missing' } } },
-  { platform: 'darwin', expected: null }
-] as const)('reports an unavailable repository on $platform without launching a child', async ({ platform, expected }) => {
+  { platform: 'win32', optional: undefined, expected: { freedBytes: 0, deleted: 0, skipped: { 'artifact-retention': 'data-path-missing' } } },
+  { platform: 'darwin', optional: undefined, expected: null },
+  { platform: 'win32', optional: true, expected: { freedBytes: 8192, deleted: 3, skipped: { testflight: 'release-running' } } },
+  { platform: 'darwin', optional: true, expected: { freedBytes: 8192, deleted: 3, skipped: { testflight: 'release-running' } } }
+] as const)('handles an unavailable repository on $platform (repository optional: $optional)', async ({ platform, optional, expected }) => {
   fixture.repo = null
-  await expect(createDiskCleanupService(host, platform).pruneArtifactRoots()).resolves.toEqual(expected)
-  expect(fixture.execFile).not.toHaveBeenCalled()
+  fixture.commit = 'b'.repeat(40)
+  const service = createDiskCleanupService({ ...host, artifactRetentionRepositoryOptional: optional }, platform)
+  await expect(service.pruneArtifactRoots()).resolves.toEqual(expected)
+  if (!optional) { expect(fixture.execFile).not.toHaveBeenCalled(); return }
+  expect(fixture.execFile).toHaveBeenCalledOnce()
+  const [command, args] = fixture.execFile.mock.calls[0]
+  expect(command).toBe(process.execPath)
+  expect(args).toEqual(['scripts/artifact-retention.mjs', '--json', '--data', fixture.data])
+})
+it('keeps the repository arguments when a host with an optional repository still has one', async () => {
+  fixture.commit = 'c'.repeat(40)
+  await expect(createDiskCleanupService({ ...host, artifactRetentionRepositoryOptional: true }, 'win32').pruneArtifactRoots())
+    .resolves.toEqual({ freedBytes: 8192, deleted: 3, skipped: { testflight: 'release-running' } })
+  expect(fixture.execFile.mock.calls[0][1]).toEqual([join(fixture.repo!, 'scripts/artifact-retention.mjs'), '--json', '--data', fixture.data,
+    '--repo', fixture.repo, '--live-commit', fixture.commit])
 })
 it('preserves both Windows skip reasons without reporting a missing worktree report', async () => {
   fixture.repo = null

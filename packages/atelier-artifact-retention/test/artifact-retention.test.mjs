@@ -361,6 +361,54 @@ it.each(DOMAINS)('fails closed when the pre-delete %s scan fails', async domain 
   expect(existsSync(entry.meta)).toBe(true); expect(report.adminDirsRemoved).toBe(0)
 })
 
+const absentAll = Object.fromEntries(DOMAINS.map(domain => [domain, 'absent']))
+it.each([
+  { platform: 'darwin', present: [], expected: absentAll },
+  { platform: 'win32', present: [], expected: absentAll },
+  { platform: 'linux', present: ['daemon-releases'], expected: { ...absentAll, 'daemon-releases': 'live-release-unknown' } },
+  { platform: 'win32', present: ['testflight'], expected: { ...absentAll, testflight: 'unsupported-platform' } },
+  { platform: 'win32', present: DOMAINS, expected: Object.fromEntries(DOMAINS.map(domain => [domain, 'unsupported-platform'])) }
+])('without a repository on $platform, roots $present stop before any process, Git or lock access', async ({ platform, present, expected }) => {
+  for (const domain of DOMAINS) if (!present.includes(domain)) rmSync(join(data, domain), { recursive: true })
+  const entries = present.map(domain => domain === 'daemon-releases' ? release(99, { recovery: false }) : domain === 'testflight' ? build(1) : ci(1))
+  for (const domain of present) old(join(data, domain))
+  const spawn = vi.fn(async () => { throw new Error('unexpected spawn') })
+  const overrides = { platform, scan: vi.fn(() => scanProcesses(spawn)), gitCommonDir: vi.fn(), probeOwner: vi.fn(), acquireOwner: undefined, releaseOwner: undefined }
+  const report = await pruneArtifacts({ data, domains: DOMAINS }, { ...deps, ...overrides })
+  expect(Object.fromEntries(DOMAINS.map(domain => [domain, report.domains[domain].reason]))).toEqual(expected)
+  expect(DOMAINS.map(domain => report.domains[domain].status)).toEqual(DOMAINS.map(() => 'skipped'))
+  expect(report.freedBytes).toBe(0); expect(report.error).toBeUndefined()
+  expect(spawn).not.toHaveBeenCalled(); expect(overrides.scan).not.toHaveBeenCalled()
+  expect(overrides.gitCommonDir).not.toHaveBeenCalled(); expect(overrides.probeOwner).not.toHaveBeenCalled(); expect(deps.health).not.toHaveBeenCalled()
+  // The real update-owner lock (perl flock) creates its lock file first; it was never reached.
+  expect(existsSync(join(data, 'daemon-update-owner.lock'))).toBe(false); expect(existsSync(join(data, 'daemon-update-owner'))).toBe(false)
+  for (const entry of [...entries, ...newest.filter(entry => present.some(domain => dirname(entry.path) === join(data, domain)))]) expect(existsSync(entry.path)).toBe(true)
+})
+
+it('without a repository keeps TestFlight entries whose Git ownership needs the checkout', async () => {
+  rmSync(join(data, 'daemon-releases'), { recursive: true })
+  const build1 = candidate('testflight'), workdir = ci(1), plain = ci(2)
+  workdir.meta = nestedAdmin('ci-owned', join(workdir.path, '.git')); writeFileSync(join(workdir.path, '.git'), `gitdir: ${workdir.meta}`)
+  workdir.file = join(workdir.path, 'payload')
+  old(join(data, 'testflight')); old(join(data, 'testflight-ci'))
+  const overrides = { platform: 'linux', gitCommonDir: vi.fn() }
+  const report = await pruneArtifacts({ data, domains: DOMAINS }, { ...deps, ...overrides })
+  expect(report.domains['daemon-releases'].reason).toBe('absent')
+  expect(overrides.gitCommonDir).not.toHaveBeenCalled()
+  expect(keptReasons(report, 'testflight', build1.name)).toContain('worktree-pointer-unknown')
+  expect(keptReasons(report, 'testflight-ci', workdir.name)).toContain('worktree-pointer-unknown')
+  expect(deleted(report, 'testflight-ci')).toEqual([plain.name])
+  for (const entry of [build1, workdir]) { expect(existsSync(entry.file)).toBe(true); expect(existsSync(entry.meta)).toBe(true) }
+  expect(existsSync(plain.path)).toBe(false); expect(report.adminDirsRemoved).toBe(0)
+})
+
+it('counts apparent size when the platform reports no block count', () => {
+  const tree = join(root, 'no-blocks'); mkdirSync(join(tree, 'nested'), { recursive: true })
+  writeFileSync(join(tree, 'a.bin'), 'x'.repeat(1000)); writeFileSync(join(tree, 'nested/b.bin'), 'y'.repeat(24))
+  const result = removeEntry(tree, undefined, [], path => { const stat = lstatSync(path); stat.blocks = undefined; return stat })
+  expect(result).toEqual({ bytes: 1024 }); expect(existsSync(tree)).toBe(false)
+})
+
 it('retains actual open descriptors owned by the pruning process itself', async () => {
   const candidate = ci(1), file = join(candidate.path, 'payload'), fd = openSync(file, 'r')
   try {

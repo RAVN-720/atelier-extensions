@@ -90,10 +90,11 @@ export function validEvidence(owner) {
 }
 
 function foldOwners(owners, { home, source, dataDir, excludedRoots, maxIdleWorktrees, generatedAt }) {
-  const stableCheckout = normalized(source, home)
-  if (!stableCheckout) throw new Error('Stable checkout unavailable')
+  // A host agent runs from an installed bundle: no stable checkout to protect.
+  const stableCheckout = source === null ? null : normalized(source, home)
+  if (source !== null && !stableCheckout) throw new Error('Stable checkout unavailable')
   if (!isAbsolute(home)) throw new Error('Absolute ownership paths required')
-  const repositories = [...new Set([...owners.repositories.map(path => normalized(path, home)), stableCheckout]
+  const repositories = [...new Set([...owners.repositories.map(path => normalized(path, home)), ...(stableCheckout ? [stableCheckout] : [])]
     .filter(path => path !== null))].sort()
   const owned = new Map()
   for (const owner of owners.owned) {

@@ -4,13 +4,14 @@ import { homedir } from 'node:os'
 import { basename, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { errorText, inUse, lexicalExists, summaryLine } from './retention-primitives.mjs'
+import { HOMEBREW_ZSTD, slashed } from './b2-archive.mjs'
 import { runArchiveJob, defaultHostLabel, requestRefs as requestArchiveRefs } from './archive-job.mjs'
 export { LOCK_PERL, acquireRunLock, defaultHostLabel } from './archive-job.mjs'
 // Finished evidence under agent/outputs is archived to B2 and only then
 // deleted locally (docs/agent-outputs-retention.md). The daemon supplies the
 // references it can see (open tasks, active visits, chat, configuration) through
 // a local read-only source or a legacy refs file and IPC; this script owns every filesystem and B2 decision.
-export const AGENT_OUTPUTS = Object.freeze({ minAgeMs: 7 * 86400_000, captureQuietMs: 3600_000, maxPruneDirs: 5000, refsMaxAgeMs: 10 * 60_000, refsRequestTimeoutMs: 60_000, maxEntries: 5000, maxBatchBytes: 8 * 1024 ** 3, maxWalkEntries: 200_000, maxReported: 2000, prefixName: 'atelier-agent-outputs', zstd: '/opt/homebrew/bin/zstd' })
+export const AGENT_OUTPUTS = Object.freeze({ minAgeMs: 7 * 86400_000, captureQuietMs: 3600_000, maxPruneDirs: 5000, refsMaxAgeMs: 10 * 60_000, refsRequestTimeoutMs: 60_000, maxEntries: 5000, maxBatchBytes: 8 * 1024 ** 3, maxWalkEntries: 200_000, maxReported: 2000, prefixName: 'atelier-agent-outputs', zstd: HOMEBREW_ZSTD })
 export const REF_KINDS = Object.freeze(['task', 'visit', 'chat', 'config'])
 // Shared tool state and evidence other mechanisms own; never archived here.
 // A host adds its own names with `--protect` (the daemon passes the profile's `protectedNames`).
@@ -222,7 +223,7 @@ const outputsSpec = {
     return candidates
   },
   chunks: members => members.map(name => [name]),
-  manifestMember: path => path.split('/')[0],
+  manifestMember: path => slashed(path).split('/')[0],
   beforeManifest: ({ name, scan, entryPaths }) => inUse(entryPaths(name), scan) ? 'in-use' : null,
   recheck({ name, refs }) {
     const kinds = referencedNames(refs.refs, [name]).get(nameKey(name))

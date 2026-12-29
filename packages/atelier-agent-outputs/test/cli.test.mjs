@@ -8,6 +8,7 @@ import { requestHomes } from '../bin/archive-job.mjs'
 import { tmpdir } from 'node:os'
 import { registerFixtureCommand } from '@atelier-test/isolation-fixtures'
 import { LOCK_PERL, acquireRunLock, archiveAgentOutputs, defaultHostLabel } from '../bin/agent-outputs.mjs'
+import { STALE_LOCK_MS } from '../bin/archive-job.mjs'
 
 const DAY = 86400000, NOW = 2_000_000_000_000
 let root, data
@@ -473,6 +474,84 @@ describe('agent outputs archive', () => {
       first.release()
       const again = acquireRunLock(retention('agent-outputs.lock')); expect(again).not.toBeNull(); again.release()
     } finally { revoke() }
+  })
+
+  it('keeps the perl flock on macOS', () => {
+    mkdirSync(join(data, 'artifact-retention'), { recursive: true })
+    const exec = vi.fn(), lock = acquireRunLock(retention('agent-outputs.lock'), { platform: 'darwin', exec })
+    expect(exec).toHaveBeenCalledWith('/usr/bin/perl', ['-e', LOCK_PERL], expect.objectContaining({ stdio: ['ignore', 'pipe', 'pipe', expect.any(Number)] }))
+    expect(readFileSync(retention('agent-outputs.lock'), 'utf8')).toBe('')
+    lock.release()
+    expect(existsSync(retention('agent-outputs.lock'))).toBe(true)
+    exec.mockImplementation(() => { throw Object.assign(new Error('held'), { status: 73 }) })
+    expect(acquireRunLock(retention('agent-outputs.lock'), { platform: 'darwin', exec })).toBeNull()
+  })
+
+  describe('Windows run lock', () => {
+    const lock = () => retention('agent-outputs.lock')
+    const windows = (options = {}) => acquireRunLock(lock(), { platform: 'win32', now: () => NOW, ...options })
+    const holder = () => JSON.parse(readFileSync(lock(), 'utf8'))
+    const stale = () => readdirSync(join(data, 'artifact-retention')).filter(name => name.startsWith('agent-outputs.lock.stale-'))
+    const gone = Object.assign(new Error('no such process'), { code: 'ESRCH' })
+    beforeEach(() => mkdirSync(join(data, 'artifact-retention'), { recursive: true }))
+
+    it('lets one process create the lock, refuses a second process and removes the file on release', () => {
+      const listeners = process.listenerCount('exit'), first = windows()
+      expect(first).not.toBeNull()
+      expect(holder()).toEqual({ pid: process.pid, startedAt: NOW })
+      expect(windows()).toBeNull()
+      const module = fileURLToPath(new URL('../bin/archive-job.mjs', import.meta.url))
+      const args = ['--input-type=module', '-e', `const { acquireRunLock } = await import(${JSON.stringify(module)}); process.stdout.write(String(acquireRunLock(${JSON.stringify(lock())}, { platform: 'win32' })))`]
+      const revoke = registerFixtureCommand(process.execPath, args)
+      try { expect(execFileSync(process.execPath, args, { encoding: 'utf8' })).toBe('null') } finally { revoke() }
+      expect(holder()).toEqual({ pid: process.pid, startedAt: NOW })
+      first.release()
+      expect(existsSync(lock())).toBe(false)
+      expect(process.listenerCount('exit')).toBe(listeners)
+      const again = windows(); expect(again).not.toBeNull(); again.release()
+      expect(stale()).toEqual([])
+    })
+
+    it.each([
+      ['a dead pid', { pid: 4242, startedAt: NOW - 60_000 }, () => { throw gone }, true],
+      ['a lock older than six hours', { pid: 4242, startedAt: NOW - STALE_LOCK_MS - 1 }, () => true, true],
+      ['a live pid', { pid: 4242, startedAt: NOW - 60_000 }, () => true, false],
+      ['a live pid of another user', { pid: 4242, startedAt: NOW - 60_000 }, () => { throw Object.assign(new Error('denied'), { code: 'EPERM' }) }, false],
+      ['a lock just under six hours old', { pid: 4242, startedAt: NOW - STALE_LOCK_MS + 60_000 }, () => true, false]
+    ])('decides whether to reclaim %s', (_name, previous, probe, reclaimed) => {
+      writeFileSync(lock(), JSON.stringify(previous))
+      const kill = vi.fn(probe), result = windows({ kill })
+      if (!reclaimed) {
+        expect(result).toBeNull()
+        expect(holder()).toEqual(previous); expect(stale()).toEqual([])
+        return
+      }
+      expect(result).not.toBeNull()
+      expect(holder()).toEqual({ pid: process.pid, startedAt: NOW })
+      expect(stale()).toEqual([`agent-outputs.lock.stale-${NOW}`])
+      expect(JSON.parse(readFileSync(retention(stale()[0]), 'utf8'))).toEqual(previous)
+      result.release()
+      expect(existsSync(lock())).toBe(false)
+    })
+
+    it('reclaims a lock left empty by a crash only after six hours', () => {
+      writeFileSync(lock(), '')
+      utimesSync(lock(), (NOW - 60_000) / 1000, (NOW - 60_000) / 1000)
+      expect(windows()).toBeNull()
+      utimesSync(lock(), (NOW - STALE_LOCK_MS - 1000) / 1000, (NOW - STALE_LOCK_MS - 1000) / 1000)
+      const result = windows(); expect(result).not.toBeNull(); result.release()
+    })
+
+    it('removes the lock when the run throws after taking it', async () => {
+      entry('target')
+      let held
+      const report = await run({}, { platform: 'win32', lock: acquireRunLock, scanManifest: () => { held = holder(); throw new Error('volume detached') } })
+      expect(held).toEqual({ pid: process.pid, startedAt: expect.any(Number) })
+      expect(report.domains['agent-outputs'].reason).toBe('inspection-failed')
+      expect(report.error).toBe('volume detached')
+      expect(existsSync(lock())).toBe(false)
+      expect(existsSync(join(outputs, 'target/nested/shot.png'))).toBe(true)
+    })
   })
 })
 

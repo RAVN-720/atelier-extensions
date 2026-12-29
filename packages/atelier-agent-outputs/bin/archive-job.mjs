@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process'
-import { accessSync, appendFileSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, statfsSync, unlinkSync, writeFileSync } from 'node:fs'
+import { accessSync, appendFileSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, statfsSync, unlinkSync, writeFileSync, writeSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
 import { randomUUID } from 'node:crypto'
 import { errorText, lexicalExists, removeEntry, scanProcesses, summaryLine, writeRetentionReport } from './retention-primitives.mjs'
-import { createB2Client, encodeManifest, loadB2Config, scanManifest, uploadArchive } from './b2-archive.mjs'
+import { createB2Client, encodeManifest, loadB2Config, locateZstd, scanManifest, uploadArchive } from './b2-archive.mjs'
 
 const LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/
 /** The name archives of this host go under and are recorded with: `--host-label`, else the machine's hostname. */
@@ -26,17 +26,64 @@ function writePrivate(path, value) {
 }
 const removeFile = path => { try { unlinkSync(path) } catch (error) { if (!missing(error)) throw error } }
 
+/** A Windows run lock older than this belongs to a run that cannot still be going. */
+export const STALE_LOCK_MS = 6 * 3600_000
 /**
  * Exclusive run lock. flock belongs to this process's open file description,
  * so a crash releases it and a stale lock file never blocks a later run.
+ * Windows has no perl flock: there the lock is a file only one process can
+ * create, holding its pid and start time (windowsRunLock).
  */
-export function acquireRunLock(path) {
+export function acquireRunLock(path, { platform = process.platform, exec = execFileSync, kill = process.kill.bind(process), now = Date.now, pid = process.pid } = {}) {
+  if (platform === 'win32') return windowsRunLock(path, { kill, now, pid })
   const fd = openSync(path, constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW, 0o600)
   try {
     if (!fstatSync(fd).isFile()) throw new Error('Run lock must be a regular file')
-    execFileSync('/usr/bin/perl', ['-e', LOCK_PERL], { stdio: ['ignore', 'pipe', 'pipe', fd], timeout: 5000 })
+    exec('/usr/bin/perl', ['-e', LOCK_PERL], { stdio: ['ignore', 'pipe', 'pipe', fd], timeout: 5000 })
   } catch (error) { closeSync(fd); if (error.status === 73) return null; throw error }
   return { release: () => closeSync(fd) }
+}
+/**
+ * A crash leaves the file behind, so a holder whose pid is gone, or which
+ * started more than STALE_LOCK_MS ago, is moved aside to `.stale-<ms>` and the
+ * lock is tried once more. A file without readable contents (a crash between
+ * create and write) counts from its modification time and has no pid.
+ */
+function windowsRunLock(path, { kill, now, pid }) {
+  const read = file => { try { return readFileSync(file, 'utf8') } catch (error) { if (missing(error)) return null; throw error } }
+  // Whether the holder `text` records can no longer be running.
+  const stale = text => {
+    let holder = null, startedAt
+    try { holder = JSON.parse(text) } catch {}
+    try { startedAt = Number.isFinite(holder?.startedAt) ? holder.startedAt : lstatSync(path).mtimeMs } catch { return false }
+    if (now() - startedAt > STALE_LOCK_MS) return true
+    if (!Number.isSafeInteger(holder?.pid) || holder.pid <= 0) return false
+    try { kill(holder.pid, 0); return false } catch (error) { return error?.code === 'ESRCH' }
+  }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let fd
+    try { fd = openSync(path, 'wx', 0o600) } catch (error) {
+      if (error?.code !== 'EEXIST' || attempt) { if (error?.code === 'EEXIST') return null; throw error }
+      const text = read(path)
+      if (text !== null) {
+        if (!stale(text)) return null
+        const aside = `${path}.stale-${now()}`
+        try { renameSync(path, aside) } catch (error) { if (!missing(error)) throw error; continue }
+        // Another run reclaimed it first and now holds a fresh lock under
+        // this name: that run keeps going and this one stops.
+        if (read(aside) !== text) return null
+      }
+      continue
+    }
+    try { writeSync(fd, JSON.stringify({ pid, startedAt: now() })) }
+    catch (error) { closeSync(fd); removeFile(path); throw error }
+    closeSync(fd)
+    // Also unlinked when the process exits without reaching release.
+    const release = () => { process.off('exit', release); removeFile(path) }
+    process.once('exit', release)
+    return { release }
+  }
+  return null
 }
 
 /** Asks the daemon that launched this run for fresh references over IPC. */
@@ -131,7 +178,7 @@ function recordInterruptedDeletions(spec, data, root, previous, deletions) {
 export async function runArchiveJob(spec, options, injected = {}) {
   const result = { status: 'skipped', entries: 0, kept: [], keptReasons: {}, planned: [], deleted: [], partial: [], failed: [], deferred: 0, archive: null }
   const report = { at: new Date().toISOString(), dryRun: !!options?.dryRun, availableBefore: 0, availableAfter: 0, freedBytes: 0, domains: { [spec.domain]: result } }
-  const deps = { now: Date.now, scan: scanProcesses, refreshRefs: () => requestRefs(spec.domain), openRefsSource, requestHomes: () => requestHomes(spec.domain), statfs: statfsSync, removeEntry, uploadArchive, scanManifest, lock: acquireRunLock, loadConfig: loadB2Config, client: null, zstd: spec.caps.zstd, ...injected }
+  const deps = { now: Date.now, scan: scanProcesses, refreshRefs: () => requestRefs(spec.domain), openRefsSource, requestHomes: () => requestHomes(spec.domain), statfs: statfsSync, removeEntry, uploadArchive, scanManifest, lock: acquireRunLock, loadConfig: loadB2Config, client: null, platform: process.platform, zstd: undefined, locateZstd, ...injected }
   const log = line => { try { (injected.log || (line => console.error(`[artifact-retention] ${spec.domain}: ${line}`)))(line) } catch {} }
   let context, data, lock, journal, deletions, reader, uploaded = false, keptCount = 0
   const hostLabel = typeof options?.hostLabel === 'string' && LABEL.test(options.hostLabel) ? options.hostLabel : defaultHostLabel()
@@ -180,8 +227,10 @@ export async function runArchiveJob(spec, options, injected = {}) {
     if (!options.dryRun) {
       mkdirSync(retention, { recursive: true, mode: 0o700 })
       if (!lstatSync(retention).isDirectory()) throw new Error('Report directory is not a directory')
-      lock = deps.lock(join(retention, spec.lockName))
+      lock = deps.lock(join(retention, spec.lockName), { platform: deps.platform })
       if (!lock) { result.reason = 'already-running'; return report }
+      // Found after the references were checked and before any source is touched.
+      deps.zstd ??= deps.locateZstd({ preferred: spec.caps.zstd, platform: deps.platform })
       try { accessSync(deps.zstd, constants.X_OK) } catch { archiveBlocked = 'zstd-missing' }
       if (!archiveBlocked) try { config = deps.loadConfig(); client = deps.client || createB2Client() } catch (error) { archiveBlocked = 'b2-config-invalid'; log(errorText(error)) }
       if (archiveBlocked && !spec.prune) { result.reason = archiveBlocked; return report }
@@ -238,7 +287,7 @@ export async function runArchiveJob(spec, options, injected = {}) {
     writePrivate(journal, { state: 'uploading', prefix, startedAt: report.at, pid: process.pid })
     let completion
     try {
-      completion = await deps.uploadArchive({ root, members, manifest: encodeManifest(manifest), prefix, bucketId: config.bucketId, host: config.host || hostLabel, client, zstd: deps.zstd, now: deps.now,
+      completion = await deps.uploadArchive({ root, members, manifest: encodeManifest(manifest), prefix, bucketId: config.bucketId, host: config.host || hostLabel, client, zstd: deps.zstd, platform: deps.platform, now: deps.now,
         beforeProduce: () => spec.beforeProduce?.({ ...context, members, manifest }),
         onLargeFile: fileId => writePrivate(journal, { state: 'uploading', prefix, fileId, startedAt: report.at, pid: process.pid }) })
     } catch (error) {

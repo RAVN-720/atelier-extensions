@@ -6,8 +6,8 @@ import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { registerFixtureCommand } from '@atelier-test/isolation-fixtures'
 import { tmpdir } from 'node:os'
-import { scanManifest } from '../bin/b2-archive.mjs'
-import { archiveCodexSessions, CODEX_SESSIONS } from '../bin/codex-sessions.mjs'
+import { locateZstd, scanManifest } from '../bin/b2-archive.mjs'
+import { archiveCodexSessions, CODEX_SESSIONS, safeMember } from '../bin/codex-sessions.mjs'
 
 const DAY = 86400_000, NOW = 2_000_000_000_000
 const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -309,6 +309,33 @@ describe('Codex session archive policy', () => {
     expect(domain(await run({}, { scan: async () => { throw new Error('lsof') } })).reason).toBe('process-scan-failed')
     expect(domain(await run({}, { lock: () => null })).reason).toBe('already-running')
     expect(existsSync(path)).toBe(true); expect(deps.uploadArchive).not.toHaveBeenCalled()
+  })
+  it.each(['darwin', 'win32'])('skips with zstd-missing on %s before touching a session when no zstd is found', async platform => {
+    const path = entry(), tree = () => [path, dirname(path)].map(file => [file, lstatSync(file).mtimeMs, lstatSync(file).size])
+    const before = tree(), content = readFileSync(path, 'utf8')
+    // The real lookup, with Homebrew's path and every PATH directory empty.
+    mkdirSync(join(root, 'empty-bin'))
+    const lookup = vi.fn(options => locateZstd({ ...options, preferred: join(root, 'no-homebrew/zstd'), env: { PATH: join(root, 'empty-bin') } }))
+    const report = await run({}, { platform, zstd: undefined, locateZstd: lookup })
+    expect(lookup).toHaveBeenCalledWith(expect.objectContaining({ platform }))
+    expect(domain(report)).toMatchObject({ status: 'skipped', reason: 'zstd-missing', deleted: [], partial: [], failed: [] })
+    expect(report.error).toBeUndefined()
+    expect(deps.scan).not.toHaveBeenCalled(); expect(deps.uploadArchive).not.toHaveBeenCalled()
+    expect(tree()).toEqual(before); expect(readFileSync(path, 'utf8')).toBe(content)
+    expect(existsSync(retention('codex-sessions-run.json'))).toBe(false)
+  })
+  it.each(['/', '\\'])('checks member names separated by %s the same way', separator => {
+    const name = relative(root, entry())
+    const spelled = value => value.split('/').join(separator)
+    expect(safeMember(root, spelled(name), separator)).toBe(true)
+    const [home, sessions, year, month, day, file] = name.split('/')
+    const outside = entry(9, { home: join(root, 'outside') })
+    for (const unsafe of [[home, sessions, year, month, '..', file], [home, sessions, '..', '..', relative(root, dirname(outside)), file], ['..', 'x', year, month, day, file], [home, sessions, year, month, day, '..']])
+      expect(safeMember(root, unsafe.join(separator), separator)).toBe(false)
+    // A day directory replaced with a link is refused in either spelling.
+    const days = join(root, home, sessions, year, month)
+    rmSync(join(days, day), { recursive: true }); symlinkSync(dirname(outside), join(days, day))
+    expect(safeMember(root, spelled(name), separator)).toBe(false)
   })
   it('recovers an interrupted upload and an accepted deletion journal in its own domain', async () => {
     const path = entry(), member = relative(root, path)

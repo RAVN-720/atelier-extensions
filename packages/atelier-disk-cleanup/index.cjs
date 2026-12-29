@@ -339,20 +339,14 @@ function createService(host, installation, platform = process.platform) {
   async function pruneArtifactRoots() {
     try {
       const repo = host.sourceRepository();
-      if (platform === "win32" && !repo) {
+      const repositoryOptional = !repo && !!host.artifactRetentionRepositoryOptional;
+      if (!repositoryOptional && platform === "win32" && !repo) {
         return { freedBytes: 0, deleted: 0, skipped: { "artifact-retention": "data-path-missing" } };
       }
-      if (!repo || !(0, import_node_fs.existsSync)((0, import_node_path.join)(repo, "scripts/artifact-retention.mjs"))) throw new Error("Artifact retention script unavailable");
-      const liveCommit = host.bundleCommit();
-      const { stdout } = await (host.runChild ?? runChild)(process.execPath, [
-        (0, import_node_path.join)(repo, "scripts/artifact-retention.mjs"),
-        "--json",
-        "--data",
-        host.dataPath(),
-        "--repo",
-        repo,
-        ...liveCommit ? ["--live-commit", liveCommit] : []
-      ], {
+      if (!repositoryOptional && (!repo || !(0, import_node_fs.existsSync)((0, import_node_path.join)(repo, "scripts/artifact-retention.mjs")))) throw new Error("Artifact retention script unavailable");
+      const liveCommit = repo ? host.bundleCommit() : null;
+      const args = repo ? [(0, import_node_path.join)(repo, "scripts/artifact-retention.mjs"), "--json", "--data", host.dataPath(), "--repo", repo] : ["scripts/artifact-retention.mjs", "--json", "--data", host.dataPath()];
+      const { stdout } = await (host.runChild ?? runChild)(process.execPath, [...args, ...liveCommit ? ["--live-commit", liveCommit] : []], {
         env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
         timeout: 20 * 6e4,
         maxBuffer: 16 * 1024 ** 2

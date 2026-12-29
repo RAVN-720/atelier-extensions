@@ -6,7 +6,9 @@ import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { registerFixtureCommand } from '@atelier-test/isolation-fixtures'
-import { createB2Client,encodeManifest,loadB2Config,scanManifest,uploadArchive } from '../bin/b2-archive.mjs'
+import { EventEmitter } from 'node:events'
+import { PassThrough } from 'node:stream'
+import { createB2Client,encodeManifest,loadB2Config,locateZstd,scanManifest,uploadArchive } from '../bin/b2-archive.mjs'
 
 const ZSTD = ['/opt/homebrew/bin/zstd', '/usr/local/bin/zstd', '/usr/bin/zstd'].find(path => existsSync(path))
 const KEY = 'fixture-application-key-never-printed'
@@ -181,4 +183,64 @@ it('refuses production after manifest acceptance when the source recheck fails',
   expect(client.startLargeFile).not.toHaveBeenCalled()
   expect(client.finishLargeFile).not.toHaveBeenCalled()
   expect(readFileSync(join(outputs, 'shot.png'), 'utf8')).toBe('png')
+})
+
+/** A child process stand-in whose stdout carries `bytes` and which exits 0. */
+function fakeChild(bytes = '') {
+  const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: vi.fn() })
+  child.stdin.resume()
+  setImmediate(() => { child.stdout.end(bytes); child.stderr.end(); setImmediate(() => child.emit('close', 0)) })
+  return child
+}
+
+it.each([
+  ['win32', calls => {
+    expect(calls[0][0]).toMatch(/System32[\\/]tar\.exe$/)
+    expect(calls[0][1]).toEqual(['--no-xattrs', '--no-acls', '-cf', '-', '-C', 'ROOT', '--null', '-T', '-'])
+    expect(calls[1].slice(0, 2)).toEqual(['C:\\Tools\\zstd.exe', ['-3', '-T2', '-q', '-c']])
+  }],
+  ['darwin', calls => {
+    expect(calls[0].slice(0, 2)).toEqual(['/usr/bin/nice', ['-n', '10', '/usr/bin/tar', '--no-xattrs', '--no-acls', '-cf', '-', '-C', 'ROOT', '--null', '-T', '-']])
+    expect(calls[1].slice(0, 2)).toEqual(['/usr/bin/nice', ['-n', '10', 'C:\\Tools\\zstd.exe', '-3', '-T2', '-q', '-c']])
+  }]
+])('runs the archive producer for %s', async (platform, check) => {
+  const outputs = fixtureTree(), members = ['report', 'shot.png'], client = fakeClient()
+  const spawn = vi.fn((_command, args) => fakeChild(args.includes('-q') ? 'compressed' : 'tar-bytes'))
+  await uploadArchive({ root: outputs, members, manifest: Buffer.from('m'), prefix: 'p', bucketId: 'b', client, spawn, platform, zstd: 'C:\\Tools\\zstd.exe' })
+  const calls = spawn.mock.calls.map(([command, args, options]) => [command, args.map(arg => arg === outputs ? 'ROOT' : arg), options])
+  expect(calls).toHaveLength(2)
+  check(calls)
+  for (const [, , options] of calls) expect(options).toMatchObject({ windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
+  expect(client.objects.get('p/archive.tar.zst')).toEqual(Buffer.from('compressed'))
+})
+
+it('refuses to produce an archive when no zstd was found', async () => {
+  const outputs = fixtureTree(), client = fakeClient(), spawn = vi.fn()
+  await expect(uploadArchive({ root: outputs, members: ['shot.png'], manifest: Buffer.from('m'), prefix: 'p', bucketId: 'b', client, spawn, zstd: null }))
+    .rejects.toThrow('zstd not found')
+  expect(spawn).not.toHaveBeenCalled()
+  expect([...client.objects.keys()]).toEqual(['p/manifest.jsonl'])
+})
+
+it.each([
+  ['darwin', 'zstd', ':'],
+  ['linux', 'zstd', ':'],
+  ['win32', 'zstd.exe', ';']
+])('finds zstd on PATH on %s', (platform, name, delimiter) => {
+  const empty = join(root, 'empty'), tools = join(root, 'tools'), decoy = join(root, 'decoy')
+  for (const dir of [empty, tools, decoy]) mkdirSync(dir)
+  writeFileSync(join(tools, name), '#!/bin/sh\n', { mode: 0o755 })
+  mkdirSync(join(decoy, name))
+  const PATH = ['relative-dir', empty, decoy, tools].join(delimiter)
+  expect(locateZstd({ preferred: join(root, 'missing'), env: { PATH }, platform })).toBe(join(tools, name))
+  expect(locateZstd({ preferred: join(root, 'missing'), env: { Path: PATH }, platform })).toBe(join(tools, name))
+  expect(locateZstd({ preferred: join(root, 'missing'), env: { PATH: [empty, decoy].join(delimiter) }, platform })).toBeNull()
+  expect(locateZstd({ preferred: join(root, 'missing'), env: {}, platform })).toBeNull()
+})
+
+it('prefers the configured zstd over PATH', () => {
+  const preferred = join(root, 'preferred-zstd'), tools = join(root, 'tools')
+  mkdirSync(tools)
+  for (const path of [preferred, join(tools, 'zstd')]) writeFileSync(path, '#!/bin/sh\n', { mode: 0o755 })
+  expect(locateZstd({ preferred, env: { PATH: tools }, platform: 'darwin' })).toBe(preferred)
 })

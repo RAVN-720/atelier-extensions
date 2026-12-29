@@ -19,6 +19,8 @@ export interface DiskCleanupHost {
   /** Free-space line (the disk warning) still crossed after retention that opens a cleanup task; absent means 90% usage. */
   taskFreeBytes?(totalBytes: number): number
   sourceRepository(): string | null
+  /** Host agents have no source checkout: run the retention child without `--repo` instead of skipping. */
+  artifactRetentionRepositoryOptional?: boolean
   bundleCommit(): string | null
   readTask(id: string): { id: string; status: string; workflowId: string | null; notes: string | null } | undefined
   createTask(input: { title: string; notes: string }): string

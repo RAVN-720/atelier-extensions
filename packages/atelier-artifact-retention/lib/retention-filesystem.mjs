@@ -42,11 +42,11 @@ export async function scanProcesses(execute = run) {
 
 /** lstat on every child: symlinks are unlinked, never traversed. Partial bytes
  * count only successful unlinks, so a failed attempt can safely be retried. */
-export function removeEntry(path, unlink = unlinkSync, deferred = []) {
+export function removeEntry(path, unlink = unlinkSync, deferred = [], lstat = lstatSync) {
   let bytes = 0
   function walk(current) {
     let stat
-    try { stat = lstatSync(current) } catch (error) { if (missing(error)) return; throw error }
+    try { stat = lstat(current) } catch (error) { if (missing(error)) return; throw error }
     if (stat.isDirectory() && !stat.isSymbolicLink()) {
       // Keep ignore proof and tool identity until payload deletion completes,
       // so interruption does not hide remaining content from the next prune.
@@ -55,7 +55,8 @@ export function removeEntry(path, unlink = unlinkSync, deferred = []) {
       for (const marker of markers) if (children.includes(marker)) walk(join(current, marker))
       try { rmdirSync(current) } catch (error) { if (!missing(error)) throw error }
     } else {
-      try { unlink(current); bytes += stat.blocks * 512 } catch (error) { if (!missing(error)) throw error }
+      // Some platforms report no block count; the apparent size is the remaining estimate.
+      try { unlink(current); bytes += Number.isFinite(stat.blocks) ? stat.blocks * 512 : stat.size } catch (error) { if (!missing(error)) throw error }
     }
   }
   try { walk(path); return { bytes } } catch (error) { return { bytes, error: errorText(error) } }

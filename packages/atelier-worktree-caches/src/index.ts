@@ -64,6 +64,7 @@ interface ChildDomain {
   failedCount?: number
   pressure?: WorktreePressureSummary
   worktrees?: Array<{ owner: string; removal?: string; retire?: string; taskIds: string[] }>
+  worktreesCount?: number
   retire?: Record<string, unknown>
   cacheOnly?: boolean
   matchedCasePairs?: number
@@ -323,8 +324,6 @@ export function createWorktreeCacheService(host: WorktreeCacheHost, script: stri
       availableBefore: 0, availableAfter: 0, dryRun: !!options.dryRun, reportPath: null,
       planned: 0, removedWorktrees: 0, plannedWorktrees: 0
     })
-    // The child relies on POSIX process and open-file checks to prove a tree is idle.
-    if (platform === 'win32') return skipped('unsupported-platform')
     let requestFile: string | undefined
     try {
       if (!existsSync(script)) throw new Error('Worktree cache script unavailable')
@@ -355,7 +354,7 @@ export function createWorktreeCacheService(host: WorktreeCacheHost, script: stri
         ...(Number.isSafeInteger(options.targetFreeBytes) && options.targetFreeBytes! > 0 ? ['--target-free-bytes', String(options.targetFreeBytes)] : []),
         ...(options.dryRun ? ['--dry-run'] : []), ...(early && manifest ? ['--pressure-check'] : []),
         ...(completion && manifest ? ['--completion-refresh-v2'] : [])], {
-        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, timeout: WORKTREE_CHILD_TIMEOUT_MS, maxBuffer: 64 * 1024 ** 2
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, timeout: WORKTREE_CHILD_TIMEOUT_MS, maxBuffer: 64 * 1024 ** 2, platform
       })
       const finish = early && manifest ? relay(pending.child, manifest, started, snapshot, () => cancelRead?.(), completion) : () => true
       manifest = null
@@ -392,7 +391,13 @@ export function createWorktreeCacheService(host: WorktreeCacheHost, script: stri
       const blockedIds = new Set<string>()
       let blockedWorktrees = 0
       if (domain.worktrees !== undefined && !Array.isArray(domain.worktrees)) throw new Error('Invalid worktree list')
-      for (const row of domain.worktrees ?? []) {
+      // On Windows the child only discovers: every checkout it found stays, unproven idle.
+      const unported = platform === 'win32' && domain.status === 'skipped' && domain.reason === 'unsupported-platform'
+      if (unported) {
+        const listed = domain.worktrees?.length ?? 0
+        blockedWorktrees = count(domain.worktreesCount, listed) ? domain.worktreesCount! : listed
+      }
+      else for (const row of domain.worktrees ?? []) {
         if (!policy.blocked(row.owner === 'finished', removalReasons.includes(row.removal ?? ''), retireReasons.includes(row.retire ?? ''))) continue
         blockedWorktrees++
         if (options.source === 'completed' && blockedIds.size < taskLimit) {
@@ -401,6 +406,7 @@ export function createWorktreeCacheService(host: WorktreeCacheHost, script: stri
       }
       const summary: WorktreeCacheSummary = {
         ...(options.source === 'completed' && { blockedWorktrees, blockedTaskIds: [...blockedIds] }),
+        ...(unported && { blockedWorktrees }),
         freedBytes: report.freedBytes, deleted,
         skipped: domain.status === 'skipped' ? { 'worktree-caches': domain.reason ?? 'unknown' } : {},
         ...((report.stopped || domain.status !== 'skipped' && incomplete) && { failures: { 'worktree-caches': report.stopped ? 'stopped' : 'scan-incomplete' } }),

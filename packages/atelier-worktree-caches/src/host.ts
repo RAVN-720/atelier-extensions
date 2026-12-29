@@ -42,7 +42,8 @@ export interface WorktreeOwnersManifest extends WorktreeOwnersRefs {
   runsStatus?: 'ok' | 'invalid' | 'absent' | 'disabled'
   home: string
   dataDir: string
-  stableCheckout: string
+  /** Null on a host agent, which runs from an installed bundle without a checkout. */
+  stableCheckout: string | null
   /** Directories from the host profile whose worktrees the job never touches. */
   extraExcludedRoots?: string[]
 }

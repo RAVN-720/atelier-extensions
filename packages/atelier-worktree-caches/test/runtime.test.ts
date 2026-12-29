@@ -30,6 +30,7 @@ import { retentionDir, writePrivateJson } from '@atelier-main/retention-storage'
 import { startDailyRetentionSchedule, RETENTION_STARTUP_DELAY_MS, RETENTION_CHECK_MS,
   type DailyRetentionJob } from '@atelier-main/retention-schedule'
 import { buildWorktreeOwnersManifest as buildSnapshot } from '../bin/worktree-owners.mjs'
+import { pruneWorktreeCaches } from '../bin/worktree-caches.mjs'
 import { createWorktreeCacheService,
   WORKTREE_CHILD_TIMEOUT_MS } from '../src/index'
 
@@ -126,20 +127,68 @@ it('aggregates co-ownership conservatively and rejects invalid timestamps as act
   task('invalid', 'done', { worktreePath: '~/invalid' }, null, Number.NaN)
   expect(buildWorktreeOwnersManifest().owned.every(x => x.state === 'active')).toBe(true)
 })
-it.each(['daily', 'disk-check', 'completed', 'host'] as const)('skips %s before checking owners or launching a child on Windows', async source => {
-  const worktreeOwners = vi.fn(async () => null)
-  const write = vi.fn(writePrivateJson)
-  const windows = createWorktreeCacheService({ ...dependencies, worktreeOwners, writePrivateJson: write }, host.script, undefined, 'win32')
-  const requests = [false, false, true].map(dryRun => windows.run({ source, dryRun }))
-  expect(await Promise.all(requests)).toEqual([false, false, true].map(dryRun => ({
-    freedBytes: 0, deleted: 0, skipped: { 'worktree-caches': 'unsupported-platform' },
-    availableBefore: 0, availableAfter: 0, dryRun, reportPath: null,
-    planned: 0, removedWorktrees: 0, plannedWorktrees: 0
-  })))
-  expect(worktreeOwners).not.toHaveBeenCalled()
-  expect(host.execFile).not.toHaveBeenCalled()
-  expect(write).not.toHaveBeenCalled()
-  expect(existsSync(marker())).toBe(false)
+const tree = (path: string): string[] => readdirSync(path, { recursive: true, encoding: 'utf8' }).map(name => join(path, name)).sort()
+// A Windows host agent has no checkout of its own, and the coordinator's
+// repositories are paths on another machine. Run the real child in process.
+function windowsCheckouts(count: number, platform = 'win32') {
+  const project = join(host.home, 'atelier-work', 'harbor-notes'), names: string[] = []
+  mkdirSync(join(project, '.git/worktrees'), { recursive: true })
+  for (let i = 0; i < count; i++) {
+    const name = `lantern-${i}`, path = join(host.home, 'atelier-worktrees', name), admin = join(project, '.git/worktrees', name)
+    mkdirSync(join(admin, 'logs'), { recursive: true }); mkdirSync(join(path, 'node_modules/lib'), { recursive: true })
+    for (const file of ['HEAD', 'index', 'logs/HEAD']) writeFileSync(join(admin, file), 'fixture')
+    writeFileSync(join(admin, 'commondir'), '../..\n'); writeFileSync(join(admin, 'gitdir'), join(path, '.git') + '\n')
+    writeFileSync(join(path, '.git'), `gitdir: ${admin}\n`); writeFileSync(join(path, 'node_modules/lib/a.js'), 'cache')
+    names.push(path)
+  }
+  const head = 'HEAD aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\0detached\0'
+  const git = vi.fn(async (args: string[]) => {
+    if (args[0] !== 'worktree') throw new Error('Unexpected fixture git command')
+    return [project, ...names].map(path => `worktree ${path}\0${head}\0`).join('')
+  })
+  const probes = { scan: vi.fn(async () => ({ commands: [], openPaths: [] })), sightings: vi.fn(async () => []), du: vi.fn(), git }
+  host.execFile.mockImplementation((_command, args: string[], _options, callback) => {
+    const value = (name: string) => args[args.indexOf(name) + 1]
+    pruneWorktreeCaches({ data: value('--data'), ownersFile: value('--owners-file'), source: value('--source'),
+      dryRun: args.includes('--dry-run'), completionRefreshV2: args.includes('--completion-refresh-v2') },
+    { ...probes, platform, log: () => {} }).then(report => callback(null, JSON.stringify(report) + '\n'), callback)
+  })
+  const worktreeOwners = vi.fn(async () => ({ version: 1 as const, generatedAt: Date.now(),
+    repositories: [project, '/Users/fictional-owner/atelier'], owned: [] }))
+  return { names, probes, worktreeOwners }
+}
+it.each([
+  ['daily', 0], ['host', 0], ['completed', 0], ['daily', 2], ['host', 2], ['completed', 2]
+] as const)('discovers without changing anything on Windows: %s with %i candidates', async (source, count) => {
+  host.repo = null
+  const { names, probes, worktreeOwners } = windowsCheckouts(count)
+  const windows = createWorktreeCacheService({ ...dependencies, worktreeOwners }, host.script, undefined, 'win32')
+  mkdirSync(host.data, { recursive: true })
+  const before = tree(host.home)
+  const result = await windows.run({ source })
+  expect(worktreeOwners).toHaveBeenCalled()
+  expect(host.execFile).toHaveBeenCalledOnce()
+  expect(result).toMatchObject({ freedBytes: 0, deleted: 0, planned: 0, removedWorktrees: 0, plannedWorktrees: 0,
+    skipped: { 'worktree-caches': count ? 'unsupported-platform' : 'absent' } })
+  expect(result).not.toHaveProperty('failures')
+  if (count) expect(result!.blockedWorktrees).toBe(count)
+  else if (source !== 'completed') expect(result).not.toHaveProperty('blockedWorktrees')
+  // Only the cleanup lock and the run report are new; every checkout file stays.
+  expect(tree(host.home).filter(path => !path.startsWith(host.data))).toEqual(before.filter(path => !path.startsWith(host.data)))
+  for (const path of names) expect(existsSync(join(path, 'node_modules/lib/a.js'))).toBe(true)
+  expect(probes.scan).not.toHaveBeenCalled()
+  expect(probes.sightings).not.toHaveBeenCalled()
+  expect(probes.du).not.toHaveBeenCalled()
+})
+it('runs the unchanged process-scan path on macOS when the host has no stable checkout', async () => {
+  host.repo = null
+  const { names, probes, worktreeOwners } = windowsCheckouts(2, 'darwin')
+  const mac = createWorktreeCacheService({ ...dependencies, worktreeOwners }, host.script, undefined, 'darwin')
+  const result = await mac.run({ source: 'host' })
+  expect(result).toMatchObject({ freedBytes: 0, deleted: 0, skipped: {} })
+  expect(result).not.toHaveProperty('blockedWorktrees')
+  expect(probes.scan).toHaveBeenCalled()
+  for (const path of names) expect(existsSync(join(path, 'node_modules/lib/a.js'))).toBe(true)
 })
 it.each(['legacy', 'coordinator', 'coordinator retry'])('writes private %s ownership and launches an asynchronous bounded child with argument arrays', async mode => {
   const snapshot = { ...buildWorktreeOwnersManifest(), runsStatus: 'ok' as const, runs: {

@@ -68,14 +68,16 @@ function reportStream(maxBuffer) {
   };
 }
 function runChild(command, args, options) {
-  const child = (0, import_node_child_process.spawn)(command, args, { env: options.env, detached: true, stdio: ["pipe", "pipe", "ignore"] });
+  const windows = (options.platform ?? process.platform) === "win32";
+  const child = (0, import_node_child_process.spawn)(command, args, { env: options.env, detached: !windows, windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
   const stream = reportStream(options.maxBuffer);
   let terminated = false;
   let grace;
   function signal(name) {
     if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
     try {
-      process.kill(-child.pid, name);
+      if (windows) child.kill(name);
+      else process.kill(-child.pid, name);
     } catch {
     }
   }
@@ -188,10 +190,10 @@ function validEvidence(owner) {
   return EVIDENCE.every((key) => owner[key] === void 0 || owner.state === "active" && Array.isArray(owner[key]) && owner[key].length > 0 && owner[key].every((id) => typeof id === "string" && owner.taskIds.includes(id)));
 }
 function foldOwners(owners, { home, source, dataDir, excludedRoots, maxIdleWorktrees, generatedAt }) {
-  const stableCheckout = normalized(source, home);
-  if (!stableCheckout) throw new Error("Stable checkout unavailable");
+  const stableCheckout = source === null ? null : normalized(source, home);
+  if (source !== null && !stableCheckout) throw new Error("Stable checkout unavailable");
   if (!(0, import_node_path.isAbsolute)(home)) throw new Error("Absolute ownership paths required");
-  const repositories = [...new Set([...owners.repositories.map((path) => normalized(path, home)), stableCheckout].filter((path) => path !== null))].sort();
+  const repositories = [...new Set([...owners.repositories.map((path) => normalized(path, home)), ...stableCheckout ? [stableCheckout] : []].filter((path) => path !== null))].sort();
   const owned = /* @__PURE__ */ new Map();
   for (const owner of owners.owned) {
     const path = normalized(owner.path, home);
@@ -495,7 +497,6 @@ function createWorktreeCacheService(host, script, profile = () => ({}), platform
       removedWorktrees: 0,
       plannedWorktrees: 0
     });
-    if (platform === "win32") return skipped("unsupported-platform");
     let requestFile;
     try {
       if (!(0, import_node_fs.existsSync)(script)) throw new Error("Worktree cache script unavailable");
@@ -545,7 +546,8 @@ function createWorktreeCacheService(host, script, profile = () => ({}), platform
       ], {
         env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
         timeout: WORKTREE_CHILD_TIMEOUT_MS,
-        maxBuffer: 64 * 1024 ** 2
+        maxBuffer: 64 * 1024 ** 2,
+        platform
       });
       const finish = early && manifest ? relay(pending.child, manifest, started, snapshot, () => cancelRead?.(), completion) : () => true;
       manifest = null;
@@ -584,7 +586,11 @@ function createWorktreeCacheService(host, script, profile = () => ({}), platform
       const blockedIds = /* @__PURE__ */ new Set();
       let blockedWorktrees = 0;
       if (domain.worktrees !== void 0 && !Array.isArray(domain.worktrees)) throw new Error("Invalid worktree list");
-      for (const row of domain.worktrees ?? []) {
+      const unported = platform === "win32" && domain.status === "skipped" && domain.reason === "unsupported-platform";
+      if (unported) {
+        const listed = domain.worktrees?.length ?? 0;
+        blockedWorktrees = count(domain.worktreesCount, listed) ? domain.worktreesCount : listed;
+      } else for (const row of domain.worktrees ?? []) {
         if (!policy.blocked(row.owner === "finished", removalReasons.includes(row.removal ?? ""), retireReasons.includes(row.retire ?? ""))) continue;
         blockedWorktrees++;
         if (options.source === "completed" && blockedIds.size < taskLimit) {
@@ -596,6 +602,7 @@ function createWorktreeCacheService(host, script, profile = () => ({}), platform
       }
       const summary = {
         ...options.source === "completed" && { blockedWorktrees, blockedTaskIds: [...blockedIds] },
+        ...unported && { blockedWorktrees },
         freedBytes: report.freedBytes,
         deleted,
         skipped: domain.status === "skipped" ? { "worktree-caches": domain.reason ?? "unknown" } : {},

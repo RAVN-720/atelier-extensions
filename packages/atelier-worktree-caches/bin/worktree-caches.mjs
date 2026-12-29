@@ -220,7 +220,7 @@ export function classifyWorktree({ owners, activityAt, now, dormant = false }) {
   return { qualifies: idleMs >= threshold, reason: idleMs >= threshold ? 'idle' : 'recent-activity', idleMs }
 }
 function validateManifest(value, now) {
-  if (!value || value.version !== 1 || !Number.isFinite(value.generatedAt) || value.generatedAt < 0 || ![value.home, value.dataDir, value.stableCheckout].every(absolute) || !Array.isArray(value.repositories) || !value.repositories.every(absolute) || !Array.isArray(value.owned) || !value.owned.every(owner => owner && absolute(owner.path) && ['active', 'finished'].includes(owner.state) && (owner.finishedAt === null || (Number.isFinite(owner.finishedAt) && owner.finishedAt >= 0 && owner.finishedAt <= value.generatedAt)) && (owner.state !== 'finished' || Number.isFinite(owner.finishedAt)) && Array.isArray(owner.taskIds) && owner.taskIds.length && owner.taskIds.every(id => typeof id === 'string' && id.trim()) && validEvidence(owner))
+  if (!value || value.version !== 1 || !Number.isFinite(value.generatedAt) || value.generatedAt < 0 || ![value.home, value.dataDir].every(absolute) || (value.stableCheckout !== null && !absolute(value.stableCheckout)) || !Array.isArray(value.repositories) || !value.repositories.every(absolute) || !Array.isArray(value.owned) || !value.owned.every(owner => owner && absolute(owner.path) && ['active', 'finished'].includes(owner.state) && (owner.finishedAt === null || (Number.isFinite(owner.finishedAt) && owner.finishedAt >= 0 && owner.finishedAt <= value.generatedAt)) && (owner.state !== 'finished' || Number.isFinite(owner.finishedAt)) && Array.isArray(owner.taskIds) && owner.taskIds.length && owner.taskIds.every(id => typeof id === 'string' && id.trim()) && validEvidence(owner))
     || (value.extraExcludedRoots !== undefined && (!Array.isArray(value.extraExcludedRoots) || !value.extraExcludedRoots.every(absolute)))
     || (value.maxIdleWorktrees !== undefined && !(Number.isSafeInteger(value.maxIdleWorktrees) && value.maxIdleWorktrees >= 0 && value.maxIdleWorktrees <= 1000))) return 'owners-invalid'
   if (now - value.generatedAt >= WORKTREE_CACHES.manifestMaxAgeMs || value.generatedAt > now) return 'owners-stale'
@@ -1255,7 +1255,8 @@ function excludedPaths(manifest) {
       if (name) personal.add(join(manifest.home, name))
     }
   }
-  return [...personal, join(manifest.home, 'atelier'), manifest.stableCheckout, manifest.dataDir, join(manifest.home, 'Documents/Codex'),
+  // A host agent has no stable checkout of its own to protect.
+  return [...personal, join(manifest.home, 'atelier'), ...(manifest.stableCheckout ? [manifest.stableCheckout] : []), manifest.dataDir, join(manifest.home, 'Documents/Codex'),
     join(manifest.home, 'Library'), ...(manifest.extraExcludedRoots ?? [])].flatMap(path => [resolve(path), canonical(path)])
 }
 
@@ -3448,7 +3449,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
     increment(scanCounts.blockers, code)
   }
   const report = { scan: scanCounts, incomplete: false, at: new Date().toISOString(), dryRun: !!options?.dryRun, availableBefore: 0, availableAfter: 0, freedBytes: 0, domains: { 'worktree-caches': result, 'worktree-removal': removal } }
-  const deps = { adminBirth: path => lstatSync(path, { bigint: true }).birthtimeMs, now: Date.now, scan: scanProcesses, git, statfs: statfsSync, removeEntry, inspectTarget,
+  const deps = { platform: process.platform, adminBirth: path => lstatSync(path, { bigint: true }).birthtimeMs, now: Date.now, scan: scanProcesses, git, statfs: statfsSync, removeEntry, inspectTarget,
     // An injected process scan means a simulated host: no real sightings.
     sightings: injected.scan ? async () => [] : roots => taskSightings(roots, promisify(execFile)),
     // A simulated host measures with the JavaScript walk instead of du.
@@ -3524,14 +3525,26 @@ export async function pruneWorktreeCaches(options, injected = {}) {
     const verifyIdle = pressureEnabled && (!report.totalBytes || startSample.high)
     report.availableAfter = report.availableBefore
     if (report.availableBefore === null) markIncomplete('volume')
-    // Processes inside a checkout without a marker name its owner task.
-    try {
+    // Processes inside a checkout without a marker name its owner task. Windows has no lsof or ps.
+    if (deps.platform === 'win32') deps.sightingsList = []
+    else try {
       const roots = [...['atelier-work', 'worktrees', 'atelier-worktrees'].map(name => join(manifest.home, name)),
         ...manifest.repositories.flatMap(repo => [repo, repo + '-worktrees'])]
       deps.sightingsList = await deps.sightings(roots)
     } catch { deps.sightingsList = [] }
     try { inventory = await discover(manifest, deps, hostRestricted) }
     catch { return skip('inspection-failed', 'discovery') }
+    if (deps.platform === 'win32') {
+      // Proving a checkout idle needs the lsof and ps scans, which are not
+      // ported to Windows. Report what discovery found and change nothing.
+      const found = inventory.candidates.filter(entry => entry.exclusion !== 'main-checkout')
+      scanCounts.exclusions = inventory.exclusions
+      result.discoveryErrors = inventory.discoveryErrors.slice(0, WORKTREE_CACHES.maxReportedPaths)
+      for (let i = 0; i < inventory.discoveryErrors.length; i++) markIncomplete('discovery')
+      for (const entry of found) result.worktrees.push({ path: entry.path, owner: 'unowned', decision: 'kept', reason: 'unsupported-platform',
+        taskIds: [...new Set((entry.owners ?? []).flatMap(owner => owner.taskIds))] })
+      return skip(found.length || inventory.discoveryErrors.length ? 'unsupported-platform' : 'absent')
+    }
     // Before planning any completion actions compare two
     // coordinator snapshots, including inferred owners and sibling membership.
     let prior

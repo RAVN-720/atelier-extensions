@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, readdirSync, realpathSync, rmdirSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { scanManifest } from './b2-archive.mjs'
+import { HOMEBREW_ZSTD, scanManifest, slashed } from './b2-archive.mjs'
 import { runArchiveJob } from './archive-job.mjs'
 import { inUse, summaryLine } from './retention-primitives.mjs'
 
 export const CODEX_SESSIONS = Object.freeze({ minAgeMs: 30 * 86400_000, refsMaxAgeMs: 10 * 60_000, refsRequestTimeoutMs: 60_000,
   maxEntries: 20_000, maxBatchBytes: 8 * 1024 ** 3, maxWalkEntries: 400_000, maxReported: 2000, chunkSize: 500,
-  prefixName: 'atelier-codex-sessions', headerMaxBytes: 1 << 20, zstd: '/opt/homebrew/bin/zstd' })
+  prefixName: 'atelier-codex-sessions', headerMaxBytes: 1 << 20, zstd: HOMEBREW_ZSTD })
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const ROLLOUT = /^rollout-[0-9T:-]+-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/
 const KINDS = ['chat', 'task', 'subagent']
@@ -26,8 +26,9 @@ export function validateSessionRefs(value, data, now) {
 
 // Every ancestor is inspected, including the home and sessions root. Checking
 // only the leaf with O_NOFOLLOW would still traverse a replaced day directory.
+// Names are compared as `/` paths: on Windows relative() and member names use `\`.
 function safeDirectory(root, directory) {
-  const parts = relative(root, directory).split('/')
+  const parts = slashed(relative(root, directory)).split('/')
   if (parts.some(part => !part || part === '.' || part === '..')) return false
   let path = root
   try {
@@ -39,8 +40,9 @@ function safeDirectory(root, directory) {
   } catch { return false }
 }
 
-function safeMember(root, name) {
-  const parts = name.split('/')
+/** Whether `name` is `<home>/sessions/YYYY/MM/DD/<file>` of real directories and a regular file. */
+export function safeMember(root, name, separator = sep) {
+  const parts = slashed(name, separator).split('/')
   if (parts.length !== 6 || parts.some(part => !part || part === '.' || part === '..')) return false
   let path = root
   try {
@@ -137,7 +139,7 @@ function collect({ root, prepared, refs, result, started, keep, scan, entryPaths
         if (!stat.isFile() || stat.isSymbolicLink()) { keep(name, 'not-regular'); continue }
         home.filesBefore++
         home.bytesBefore += stat.blocks * 512; home.bytesAfter += stat.blocks * 512
-        if (!/^\d{4}\/\d{2}\/\d{2}$/.test(relative(sessions, directory))) { keep(name, 'unexpected-path'); continue }
+        if (!/^\d{4}\/\d{2}\/\d{2}$/.test(slashed(relative(sessions, directory)))) { keep(name, 'unexpected-path'); continue }
         const match = ROLLOUT.exec(child.name)
         if (!match) { keep(name, 'unexpected-name'); continue }
         if (stat.mtimeMs > started - CODEX_SESSIONS.minAgeMs) { keep(name, 'recent'); continue }
@@ -187,7 +189,7 @@ const sessionsSpec = {
     if (!safeMember(root, name)) return 'changed-after-manifest'
     const current = scanManifest(root, [name]).map(entry => JSON.stringify(entry))
     if (current.length !== expected.length || current.some((line, i) => line !== expected[i])) return 'changed-after-manifest'
-    const home = prepared.homes.find(home => basename(home.home) === name.split('/')[0])
+    const home = prepared.homes.find(home => basename(home.home) === slashed(name).split('/')[0])
     if (!home || !refs.homes.some(ref => resolve(ref.home) === home.home)) return 'refs-refresh-failed'
     if (lstatSync(join(root, name)).mtimeMs > started - CODEX_SESSIONS.minAgeMs) return 'recent'
     const family = familyOf(join(root, name), ROLLOUT.exec(basename(name))[1])
@@ -203,7 +205,7 @@ const sessionsSpec = {
     for (const dir of [...dirs].sort((a, b) => b.length - a.length)) {
       // Recheck each ancestor; rmdir must never traverse a replaced date root.
       let path = root, safe = true
-      for (const part of dir.split('/')) {
+      for (const part of slashed(dir).split('/')) {
         path = join(path, part)
         try { if (!lstatSync(path).isDirectory()) { safe = false; break } } catch { safe = false; break }
       }

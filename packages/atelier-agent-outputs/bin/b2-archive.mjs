@@ -1,8 +1,8 @@
 import { spawn as nodeSpawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { accessSync, constants, lstatSync, readFileSync, readdirSync, readlinkSync } from 'node:fs'
+import { accessSync, constants, lstatSync, readFileSync, readdirSync, readlinkSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join, sep } from 'node:path'
 
 // Upload-only B2 archiving (~/.config/b2/README.md): objects are written and
 // their acceptance metadata checked; object bodies are never downloaded.
@@ -12,6 +12,22 @@ const AUTHORIZE_URL = 'https://api.backblazeb2.com/b2api/v2/b2_authorize_account
 const RETRYABLE = new Set([408, 429, 500, 502, 503, 504])
 const sha1 = bytes => createHash('sha1').update(bytes).digest('hex')
 const pause = ms => new Promise(done => setTimeout(done, ms))
+
+/** `path` with this platform's separators written as `/`, so a `..` part is caught however it is spelled. */
+export const slashed = (path, separator = sep) => separator === '/' ? path : path.split(separator).join('/')
+export const HOMEBREW_ZSTD = '/opt/homebrew/bin/zstd'
+/**
+ * Homebrew's zstd, else the first zstd (zstd.exe on Windows) in an absolute
+ * PATH directory. Null when there is none: the caller reports zstd-missing.
+ */
+export function locateZstd({ preferred = HOMEBREW_ZSTD, env = process.env, platform = process.platform } = {}) {
+  const windows = platform === 'win32', name = windows ? 'zstd.exe' : 'zstd'
+  const dirs = String(env.PATH ?? env.Path ?? '').split(windows ? ';' : ':').filter(dir => dir && isAbsolute(dir))
+  for (const path of [preferred, ...dirs.map(dir => join(dir, name))]) {
+    try { accessSync(path, constants.X_OK); if (statSync(path).isFile()) return path } catch {}
+  }
+  return null
+}
 
 function privateJson(path) {
   const stat = lstatSync(path)
@@ -126,10 +142,14 @@ export function assertReadable(root, entries) {
   for (const entry of entries) if (entry.type === 'file' || entry.type === 'dir') accessSync(join(root, entry.path), entry.type === 'dir' ? constants.R_OK | constants.X_OK : constants.R_OK)
 }
 
-function producer(root, members, spawn, zstd) {
-  const env = { ...process.env, COPYFILE_DISABLE: '1' }, errors = []
-  const tar = spawn('/usr/bin/nice', ['-n', '10', '/usr/bin/tar', '--no-xattrs', '--no-acls', '-cf', '-', '-C', root, '--null', '-T', '-'], { env, stdio: ['pipe', 'pipe', 'pipe'] })
-  const compress = spawn('/usr/bin/nice', ['-n', '10', zstd, '-3', '-T2', '-q', '-c'], { env, stdio: ['pipe', 'pipe', 'pipe'] })
+function producer(root, members, spawn, zstd, platform) {
+  const env = { ...process.env, COPYFILE_DISABLE: '1' }, errors = [], options = { env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }
+  const tarArgs = ['--no-xattrs', '--no-acls', '-cf', '-', '-C', root, '--null', '-T', '-'], zstdArgs = ['-3', '-T2', '-q', '-c']
+  // Windows has no nice or /usr/bin/tar. Its own bsdtar takes the same
+  // arguments; a PATH lookup could find a Git tar that reads C: as a host.
+  const windows = platform === 'win32'
+  const tar = windows ? spawn(join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe'), tarArgs, options) : spawn('/usr/bin/nice', ['-n', '10', '/usr/bin/tar', ...tarArgs], options)
+  const compress = windows ? spawn(zstd, zstdArgs, options) : spawn('/usr/bin/nice', ['-n', '10', zstd, ...zstdArgs], options)
   const exited = child => new Promise(done => { child.once('error', () => done(-1)); child.once('close', code => done(code)) })
   const codes = Promise.all([exited(tar), exited(compress)])
   for (const child of [tar, compress]) child.stderr.on('data', chunk => { if (errors.join('').length < B2_ARCHIVE.stderrBytes) errors.push(String(chunk)) })
@@ -146,7 +166,7 @@ function producer(root, members, spawn, zstd) {
  * unfinished large file. `onLargeFile` receives the file id as soon as one
  * exists so an interrupted run can cancel it later.
  */
-export async function uploadArchive({ root, members, manifest, prefix, bucketId, client, spawn = nodeSpawn, zstd = '/opt/homebrew/bin/zstd', partBytes = B2_ARCHIVE.partBytes, host = 'host', onLargeFile = () => {}, beforeProduce = () => {}, now = Date.now }) {
+export async function uploadArchive({ root, members, manifest, prefix, bucketId, client, spawn = nodeSpawn, platform = process.platform, zstd = locateZstd({ platform }), partBytes = B2_ARCHIVE.partBytes, host = 'host', onLargeFile = () => {}, beforeProduce = () => {}, now = Date.now }) {
   if (!members.length) throw new Error('Nothing to archive')
   const manifestSha256 = createHash('sha256').update(manifest).digest('hex')
   const objectName = `${prefix}/archive.tar.zst`, info = { source_host: host, manifest_sha256: manifestSha256 }
@@ -154,7 +174,8 @@ export async function uploadArchive({ root, members, manifest, prefix, bucketId,
   // A source may revalidate paths after the network wait, before tar resolves
   // them. Keep this hook synchronous: no await separates it from production.
   beforeProduce()
-  const output = producer(root, members, spawn, zstd), digest = createHash('sha256'), hashes = []
+  if (!zstd) throw new Error('zstd not found')
+  const output = producer(root, members, spawn, zstd, platform), digest = createHash('sha256'), hashes = []
   let large = null, pending = [], pendingBytes = 0, first = null, total = 0
   const flush = async bytes => {
     if (!large) {

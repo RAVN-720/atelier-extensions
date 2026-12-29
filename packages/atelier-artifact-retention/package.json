@@ -3,7 +3,7 @@
   "displayName": "Build Artifact Retention",
   "displayNames": {"zh-TW": "建置檔保留", "en": "Build Artifact Retention"},
   "tags": ["releases", "storage"],
-  "version": "1.1.1",
+  "version": "1.2.0",
   "private": true,
   "description": "Optional retention of Atelier daemon releases and TestFlight build artifacts.",
   "main": "./index.cjs",

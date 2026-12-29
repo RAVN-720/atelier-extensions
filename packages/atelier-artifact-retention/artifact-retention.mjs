@@ -319,9 +319,10 @@ export async function pruneArtifacts(options, injected = {}) {
   const report = { at: new Date().toISOString(), dryRun: !!options?.dryRun, availableBefore: 0, availableAfter: 0, freedBytes: 0, domains: {}, backupLinksRemoved: 0, backupLinkNames: [], adminDirsRemoved: 0 }
   let data, repo, owner
   const log = line => { try { (injected.log || (line => console.error(`[artifact-retention] ${line}`)))(line) } catch {} }
-  const deps = { now: Date.now, scan: scanProcesses, selfPaths: () => ({ commands: [process.argv.join(' ')], openPaths: [process.cwd()] }), health: readHealth, statfs: statfsSync, ...injected }
+  const deps = { now: Date.now, scan: scanProcesses, selfPaths: () => ({ commands: [process.argv.join(' ')], openPaths: [process.cwd()] }), health: readHealth, statfs: statfsSync, platform: process.platform, ...injected }
   try {
-    data = realpathSync(options.data); repo = realpathSync(options.repo)
+    // A host agent has no source checkout. Without one, nothing that needs the repository can be proven safe.
+    data = realpathSync(options.data); repo = options.repo ? realpathSync(options.repo) : null
     const now = deps.now(); report.at = new Date(now).toISOString()
     if (lexicalExists(join(data, 'artifact-retention/disabled'))) { report.disabled = true; return report }
     const available = () => { const stat = deps.statfs(data); return Number(stat.bavail) * Number(stat.bsize) }
@@ -339,6 +340,15 @@ export async function pruneArtifacts(options, injected = {}) {
         result.ignored = listings[domain].ignored
       } catch (error) { result.reason = missing(error) ? 'absent' : 'listing-failed'; log(`${domain}: ${errorText(error)}`) }
     }
+    if (!repo) {
+      for (const domain of Object.keys(listings)) {
+        // The process scan is not ported to Windows; the live release needs the checkout's daemon link.
+        const unavailable = deps.platform === 'win32' ? 'unsupported-platform' : domain === 'daemon-releases' ? 'live-release-unknown' : null
+        if (unavailable) { report.domains[domain].reason = unavailable; delete listings[domain] }
+      }
+      // Nothing left to inspect: return before the process scan, Git and the update-owner lock.
+      if (!Object.keys(listings).length) { report.availableAfter = available(); return report }
+    }
     let scan
     const refreshScan = async () => {
       try {
@@ -353,7 +363,7 @@ export async function pruneArtifacts(options, injected = {}) {
     try { await refreshScan() }
     catch (error) { for (const result of Object.values(report.domains)) result.reason = 'process-scan-failed'; throw error }
     let common
-    try { common = realpathSync(await (deps.gitCommonDir ? deps.gitCommonDir() : run('git', ['-C', repo, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8', timeout: 15000 }).then(result => result.stdout.trim()))) }
+    if (repo) try { common = realpathSync(await (deps.gitCommonDir ? deps.gitCommonDir() : run('git', ['-C', repo, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8', timeout: 15000 }).then(result => result.stdout.trim()))) }
     catch (error) { log(`Worktree admin scan skipped: ${errorText(error)}`) }
     const sweepBudget = { attempted: 0 }
     const base = domain => ({ ...listings[domain], scan, now })

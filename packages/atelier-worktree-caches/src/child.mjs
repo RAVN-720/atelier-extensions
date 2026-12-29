@@ -37,15 +37,17 @@ export function reportStream(maxBuffer) {
 }
 
 /** execFile ignores detached. Use spawn so a negative pid always addresses
- * this CLI's group, never the host agent or unrelated cleanup processes. */
+ * this CLI's group, never the host agent or unrelated cleanup processes.
+ * Windows has no process groups: signal the child itself there. */
 export function runChild(command, args, options) {
-  const child = spawn(command, args, { env: options.env, detached: true, stdio: ['pipe', 'pipe', 'ignore'] })
+  const windows = (options.platform ?? process.platform) === 'win32'
+  const child = spawn(command, args, { env: options.env, detached: !windows, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] })
   const stream = reportStream(options.maxBuffer)
   let terminated = false
   let grace
   function signal(name) {
     if (!child.pid || child.exitCode !== null || child.signalCode !== null) return
-    try { process.kill(-child.pid, name) } catch { /* Already exited. */ }
+    try { if (windows) child.kill(name); else process.kill(-child.pid, name) } catch { /* Already exited. */ }
   }
   function terminate(ms) {
     if (!terminated) signal('SIGTERM')

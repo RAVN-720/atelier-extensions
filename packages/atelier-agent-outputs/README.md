@@ -47,3 +47,11 @@ interrupts retries and invalidates queued and stale calls. A manual update
 stop permits another run after the current child closes and admission is
 released. Run `npm test` after building for the bundled lifecycle checks.
 These tests replace the worker with an in-memory child.
+
+Version 1.4.0 runs on Windows. The run lock there is a file created
+exclusively with the owner pid and start time; a lock whose pid has exited, or
+which is older than six hours, is renamed aside and taken once more. macOS and
+Linux keep the perl flock. zstd is taken from `/opt/homebrew/bin/zstd`, then
+from `PATH` (`zstd.exe` on Windows); without one a run skips with
+`zstd-missing` before touching any source. Windows archives use
+`%SystemRoot%\System32\tar.exe` without `nice`.
