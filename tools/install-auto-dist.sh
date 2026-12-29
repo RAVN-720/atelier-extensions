@@ -12,7 +12,8 @@ domain="gui/$(id -u)"
 test -x /opt/homebrew/bin/gh
 test -x "$HOME/atelier/node_modules/.bin/tsx"
 mkdir -p "$dir" "$HOME/Library/LaunchAgents"
-install -m 600 tools/{auto-dist,ci-policy,ci-scan,public-dist}.mjs "$dir/"
+install -m 600 node_modules/typescript/lib/typescript.js "$dir/typescript.cjs"
+install -m 600 tools/{auto-dist,ci-policy,ci-scan,public-dist,sql-calls,sql-list,sql-gate}.mjs "$dir/"
 python3 - "$dir" "$label" "$plist" "$mode" <<'PY'
 import os, plistlib, sys
 root,label,file,mode = sys.argv[1:]
