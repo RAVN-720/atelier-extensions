@@ -64,3 +64,15 @@ different rounding rules for candidate selection and the final request.
 The host keeps its JSON escaping, evidence redaction and transaction fences.
 Run `sh rust/build.sh` with Cargo and the Wasm target after editing the
 templates or Rust sources. Ordinary package builds use checked artifacts.
+
+Version 1.2.11 judges each end at most once. The first verdict, `unknown`
+included, settles it; `judgedAttempt` keeps the attempt that produced it, so
+`attempts > judgedAttempt` shows a repeat. When 60 signals are already open, a
+verdict that needs a new signal is kept as a `deferred` end. Each sweep turns up
+to five of them, newest first, into signals as room opens, with no further Jev
+request. The queue judges the newest end first. A pending or deferred end that
+ended more than 72 hours before the sweep is marked `excluded` with
+`Stale backlog: ended more than 72h before assessment`; each sweep clears up to
+100, so the backlog from earlier versions empties after the upgrade. Signals
+carry `sourceEndedAt`, and an end older than 72 hours never bumps a signal's
+`updatedAt`. Existing signals are left as they are.

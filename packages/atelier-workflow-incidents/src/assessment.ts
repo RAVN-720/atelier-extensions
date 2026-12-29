@@ -9,6 +9,9 @@ import type { IncidentDatabase, WorkflowIncident, IncidentAssessment, IncidentAs
 
 export type IncidentJudgement = { verdict: IncidentVerdict; existingId?: string; ask?: IncidentAskClass }
 
+const byStatus = (query: string) => ({ pending: query.replace('{status}', 'pending'), deferred: query.replace('{status}', 'deferred') })
+const backlogQuery = byStatus(sql.backlog), newestQuery = byStatus(sql.newest)
+
 export function createIncidentAssessment(host: WorkflowIncidentHost, scope: ReturnType<typeof createNativeScope>) {
   const judgeWithHost = (end: IncidentEnd, incidents: WorkflowIncident[]) => judgeIncident(end, incidents, host.decide)
   const { nativeIncidentExclusion } = scope
@@ -20,22 +23,84 @@ export function createIncidentAssessment(host: WorkflowIncidentHost, scope: Retu
   /** A signal keeps its newest recurrences only; the assessments keep the rest. */
   const MAX_RECURRENCES = 100
 
+  const STALE = 'Stale backlog: ended more than 72h before assessment'
+  const CAPPED = 'Open signal cap reached; signal creation deferred until the owner triages'
+  /** Deferred ends that may become signals in one sweep. */
+  const PROMOTE_BATCH = 5
+  const rows = (db: IncidentDatabase, query: string, ...args: (string | number)[]): IncidentAssessment[] =>
+    (db.prepare(query).all(...args) as Array<{ body: string }>).map(row => JSON.parse(row.body))
+  const newest = (db: IncidentDatabase, status: 'pending' | 'deferred', host: string, now: number): IncidentAssessment | undefined =>
+    rows(db, newestQuery[status], host, kernel.stale_before(now), now)[0]
+  const exclude = (db: IncidentDatabase, row: IncidentAssessment, reason: string) => {
+    row.status = 'excluded'; row.error = reason; saveAssessment(db, row)
+  }
+  const wantsSignal = (row: IncidentAssessment) =>
+    kernel.attaches_signal(verdicts.indexOf(row.verdict!), isAvoidableAsk(row.ask))
+
+  function outOfScope(db: IncidentDatabase, host: string, end: IncidentEnd): string | null {
+    const config = workflowSettings(db, host)
+    const exclusion = !inspectionCurrent(db, end) ? 'Operator inspection is stale; current task state changed'
+      : end.source === 'codex' && !config.nativeSources ? 'Native sources are off; only work Atelier runs is judged'
+        : nativeIncidentExclusion(end)
+    return kernel.eligible(!!exclusion, end.endedAt, config.since, !!end.sessionId && config.excludedSessionIds.includes(end.sessionId))
+      ? null : exclusion ?? 'Outside the active source scope'
+  }
+
+  function openSignal(db: IncidentDatabase, host: string, row: IncidentAssessment, now: number) {
+    const incident: WorkflowIncident = { id: randomUUID(), host, kind: row.verdict === 'environment' ? 'environment' : 'workflow',
+      sourceId: row.end.id, sourceEndedAt: row.end.endedAt, summary: row.end.evidence.slice(-6000), conversationId: randomUUID(), status: 'signal',
+      createdAt: now, updatedAt: now, ...(isAvoidableAsk(row.ask) ? { ask: row.ask } : {}) }
+    saveIncident(db, incident)
+    row.status = 'assessed'; row.incidentId = incident.id; delete row.error
+    saveAssessment(db, row)
+  }
+  function defer(db: IncidentDatabase, row: IncidentAssessment) {
+    row.status = 'deferred'; row.error = CAPPED; row.nextAt = 0; saveAssessment(db, row)
+  }
+
+  /** Every sweep, before any judgement and without a request: retire ends past the
+   * window, then turn already judged ends into signals while the queue has room. */
+  function settleBacklog(db: IncidentDatabase, host: string, now: number) {
+    db.transaction(() => {
+      if (!workflowMayRun(db, host)) return
+      for (const status of ['pending', 'deferred'] as const) {
+        for (const row of rows(db, backlogQuery[status], host, kernel.stale_before(now))) exclude(db, row, STALE)
+      }
+    }).immediate()
+    db.transaction(() => {
+      if (!workflowMayRun(db, host)) return
+      for (let n = 0; n < PROMOTE_BATCH && mayCreateWorkflowSignal(db, host); n++) {
+        const row = newest(db, 'deferred', host, now)
+        if (!row) return
+        const reason = outOfScope(db, host, row.end)
+        if (reason) exclude(db, row, reason); else openSignal(db, host, row, now)
+      }
+    }).immediate()
+  }
+
   /** Claim/finalize fences separate asynchronous provider IO from DB transactions.
    * Sensor mode: a positive verdict or an avoidable question becomes (or recurs on)
-   * a 'signal' for the Atelier Owner; nothing here queues a repair agent. */
+   * a 'signal' for the Atelier Owner; nothing here queues a repair agent.
+   * A row that has a verdict is settled from it and never judged again. */
   async function assessNextIncident(db: IncidentDatabase, host: string, now: number,
     judge: (end: IncidentEnd, incidents: WorkflowIncident[]) => Promise<IncidentJudgement> = judgeWithHost) {
+    settleBacklog(db, host, now)
     const selected = db.transaction(() => {
       if (!workflowMayRun(db, host)) return null
-      const row = nextAssessment(db, host, now)
+      // Core returns the oldest due end, or null while the request window is full.
+      const head = nextAssessment(db, host, now)
+      if (!head) return null
+      let row: IncidentAssessment | undefined = head
+      if (!head.end.providerRateLimited) row = newest(db, 'pending', host, now)
+      else if (head.end.endedAt < kernel.stale_before(now)) { exclude(db, head, STALE); return null }
       if (!row) return null
-      const config = workflowSettings(db, host)
-      const exclusion = !inspectionCurrent(db, row.end) ? 'Operator inspection is stale; current task state changed'
-        : row.end.source === 'codex' && !config.nativeSources ? 'Native sources are off; only work Atelier runs is judged'
-          : nativeIncidentExclusion(row.end)
-      if (!kernel.eligible(!!exclusion, row.end.endedAt, config.since,
-        !!row.end.sessionId && config.excludedSessionIds.includes(row.end.sessionId))) {
-        row.status = 'excluded'; row.error = exclusion ?? 'Outside the active source scope'; saveAssessment(db, row); return null
+      const reason = outOfScope(db, host, row.end)
+      if (reason) { exclude(db, row, reason); return null }
+      if (row.verdict) {
+        row.judgedAttempt ??= row.attempts
+        if (wantsSignal(row)) defer(db, row)
+        else { row.status = 'assessed'; delete row.error; saveAssessment(db, row) }
+        return null
       }
       if (row.end.providerRateLimited) {
         tripWorkflowCircuit(db, host, 'source_provider_rate_limit', now, {
@@ -55,31 +120,21 @@ export function createIncidentAssessment(host: WorkflowIncidentHost, scope: Retu
         if (!owns()) return
         if (!workflowMayRun(db, host, generation)) { selected.status = 'pending'; saveAssessment(db, selected); return }
         if (!inspectionCurrent(db, selected.end)) {
-          selected.status = 'excluded'; selected.error = 'Operator inspection became stale during classification'; saveAssessment(db, selected); return
+          exclude(db, selected, 'Operator inspection became stale during classification'); return
         }
-        selected.verdict = result.verdict; delete selected.error
+        selected.verdict = result.verdict; selected.judgedAttempt ??= selected.attempts; delete selected.error
         if (result.ask) selected.ask = result.ask; else delete selected.ask
-        const avoidable = isAvoidableAsk(result.ask)
-        const action = kernel.assessment(verdicts.indexOf(result.verdict), avoidable, selected.attempts)
-        selected.status = action ? 'assessed' : 'pending'
+        selected.status = 'assessed'
         selected.nextAt = now + 5 * 60000
-        if (action === 2) {
+        if (wantsSignal(selected)) {
           const existing = result.existingId ? readIncident(db, host, result.existingId) : null
-          if (existing) {
-            selected.incidentId = existing.id
-            if (!refreshStaleInspection(db, existing, selected.end, now)) recurOnSignal(db, existing, selected, now)
-          } else {
-            if (!mayCreateWorkflowSignal(db, host)) {
-              // A full triage queue is not a safety failure: retry later, keep the circuit closed.
-              selected.status = 'pending'; selected.error = 'Open signal cap reached; signal creation deferred until the owner triages'
-              selected.nextAt = now + kernel.retry_delay(selected.attempts, true)
-              saveAssessment(db, selected); return
-            }
-            const incident: WorkflowIncident = { id: randomUUID(), host, kind: result.verdict === 'environment' ? 'environment' : 'workflow',
-              sourceId: selected.end.id, summary: selected.end.evidence.slice(-6000), conversationId: randomUUID(), status: 'signal',
-              createdAt: now, updatedAt: now, ...(avoidable ? { ask: result.ask } : {}) }
-            saveIncident(db, incident); selected.incidentId = incident.id
+          if (!existing) {
+            // A full triage queue is not a safety failure: keep the verdict and wait for room.
+            if (mayCreateWorkflowSignal(db, host)) openSignal(db, host, selected, now); else defer(db, selected)
+            return
           }
+          selected.incidentId = existing.id
+          if (!refreshStaleInspection(db, existing, selected.end, now)) recurOnSignal(db, existing, selected, now)
         }
         saveAssessment(db, selected)
       }).immediate()
@@ -90,7 +145,7 @@ export function createIncidentAssessment(host: WorkflowIncidentHost, scope: Retu
         recordWorkflowFailure(db, host, error, now)
         selected.status = 'pending'
         selected.error = `Assessment failed (${assessmentFailureCause(error)}); retained for retry, not a no-incident verdict.`
-        selected.nextAt = now + kernel.retry_delay(selected.attempts, false)
+        selected.nextAt = now + kernel.retry_delay(selected.attempts)
         saveAssessment(db, selected)
       })()
     }
@@ -116,7 +171,8 @@ export function createIncidentAssessment(host: WorkflowIncidentHost, scope: Retu
     recurrences.push({ endId: assessment.end.id, endedAt: assessment.end.endedAt })
     incident.recurrences = recurrences.slice(-MAX_RECURRENCES)
     if (!incident.ask && isAvoidableAsk(assessment.ask)) incident.ask = assessment.ask
-    incident.updatedAt = now
+    // An old end joining late is history, not news: the Owner's list must not move.
+    if (assessment.end.endedAt >= kernel.stale_before(now)) incident.updatedAt = now
     saveIncident(db, incident)
   }
 
@@ -130,6 +186,7 @@ export function createIncidentAssessment(host: WorkflowIncidentHost, scope: Retu
     if (db.prepare(sql.active).get(incident.conversationId)
       || pendingChatMessages(incident.conversationId).length) return false
     incident.sourceId = end.id
+    incident.sourceEndedAt = end.endedAt
     incident.summary = end.evidence.slice(-6000)
     incident.status = 'signal'
     incident.updatedAt = now
@@ -173,8 +230,9 @@ type JudgeKernel = {
   weight(length: number): number
   candidate(count: number, total: number, item: number, identity: number): number
   remaining(base: number, count: number, weight: number): number
-  assessment(verdict: number, avoidable: boolean, attempts: number): number
-  retry_delay(attempts: number, capped: boolean): number
+  attaches_signal(verdict: number, avoidable: boolean): boolean
+  stale_before(now: number): number
+  retry_delay(attempts: number): number
   request_budget(): number
   skip_units(previous: number, incoming: number, history: boolean): number
   allow_candidate(count: number, total: number, extra: number): boolean

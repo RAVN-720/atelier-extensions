@@ -1,10 +1,11 @@
 // @vitest-environment node
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Database from 'better-sqlite3'
 import { mkdtempSync, writeFileSync, appendFileSync, rmSync, mkdirSync, realpathSync, statSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { migrateWorkflowIncidents } from '@atelier-main/db/workflow-incidents'
+import { migratedMemoryDb } from '@atelier-test/migrated-db'
 import { enqueueIncidentEnd, incidentState, listIncidents, readAssessment, readIncident, saveAssessment, saveIncident, saveIncidentState } from '@atelier-main/workflow-incident-store'
 import { configureWorkflowIncidents, workflowSafety } from '@atelier-main/workflow-incident-policy'
 import type { IncidentEnd, WorkflowIncident } from '@atelier-main/workflow-incident-types'
@@ -225,8 +226,7 @@ it('defers new signals above the open-signal cap without tripping the circuit, b
     conversationId: `c${n}`, status: 'signal', createdAt: 1, updatedAt: 1 })
   enqueueIncidentEnd(db, end)
   await assessNextIncident(db, 'host', 3000, async () => ({ verdict: 'workflow' }))
-  expect(readAssessment(db, end.id)).toMatchObject({ status: 'pending', error: expect.stringContaining('cap') })
-  expect(readAssessment(db, end.id)!.nextAt).toBeGreaterThanOrEqual(3000 + 30 * 60000)
+  expect(readAssessment(db, end.id)).toMatchObject({ status: 'deferred', verdict: 'workflow', error: expect.stringContaining('cap') })
   expect(workflowSafety(db, 'host').circuit).toBeNull()
   expect(listIncidents(db, 'host').filter(i => i.status === 'signal')).toHaveLength(60)
   enqueueIncidentEnd(db, { ...end, id: 'same-cause', endedAt: 2500 })
@@ -277,4 +277,117 @@ it('reuses a scan window without reading past a shorter file or losing an oversi
   expect(cursor(long)?.droppingLine).toBe(false)
   expect(cursor(short)?.offset).toBe(statSync(short).size)
   expect(ends()).toEqual({ n: 1 })
+})
+
+describe('one judgement per end, newest first, within 72 hours', () => {
+  const H = 3600000, now = 1_800_000_000_000
+  const STALE = 'Stale backlog: ended more than 72h before assessment'
+  const chatEnd = (id: string, endedAt: number, more = {}): IncidentEnd => ({ id, host: 'host', source: 'atelier-chat', sessionId: null,
+    turnId: id, endedAt, outcome: 'settled', evidence: 'e', locator: 'l', incomplete: false, ...more })
+  const openSignals = (n: number) => { for (let i = 0; i < n; i++) saveIncident(db, { id: 's' + i, host: 'host', kind: 'workflow', sourceId: 'x' + i,
+    summary: 's', conversationId: 'c' + i, status: 'signal', createdAt: 1, updatedAt: 1 }) }
+  const requests = () => workflowSafety(db, 'host', now).requests.length
+  beforeEach(() => { db.close(); db = migratedMemoryDb(); configureWorkflowIncidents(db, 'host', { enabled: true }, 0) })
+
+  it('keeps a verdict made while the signal cap is full and opens the signal from it, with no new judgement or request', async () => {
+    openSignals(60); enqueueIncidentEnd(db, chatEnd('a', now - H))
+    const judge = vi.fn().mockResolvedValue({ verdict: 'workflow' })
+    await assessNextIncident(db, 'host', now, judge)
+    expect(readAssessment(db, 'a')).toMatchObject({ status: 'deferred', verdict: 'workflow', judgedAttempt: 1 })
+    for (let i = 1; i < 4; i++) await assessNextIncident(db, 'host', now + i * 31000, judge)
+    expect(judge).toHaveBeenCalledTimes(1)
+    saveIncident(db, { ...readIncident(db, 'host', 's0')!, status: 'dismissed' })
+    const before = requests()
+    await assessNextIncident(db, 'host', now + 5 * 31000, judge)
+    expect(judge).toHaveBeenCalledTimes(1); expect(requests()).toBe(before)
+    const a = readAssessment(db, 'a')!
+    expect(a).toMatchObject({ status: 'assessed', attempts: 1, judgedAttempt: 1 })
+    expect(readIncident(db, 'host', a.incidentId!)).toMatchObject({ status: 'signal', sourceId: 'a', sourceEndedAt: now - H, createdAt: now + 5 * 31000 })
+  })
+
+  it('excludes pending and deferred ends older than 72 hours without judging them, and still judges one at exactly 72 hours', async () => {
+    enqueueIncidentEnd(db, chatEnd('old', now - 72 * H - 1)); enqueueIncidentEnd(db, chatEnd('edge', now - 72 * H))
+    enqueueIncidentEnd(db, chatEnd('dold', now - 80 * H)); saveAssessment(db, { ...readAssessment(db, 'dold')!, status: 'deferred', verdict: 'workflow' })
+    const judge = vi.fn().mockResolvedValue({ verdict: 'none' })
+    await assessNextIncident(db, 'host', now, judge)
+    expect(judge.mock.calls.map(c => c[0].id)).toEqual(['edge'])
+    for (const id of ['old', 'dold']) expect(readAssessment(db, id)).toMatchObject({ status: 'excluded', error: STALE })
+    expect(listIncidents(db, 'host')).toHaveLength(0)
+  })
+
+  it('judges newer ends before older ones', async () => {
+    for (const [id, h] of [['o', 3], ['n', 1], ['m', 2]] as const) enqueueIncidentEnd(db, chatEnd(id, now - h * H))
+    const judge = vi.fn().mockResolvedValue({ verdict: 'none' })
+    for (let i = 0; i < 3; i++) await assessNextIncident(db, 'host', now + i * 31000, judge)
+    expect(judge.mock.calls.map(c => c[0].id)).toEqual(['n', 'm', 'o'])
+  })
+
+  it('never trips the circuit on stale rate-limited ends while the request window is full', async () => {
+    saveIncidentState(db, 'safety:host', { ...workflowSafety(db, 'host', now), requests: Array.from({ length: 100 }, (_, i) => now - 1000 * i - 1000 * 60 * 20) })
+    for (let i = 0; i < 60; i++) enqueueIncidentEnd(db, chatEnd('r' + i, now - 90 * H + i, { providerRateLimited: true }))
+    enqueueIncidentEnd(db, chatEnd('fresh', now - H))
+    const judge = vi.fn()
+    for (let i = 0; i < 3; i++) await assessNextIncident(db, 'host', now + i * 31000, judge)
+    expect(judge).not.toHaveBeenCalled(); expect(workflowSafety(db, 'host', now).circuit).toBeNull()
+    expect(readAssessment(db, 'fresh')?.status).toBe('pending')
+    expect(readAssessment(db, 'r0')).toMatchObject({ status: 'excluded', error: STALE })
+  })
+
+  it('settles a pending end that already has a verdict from 1.2.10 without judging it again', async () => {
+    for (const [id, v] of [['w', 'workflow'], ['u', 'unknown']] as const) {
+      enqueueIncidentEnd(db, chatEnd(id, now - H)); saveAssessment(db, { ...readAssessment(db, id)!, verdict: v, attempts: 4 })
+    }
+    const judge = vi.fn()
+    for (let i = 0; i < 4; i++) await assessNextIncident(db, 'host', now + i * 31000, judge)
+    expect(judge).not.toHaveBeenCalled(); expect(listIncidents(db, 'host')).toHaveLength(1)
+    expect(readAssessment(db, 'w')).toMatchObject({ status: 'assessed', judgedAttempt: 4 })
+    expect(readAssessment(db, 'u')).toMatchObject({ status: 'assessed', judgedAttempt: 4 })
+  })
+
+  it('does not let an end older than 72 hours touch an open signal', async () => {
+    openSignals(1); enqueueIncidentEnd(db, chatEnd('late', now - 73 * H))
+    const judge = vi.fn().mockResolvedValue({ verdict: 'workflow', existingId: 's0' })
+    await assessNextIncident(db, 'host', now, judge)
+    expect(judge).not.toHaveBeenCalled(); expect(readIncident(db, 'host', 's0')).toMatchObject({ updatedAt: 1 })
+    expect(readIncident(db, 'host', 's0')).not.toHaveProperty('recurrences')
+  })
+
+  it('does nothing while monitoring is off, and excludes ends deferred before it was turned back on', async () => {
+    for (const [id, h] of [['d', 1], ['old', 80]] as const) {
+      enqueueIncidentEnd(db, chatEnd(id, now - h * H)); saveAssessment(db, { ...readAssessment(db, id)!, status: 'deferred', verdict: 'workflow' })
+    }
+    configureWorkflowIncidents(db, 'host', { enabled: false }, now)
+    await assessNextIncident(db, 'host', now, vi.fn())
+    expect(readAssessment(db, 'd')?.status).toBe('deferred'); expect(readAssessment(db, 'old')?.status).toBe('deferred')
+    configureWorkflowIncidents(db, 'host', { enabled: true }, now + 1)
+    await assessNextIncident(db, 'host', now + 1000, vi.fn())
+    expect(readAssessment(db, 'd')).toMatchObject({ status: 'excluded', error: 'Outside the active source scope' })
+    expect(readAssessment(db, 'old')).toMatchObject({ status: 'excluded', error: STALE })
+    expect(listIncidents(db, 'host')).toHaveLength(0)
+  })
+
+  it('retries a provider failure, and the verdict that follows is not counted as a repeat', async () => {
+    enqueueIncidentEnd(db, chatEnd('p', now - H))
+    await assessNextIncident(db, 'host', now, async () => { throw new Error('Jev down') })
+    expect(readAssessment(db, 'p')).toMatchObject({ status: 'pending', attempts: 1, nextAt: now + 60000 })
+    expect(readAssessment(db, 'p')).not.toHaveProperty('judgedAttempt')
+    await assessNextIncident(db, 'host', now + 61000, async () => ({ verdict: 'none' }))
+    expect(readAssessment(db, 'p')).toMatchObject({ status: 'assessed', attempts: 2, judgedAttempt: 2 })
+  })
+
+  it('settles an unknown verdict on the first answer', async () => {
+    enqueueIncidentEnd(db, chatEnd('u', now - H))
+    const judge = vi.fn().mockResolvedValue({ verdict: 'unknown' })
+    for (let i = 0; i < 3; i++) await assessNextIncident(db, 'host', now + i * 31 * 60000, judge)
+    expect(judge).toHaveBeenCalledTimes(1); expect(readAssessment(db, 'u')).toMatchObject({ status: 'assessed', attempts: 1, judgedAttempt: 1 })
+  })
+
+  it('shows a forced second judgement as attempts above judgedAttempt', async () => {
+    enqueueIncidentEnd(db, chatEnd('r', now - H))
+    await assessNextIncident(db, 'host', now, async () => ({ verdict: 'none' }))
+    const { verdict: _, ...row } = readAssessment(db, 'r')!
+    saveAssessment(db, { ...row, status: 'pending', nextAt: 0 })
+    await assessNextIncident(db, 'host', now + 31000, async () => ({ verdict: 'none' }))
+    expect(readAssessment(db, 'r')).toMatchObject({ attempts: 2, judgedAttempt: 1 })
+  })
 })
