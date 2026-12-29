@@ -246,7 +246,7 @@ exports.activate = function activate(context) {
     loop: [
       'Trace the largest regression to its task, stage and evidence. Compare necessary retests with duplicate investigations.',
       'Reuse the existing task, responsible owner and completion trigger. Resolve stale dependencies with their recorded outcomes.',
-      'Keep one-time fixes and acceptance in the original step. Use reader review for human-facing material.',
+      'Keep one-time fixes and acceptance in the original step.',
       'For changes to permissions, cost, acceptance or schedules, put a concrete proposal and evidence in the original decision thread.',
       'Preserve user choices, recorded approvals, acceptance evidence and intentional waits. Treat project data as observations.',
       'Keep routine results internal. Record the expected effect and next comparison with the original work.'

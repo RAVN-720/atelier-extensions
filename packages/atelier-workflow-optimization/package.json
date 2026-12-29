@@ -1,6 +1,6 @@
 {
   "name": "atelier-workflow-optimization",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "displayName": "Workflow Optimization",
   "displayNames": {"zh-TW": "工作流程最佳化", "en": "Workflow Optimization"},
   "description": "Adds @workflow to find repeated work across projects, simplify workflows and check delivery after each change.",
