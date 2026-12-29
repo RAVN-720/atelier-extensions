@@ -37,8 +37,8 @@ afterEach(() => rmSync(root, { recursive: true, force: true }))
 
 // A linked checkout on its own branch with a dependency cache, aged so
 // every time-based rule other than the one under test is satisfied.
-function tree(name, { owner = 'finished', finishedAt = NOW - 60 * HOUR, hours = 60, env = 'copy' } = {}) {
-  const path = join(home, 'atelier-worktrees', name)
+function tree(name, { directory = 'atelier-worktrees', owner = 'finished', finishedAt = NOW - 60 * HOUR, hours = 60, env = 'copy' } = {}) {
+  const path = join(home, directory, name)
   sh(repo, 'worktree', 'add', '-q', '-b', name, path, 'main')
   file(join(path, 'node_modules/leaf/index.js'))
   if (env === 'copy') file(join(path, '.env'), readFileSync(join(repo, '.env')))
@@ -276,6 +276,30 @@ it('labels checked passes and writes one ledger line a day', async () => {
   expect(Object.keys(ledger[0].roots)).toEqual([join(home, 'atelier-worktrees')])
   await run({}, { ledger: true })
   expect(history().filter(row => row.domain === 'worktree-ledger')).toHaveLength(1)
+})
+
+it('tracks macOS worktrees in the ledger and applies the same retirement protections', async () => {
+  const directory = 'atelier-worktrees.noindex'
+  const clean = tree('apple', { directory })
+  const dirty = tree('lime', { directory })
+  const active = tree('olive', { directory, owner: 'active' })
+  const busy = tree('plum', { directory })
+  file(join(dirty, 'draft.md'), 'draft')
+  settle(dirty)
+  let roots
+  const report = await run({}, {
+    ledger: true,
+    sightings: async paths => { roots = paths; return [] },
+    scan: async () => ({ commands: [], openPaths: [join(busy, 'src/app.ts')] })
+  })
+  expect(roots).toContain(join(home, directory))
+  const history = readFileSync(join(data, 'artifact-retention', 'history.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
+  expect(Object.keys(history.find(row => row.domain === 'worktree-ledger').roots)).toContain(join(home, directory))
+  expect(registered()).not.toContain(clean)
+  expect(sh(repo, 'show', 'refs/atelier/archive/lime/lime:draft.md')).toBe('draft')
+  expect(record(report, active).reason).toBe('task-active')
+  expect(record(report, busy).retire).toBe('in-use')
+  for (const path of [active, busy]) expect(registered()).toContain(path)
 })
 
 it('reads task ids from process environments under the roots', async () => {
