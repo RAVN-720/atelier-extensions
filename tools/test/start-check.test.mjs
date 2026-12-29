@@ -21,7 +21,8 @@ test('activates shipped SDK code once, records startup SQL and stops background 
       if (process.env.PRIVATE_BUILD_DATA) throw new Error('Inherited private environment')
       const db = workspace.openStore()
       db.exec('CREATE TABLE items (id INTEGER)')
-      require('./queue.cjs')(db, 'SELECT id FROM items')
+      db.close()
+      require('./queue.cjs')(workspace.openStore(), 'SELECT id FROM items')
       features.register('demo', {})
       setInterval(() => {}, 1000)
     }`,

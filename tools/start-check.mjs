@@ -36,11 +36,12 @@ function activate(dir, { name: id, version, main, contributes = {} }) {
   const callable = value => typeof value === 'function'
   const methods = (...names) => value => names.every(name => callable(value?.[name]))
   const { DatabaseSync } = require('node:sqlite')
+  const data = process.cwd()
   const context = {
     id, version, profile: () => ({}), timeZone: () => 'UTC',
     onDispose(callback) { if (!callable(callback)) throw new Error('Expected a disposal callback') },
     workspace: {
-      openStore: () => new DatabaseSync(':memory:'), dataDirectory: () => process.cwd(),
+      openStore: () => new DatabaseSync(join(data, 'workspace.sqlite')), dataDirectory: () => data,
       secrets: { read: async () => null, write: async () => {}, remove() {} },
       credentials: { list: () => [], describe: () => null }, oauth: { connection: () => null },
       notifications: { post() {} }, intake: { projects: () => [] }, fromOwnView: () => false
