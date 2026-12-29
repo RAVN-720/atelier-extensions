@@ -83,16 +83,18 @@ export function sqlList(out, recordings) {
 export function applyExemptions(list, path) {
   const entries = json(path)
   if (!Array.isArray(entries)) throw new Error('Invalid SQL exemptions')
+  const seen = new Set()
   for (const entry of entries) {
     if (!entry || Object.keys(entry).length !== 4 ||
         !['package', 'file', 'call', 'reason'].every(key => typeof entry[key] === 'string' && entry[key].trim())) {
       throw new Error('Invalid SQL exemption')
     }
     const pkg = list.packages.find(pkg => pkg.id === entry.package)
-    const matches = pkg?.sites.filter(site => site.file === entry.file && site.call === entry.call &&
-      site.kind === 'unverified' && !site.statements.length)
-    if (!matches?.length) throw new Error(`Unused SQL exemption for ${entry.package}/${entry.file}: ${entry.call}`)
-    for (const site of matches) site.kind = 'exempt'
+    // A run whose tests observed the call as non-SQL still needs the entry when a later run skips those tests.
+    const matches = pkg?.sites.filter(site => site.file === entry.file && site.call === entry.call && !site.statements.length)
+    if (!matches?.length || seen.has(JSON.stringify([entry.package, entry.file, entry.call]))) throw new Error(`Unused SQL exemption for ${entry.package}/${entry.file}: ${entry.call}`)
+    seen.add(JSON.stringify([entry.package, entry.file, entry.call]))
+    for (const site of matches) if (site.kind === 'unverified') site.kind = 'exempt'
   }
   return list
 }

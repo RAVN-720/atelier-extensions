@@ -146,6 +146,11 @@ test('reviewed exemptions match package, file and exact unresolved call only', t
   }
   assert.deepEqual(apply([entry]).map(site => site.kind), ['exempt', 'static'])
   assert.throws(() => apply([entry, entry]), /Unused/)
+  // The same entry stays valid when this run's tests already proved the call is not SQL.
+  const observed = sqlList(out)
+  observed.packages[0].sites[0].kind = 'nonSql'
+  writeTree(root, { 'exceptions.json': [entry] })
+  assert.deepEqual(applyExemptions(observed, join(root, 'exceptions.json')).packages[0].sites.map(site => site.kind), ['nonSql', 'static'])
   for (const patch of [{ package: 'other' }, { file: 'other.js' }, { call: 'helper.prepare( item.key )' },
     { call: 'db.prepare("SELECT 1")' }, { reason: ' ' }, { extra: 'x' }]) {
     assert.throws(() => apply([{ ...entry, ...patch }]), /SQL exemption/)
