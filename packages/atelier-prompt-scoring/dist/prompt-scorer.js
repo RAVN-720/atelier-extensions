@@ -37,6 +37,9 @@ exports.heldRules = heldRules;
 exports.snapshotRules = snapshotRules;
 exports.retainsRule = retainsRule;
 exports.rulesLost = rulesLost;
+exports.ruleMoves = ruleMoves;
+exports.moveCandidates = moveCandidates;
+exports.moveQuestion = moveQuestion;
 const node_os_1 = require("node:os");
 const node_path_1 = require("node:path");
 const prompt_corpus_1 = require("./prompt-corpus");
@@ -64,7 +67,13 @@ exports.PROMPT_SCORE_LIMITS = {
     /** Estimated tokens per request until Jev says otherwise; the learned limit only shrinks, down to the floor. */
     tokenLimitStart: 24_000, tokenLimitFloor: 2_000, tokenMargin: 0.9,
     /** Second contradiction judge: pairs per call, calls per owner day (read by prompt-score.ts), and the clip on its named step. */
-    confirmBatch: 10, confirmCallsPerDay: 6, confirmStepChars: 300
+    confirmBatch: 10, confirmCallsPerDay: 6, confirmStepChars: 300,
+    /**
+     * A rule no current text keeps word for word is asked about against the `moveCandidates` closest runs of adjacent
+     * current rules (see `moveCandidates`), each at most `moveTextChars`; the rule itself is clipped to that too.
+     * Unanswered, it stays in the baseline for at most `moveWaitRuns` later runs before it counts as lost.
+     */
+    moveCandidates: 3, moveTerms: 0.3, moveTextChars: 1000, moveWaitRuns: 14
 };
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
 /** Rough request size: four characters per token, one per CJK character. */
@@ -135,6 +144,11 @@ exports.QUESTIONS = {
         instructions: `items.<id>.sitsIn says where items.<id>.text sits now. Choose current when every run it reaches there needs it; otherwise choose the narrowest set of runs that need it. ${DATA_RULE}`,
         criteria: exports.LAYER_CHOICES
     },
+    /** Asked with `none` plus one criterion per candidate (`c0`…), each a current rule from any source. */
+    moved: {
+        instructions: `items.<id>.rule is a rule the instructions used to state. Each criterion other than none is current text, after [its source]. Choose the criterion that still requires everything the rule required, in any wording and any source: the same action, and every condition, approval, limit, exception and party it named. Otherwise choose none. ${DATA_RULE}`,
+        criteria: { none: 'no criterion keeps all of the rule: it is gone, or the closest text keeps only part of it, drops or loosens a condition, approval, limit or exception, or narrows the work it applies to' }
+    },
     /** Asked with `none` plus one criterion per candidate (`c0`…), each another rule of the same run. */
     conflict: {
         instructions: `${SCOPE_RULE} Choose the criterion that cannot be followed together with items.<id>.rule in one agent run, or none. ${DATA_RULE}`,
@@ -156,7 +170,7 @@ exports.ROUTING_CLARITY = {
 exports.VERDICT_VERSIONS = {
     // v16 asks clarity per item (bullet, paragraph or table row); the other v12 section questions remain cache-compatible.
     pair: 'prompt-scorer-v12', conflict: 'prompt-scorer-v12', conflict_covered: 'prompt-scorer-v12',
-    clarity: 'prompt-scorer-v16', layer: 'prompt-scorer-v12', confirm: 'prompt-scorer-v12'
+    clarity: 'prompt-scorer-v16', layer: 'prompt-scorer-v12', confirm: 'prompt-scorer-v12', moved: 'prompt-scorer-v17'
 };
 const clip = (text, limit) => text.length > limit ? `${text.slice(0, limit)}…` : text;
 const first = (unit) => unit.sources[0];
@@ -935,8 +949,22 @@ async function scoreCorpus(input) {
             break;
     }
     let pendingContradiction = search.round().length;
+    // Rules missing word for word ask the meaning question first; without Jev they count as lost.
+    const { held, compared } = heldRules(input.previous?.units ?? null, corpus.unavailable);
+    const relocated = ruleMoves(compared, corpus.units);
+    const nominate = moveCandidates(corpus.units);
+    const meaning = input.decide ? relocated.open.flatMap(entry => {
+        const candidates = nominate(entry.rule.t);
+        return candidates.length ? [{ ...entry, question: moveQuestion(entry.rule.t, candidates) }] : [];
+    }) : [];
     const questions = [];
     const cached = (kind, key) => input.cache.get(kind, key) !== undefined;
+    const moveKeys = new Set();
+    for (const { question } of meaning)
+        if (!moveKeys.has(question.key) && !cached('moved', question.key)) {
+            moveKeys.add(question.key);
+            questions.push(question);
+        }
     for (const pair of allPairs)
         if (!cached('pair', pair.key))
             questions.push((0, exports.pairQuestion)(pair.a, pair.b));
@@ -1067,9 +1095,26 @@ async function scoreCorpus(input) {
     }
     const total = rules.corpus_total(scores.duplication ?? NaN, scores.contradiction ?? NaN, scores.length ?? NaN, scores.clarity ?? NaN, scores.layering ?? NaN);
     scores.score = Number.isNaN(total) ? null : total;
-    const { held, compared } = heldRules(input.previous?.units ?? null, corpus.unavailable);
-    const lost = rulesLost(compared, corpus.units);
-    findings.push(...lost);
+    // A rule Jev places is moved; one still unanswered waits in the baseline, up to moveWaitRuns runs.
+    const placed = new Set(), moved = [...relocated.moved];
+    for (const { finding, rule, snapshot, question } of meaning) {
+        const verdict = input.cache.get('moved', question.key);
+        if (verdict === undefined) {
+            const waited = snapshot.w ?? 0;
+            if (waited >= exports.PROMPT_SCORE_LIMITS.moveWaitRuns) {
+                finding.fix = `Its meaning check got no answer in ${waited} runs. ${finding.fix}`;
+                continue;
+            }
+            placed.add(finding);
+            held.push({ h: (0, prompt_corpus_1.hashText)(JSON.stringify([rule.t, snapshot.context])), t: rule.t, s: rule.s, sections: snapshot.sections, context: snapshot.context, rules: [rule], w: waited + 1 });
+        }
+        else if (verdict !== 'none' && verdict !== 'unjudgeable') {
+            placed.add(finding);
+            moved.push({ dimension: 'rules_moved', source: rule.s, target: verdict, quote: finding.quote, fix: `Same meaning: ${rule.s} → ${verdict}. Nothing to restore.` });
+        }
+    }
+    const lost = relocated.lost.filter(finding => !placed.has(finding));
+    findings.push(...lost, ...moved);
     const unavailable = new Map((corpus.unavailable ?? []).map(entry => [JSON.stringify([entry.key, entry.workerId ?? entry.host, entry.sources?.slice().sort()]), entry]));
     for (const entry of unavailable.values())
         findings.push({ dimension: 'source_unavailable', source: entry.label, quote: entry.reason,
@@ -1298,14 +1343,22 @@ function retainsRule(oldText, currentText) {
     return retained(oldText, currentText) && (jaccard(shingles(oldText), shingles(currentText)) >= exports.PROMPT_SCORE_LIMITS.duplicateJaccard
         || jaccard(terms(oldText), terms(currentText)) >= exports.PROMPT_SCORE_LIMITS.duplicateJaccard);
 }
-/** Compare within one section (all its budget chunks), with context checked before any body shortcut. */
+/** Only rules with no current home count; see `ruleMoves`. */
 function rulesLost(previous, units) {
+    return ruleMoves(previous, units).lost;
+}
+/**
+ * Compare within one section (all its budget chunks), with context checked before any body shortcut.
+ * A rule missing there is then looked for in every current section of any source: one section must retain the
+ * whole rule and its heading context. Pieces found in different sections are never pooled.
+ */
+function ruleMoves(previous, units) {
     if (!previous)
-        return [];
+        return { lost: [], moved: [], open: [] };
     const sections = new Map();
     for (const unit of units)
         for (const key of unit.sections ?? unit.sources.map(exports.sourceKey)) {
-            const group = sections.get(key) ?? { text: '', sources: [], context: [], complete: false };
+            const group = sections.get(key) ?? { text: '', sources: [], context: [], complete: false, rules: [] };
             const original = unit.retention?.find(entry => entry.section === key);
             if (original) {
                 group.text = original.text;
@@ -1315,9 +1368,20 @@ function rulesLost(previous, units) {
             else if (!group.complete)
                 group.text += `${group.text ? '\n' : ''}${unit.text}`;
             group.sources.push(...unit.sources, ...(unit.previousSources ?? []));
+            group.rules.push(...(unit.rules ?? [{ text: unit.text, source: unit.sources[0] }]));
             sections.set(key, group);
         }
-    const findings = [];
+    const homes = relocation([...sections.values()]);
+    const lost = [], moved = [], open = [];
+    const move = (rule, home) => moved.push({ dimension: 'rules_moved', source: rule.s, target: home, quote: clip(rule.t, 200), fix: `Moved: ${rule.s} → ${home}. Nothing to restore.` });
+    const report = (rule, context, snapshot) => {
+        const home = homes(rule.t, context);
+        if (home)
+            return move(rule, home);
+        const finding = { dimension: 'rules_lost', source: rule.s, quote: clip(rule.t, 200), fix: "Name the rule's new home in the change record, or say why it is no longer needed." };
+        lost.push(finding);
+        open.push({ finding, rule, snapshot });
+    };
     for (const old of previous) {
         const oldText = old.s.includes('review-delta.ts') ? old.t.replaceAll('0000000', '<sha>') : old.t;
         const context = snapshotContext(old);
@@ -1327,12 +1391,174 @@ function rulesLost(previous, units) {
         const scoped = candidates.filter(group => context.every(heading => group.context.some(current => retainedRequirement(heading.t, current.t))));
         const kept = scoped.some(group => retained(oldText, group.text))
             || (!old.sections?.length && units.some(unit => (unit.rules ?? [{ text: unit.text }]).some(rule => retainsRule(oldText, rule.text))));
-        if (!kept) {
-            const missingContext = context.filter(heading => !candidates.some(group => group.context.some(current => retainedRequirement(heading.t, current.t))));
-            const missing = missingContext.length ? missingContext : old.rules?.filter(rule => !scoped.some(group => retained(rule.t, group.text))) ?? [];
-            for (const rule of missing.length ? missing : [old])
-                findings.push({ dimension: 'rules_lost', source: rule.s, quote: clip(rule.t, 200), fix: "Name the rule's new home in the change record, or say why it is no longer needed." });
+        if (kept)
+            continue;
+        const missingContext = context.filter(heading => !candidates.some(group => group.context.some(current => retainedRequirement(heading.t, current.t))));
+        if (missingContext.length) {
+            // A lost heading is a move only when the whole section, or each of its rules, has a home that keeps the heading.
+            const whole = homes(oldText, context);
+            const parts = whole ? [{ rule: { t: oldText, s: old.s }, home: whole }] : (old.rules?.length ? old.rules : [{ t: oldText, s: old.s }]).map(rule => ({ rule, home: homes(rule.t, context) }));
+            if (parts.every(part => part.home))
+                for (const { rule, home } of parts)
+                    move(rule, home);
+            else
+                for (const heading of missingContext)
+                    lost.push({ dimension: 'rules_lost', source: heading.s, quote: clip(heading.t, 200), fix: "Name the rule's new home in the change record, or say why it is no longer needed." });
+            continue;
         }
+        const missing = old.rules?.filter(rule => !scoped.some(group => retained(rule.t, group.text))) ?? [];
+        for (const rule of missing.length ? missing : [{ t: oldText, s: old.s }])
+            report(rule, context, old);
     }
-    return findings;
+    return { lost, moved, open };
+}
+const exactTokens = (text) => new Set(retentionTokens(text).filter(token => /^\d/.test(token.value) || token.value.startsWith('`')).map(token => token.value));
+/**
+ * Current text from any source for a lost rule's meaning check. A rule may have been split into neighbouring bullets,
+ * so each current section offers its run of adjacent rules (≤ `moveTextChars`) closest to the lost rule: the weight of
+ * the rule's terms it holds over the root of the weight of all its terms, a term weighing more the fewer sections use
+ * it. Offered are the `moveCandidates` closest sections whose run holds at least `moveTerms` and `sharedTerms` of the
+ * rule's terms and every number and code span it names, one per set of terms held so copies of one template don't
+ * crowd out other homes. The source is the run's closest line.
+ */
+function moveCandidates(units) {
+    let index;
+    const build = () => {
+        const sections = [], termIndex = new Map(), seen = new Set();
+        for (const unit of units) {
+            const lines = (unit.rules ?? [{ text: unit.text, source: first(unit) }]).filter(rule => rule.text.trim());
+            const key = lines.map(rule => rule.text).join('\n');
+            if (!lines.length || seen.has(key))
+                continue;
+            seen.add(key);
+            const s = sections.push(lines.map(rule => ({ text: rule.text, source: rule.source, terms: lossTerms(rule.text) }))) - 1;
+            for (const line of sections[s])
+                for (const term of line.terms) {
+                    const list = termIndex.get(term);
+                    if (list)
+                        list.add(s);
+                    else
+                        termIndex.set(term, new Set([s]));
+                }
+        }
+        return { sections, terms: termIndex };
+    };
+    return text => {
+        const { sections, terms: termIndex } = index ??= build();
+        const weight = (term) => Math.log((sections.length + 1) / ((termIndex.get(term)?.size ?? 0) + 1)) + 1;
+        const need = lossTerms(text), exact = exactTokens(text), hits = new Map();
+        for (const term of need)
+            for (const s of termIndex.get(term) ?? [])
+                hits.set(s, (hits.get(s) ?? 0) + 1);
+        const sum = (terms) => { let total = 0; for (const term of terms)
+            total += weight(term); return total; };
+        const closeness = (terms) => sum([...terms].filter(term => need.has(term))) / Math.sqrt(sum(terms) || 1);
+        const offered = [];
+        for (const [s, count] of hits) {
+            if (count < exports.PROMPT_SCORE_LIMITS.sharedTerms || count / need.size < exports.PROMPT_SCORE_LIMITS.moveTerms)
+                continue;
+            const lines = sections[s];
+            let best;
+            for (let i = 0; i < lines.length; i++) {
+                const all = new Set();
+                let chars = 0;
+                for (let j = i; j < lines.length && (chars += lines[j].text.length + 1) <= exports.PROMPT_SCORE_LIMITS.moveTextChars + 1; j++) {
+                    for (const term of lines[j].terms)
+                        all.add(term);
+                    const score = closeness(all);
+                    if (best && score <= best.score)
+                        continue;
+                    const window = lines.slice(i, j + 1);
+                    const closest = window.reduce((a, b) => closeness(b.terms) > closeness(a.terms) ? b : a);
+                    best = { text: window.map(line => line.text).join('\n'), source: closest.source, covered: new Set([...all].filter(term => need.has(term))), score };
+                }
+                if (!best && lines[i].text.length > exports.PROMPT_SCORE_LIMITS.moveTextChars) {
+                    best = { text: clip(lines[i].text, exports.PROMPT_SCORE_LIMITS.moveTextChars), source: lines[i].source, covered: new Set([...lines[i].terms].filter(term => need.has(term))), score: closeness(lines[i].terms) };
+                }
+            }
+            if (best && best.covered.size >= exports.PROMPT_SCORE_LIMITS.sharedTerms && best.covered.size / need.size >= exports.PROMPT_SCORE_LIMITS.moveTerms
+                && [...exact].every(value => exactTokens(best.text).has(value)))
+                offered.push(best);
+        }
+        const distinct = new Map();
+        for (const offer of offered.sort((a, b) => b.score - a.score || a.text.length - b.text.length)) {
+            const key = [...offer.covered].sort().join(' ');
+            if (!distinct.has(key) && ![...distinct.values()].some(kept => kept.text === offer.text))
+                distinct.set(key, offer);
+        }
+        return [...distinct.values()].slice(0, exports.PROMPT_SCORE_LIMITS.moveCandidates).map(({ text, source }) => ({ text, source }));
+    };
+}
+/** The meaning question for one lost rule; its key ignores where the rule sat, so a rule repeated across goals is asked once. */
+function moveQuestion(text, candidates) {
+    const criteria = { ...exports.QUESTIONS.moved.criteria }, verdicts = {};
+    candidates.forEach((candidate, i) => {
+        criteria[`c${i}`] = `[${clip(candidate.source, exports.PROMPT_SCORE_LIMITS.whereChars)}] ${clip(candidate.text, exports.PROMPT_SCORE_LIMITS.moveTextChars)}`;
+        verdicts[`c${i}`] = candidate.source;
+    });
+    return { kind: 'moved', key: (0, prompt_corpus_1.hashText)(JSON.stringify([text, candidates.map(candidate => [candidate.source, candidate.text])])), item: { rule: clip(text, exports.PROMPT_SCORE_LIMITS.moveTextChars) }, criteria, verdicts };
+}
+/**
+ * Finds the one current section that retains a rule, its heading context kept as headings or in the body.
+ * Indexes are built on the first miss; candidates need the retained() lexical floor before alignment runs.
+ */
+function relocation(groups) {
+    let index;
+    const build = () => {
+        const shingleIndex = new Map(), termIndex = new Map(), sizes = [];
+        groups.forEach((group, g) => {
+            for (const shingle of shingles(group.text)) {
+                const list = shingleIndex.get(shingle);
+                if (list)
+                    list.push(g);
+                else
+                    shingleIndex.set(shingle, [g]);
+            }
+            sizes[g] = (0, prompt_corpus_1.splitUnits)(group.text).map((rule, r) => {
+                const set = terms(rule.text);
+                for (const term of set) {
+                    const list = termIndex.get(term);
+                    if (list)
+                        list.push([g, r]);
+                    else
+                        termIndex.set(term, [[g, r]]);
+                }
+                return set.size;
+            });
+        });
+        return { shingles: shingleIndex, terms: termIndex, sizes };
+    };
+    return (text, context) => {
+        if (!text.trim())
+            return null;
+        index ??= build();
+        const score = new Map();
+        const own = shingles(text);
+        for (const shingle of own)
+            for (const g of index.shingles.get(shingle) ?? [])
+                score.set(g, (score.get(g) ?? 0) + 1 / own.size);
+        const original = terms(text), shared = new Map();
+        for (const term of original)
+            for (const [g, r] of index.terms.get(term) ?? [])
+                shared.set(`${g}:${r}`, (shared.get(`${g}:${r}`) ?? 0) + 1);
+        for (const [key, common] of shared) {
+            const [g, r] = key.split(':').map(Number);
+            if (common / (original.size + index.sizes[g][r] - common) >= exports.PROMPT_SCORE_LIMITS.duplicateJaccard)
+                score.set(g, Math.max(score.get(g) ?? 0, 1));
+        }
+        const short = retentionTokens(text).length < 3;
+        const candidates = short ? groups.map((group, g) => [g, 1]).filter(([g]) => groups[g].text.toLowerCase().includes(text.trim().toLowerCase()))
+            : [...score].filter(([, value]) => value >= exports.PROMPT_SCORE_LIMITS.duplicateJaccard).sort((a, b) => b[1] - a[1]);
+        for (const [g] of candidates) {
+            const group = groups[g];
+            if (!context.every(heading => group.context.some(current => retainedRequirement(heading.t, current.t)) || retainedRequirement(heading.t, group.text)))
+                continue;
+            if (!retained(text, group.text))
+                continue;
+            const line = group.rules.find(rule => retained(text, rule.text))
+                ?? group.rules.map(rule => ({ rule, share: share(own, shingles(rule.text)) })).sort((a, b) => b.share - a.share)[0]?.rule;
+            return line?.source ?? group.sources[0];
+        }
+        return null;
+    };
 }

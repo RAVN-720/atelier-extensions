@@ -7,8 +7,8 @@ import { basename, join } from 'node:path'
 import { CALIBRATION_FIXTURES, calibrationCorpus, calibrationExpectations, runCalibration } from '../src/prompt-calibration'
 import { hashText, sectionHash, normalizeUnit, runBundles, splitSections, splitUnits, unitsOf, type Corpus, type CorpusBlock, type StageNodeRun } from '../src/prompt-corpus'
 import {
-  BLOCK_BUDGETS, terms, shingles, bundleMates, largestBundleUnits, sourceKey, originOf, heldRules, brokenPointers, pointerPaths, buildRequest, clarityQuestion, clarityQuestions, roleOnly, ROUTING_CLARITY, routingClarityQuestion, candidatePairs, CURRENT_PLACEMENT, estimateTokens, layerCriteria, memoryTokenLimit, pairQuestion, parseConfirmReply, PROMPT_SCORE_LIMITS, QUESTIONS, repoPointerChecks, rulesLost, snapshotRules, scoreCorpus, unitClarity,
-  type ConfirmJudge, type JudgementCache, type PointerChecks, type QuestionKind, type ScoreInput
+  BLOCK_BUDGETS, ruleMoves, moveCandidates, terms, shingles, bundleMates, largestBundleUnits, sourceKey, originOf, heldRules, brokenPointers, pointerPaths, buildRequest, clarityQuestion, clarityQuestions, roleOnly, ROUTING_CLARITY, routingClarityQuestion, candidatePairs, CURRENT_PLACEMENT, estimateTokens, layerCriteria, memoryTokenLimit, pairQuestion, parseConfirmReply, PROMPT_SCORE_LIMITS, QUESTIONS, repoPointerChecks, rulesLost, snapshotRules, scoreCorpus, unitClarity,
+  type ConfirmJudge, type Finding, type JudgementCache, type PointerChecks, type QuestionKind, type ScoreInput
 } from '../src/prompt-scorer'
 import type { Decide } from '../src/contracts'
 
@@ -652,7 +652,7 @@ describe('deterministic checks', () => {
     { name: 'complete existing rules plus an unrelated addition', blocks: [sourceBlock(file, [...halves, unrelated])], before: unchanged, lost: false },
     { name: 'halves scattered across unrelated sources', blocks: [sourceBlock('~/.claude/CLAUDE.md', [halves[0]]), sourceBlock('db:projects/p.instructions', [halves[1]])], lost: true },
     { name: 'same words without shingle coverage', blocks: [sourceBlock(file, halves.map(half => half.split(' ').reverse().join(' ')))], lost: true },
-    { name: 'different DB columns', source: 'db:workflow_nodes/n.goal', blocks: [sourceBlock('db:workflow_nodes/n.role', halves)], lost: true },
+    { name: 'moved to a different DB column', source: 'db:workflow_nodes/n.goal', blocks: [sourceBlock('db:workflow_nodes/n.role', halves)], lost: false },
     { name: 'more than three parts in one section', old: fragments.join(' '), blocks: [sourceBlock(file, fragments)], lost: false },
     { name: 'empty previous text', old: '', blocks: [sourceBlock(file, halves)], lost: true }
   ])('rules lost: $name', ({ old = original, source = `${file}:1`, blocks, before = [], lost }) => {
@@ -692,6 +692,155 @@ describe('deterministic checks', () => {
     const current = { ...sourceBlock(extension, ['Read the project ledger before dispatching.', 'Wait for 10 minutes before retrying.']), previousSources: [core] }
     expect(rulesLost(snapshotRules(unitsOf([old])), unitsOf([current])).map(finding => finding.quote))
       .toEqual(['Wait for 30 minutes before retrying.'])
+  })
+
+  describe('rules moved to another source', () => {
+    const approval = 'Send the customer email only after the user approves the draft.'
+    const worktree = 'Edit the project only in your own git worktree; the project checkout is shared.'
+    const goal = 'db:workflow_nodes/dev.goal', standard = 'src/main/agent-instructions.ts#DEV_STANDARD'
+    const before = snapshotRules(unitsOf([sourceBlock(goal, [approval, worktree, 'Report the commit SHA.'])]))
+
+    it('names the new home of a rule that moved out of a node goal', () => {
+      const result = ruleMoves(before, unitsOf([sourceBlock(goal, ['Report the commit SHA.']), sourceBlock(standard, [worktree, approval])]))
+      expect(result.lost).toEqual([])
+      expect(result.moved.map(({ dimension, source, target, quote }) => ({ dimension, source, target, quote }))).toEqual([
+        { dimension: 'rules_moved', source: `${goal}`, target: standard, quote: approval },
+        { dimension: 'rules_moved', source: `${goal}`, target: standard, quote: worktree }
+      ])
+      expect(result.moved[0].fix).toBe(`Moved: ${goal} → ${standard}. Nothing to restore.`)
+    })
+
+    it.each([
+      ['deleted everywhere', []],
+      ['kept elsewhere without its approval condition', ['Send the customer email with the draft.']],
+      ['split across two sources', ['Send the customer email.'], ['Only after the user approves the draft.']]
+    ])('still counts a protective rule %s', (_name, elsewhere, other = []) => {
+      const units = unitsOf([sourceBlock(goal, [worktree, 'Report the commit SHA.']), sourceBlock(standard, elsewhere), sourceBlock('docs/other.md', other)].filter(block => block.text))
+      const result = ruleMoves(before, units)
+      expect(result.lost.map(finding => [finding.dimension, finding.quote])).toEqual([['rules_lost', approval]])
+      expect(result.moved).toEqual([])
+    })
+
+    it('moves a rule only with its heading condition', () => {
+      const old = snapshotRules(unitsOf([{ ...sourceBlock('docs/release.md', []), text: `# Customer projects\n\n- ${approval}\n- Report the commit SHA.` }]))
+      const without = unitsOf([sourceBlock('docs/release.md', ['Report the commit SHA.']), sourceBlock(standard, ['Send the email only after the user approves the draft.'])])
+      expect(ruleMoves(old, without).lost.map(finding => finding.quote)).toEqual(['Customer projects'])
+      const whole = unitsOf([sourceBlock('docs/release.md', ['Tag the release.']), { ...sourceBlock('docs/customers.md', []), text: `# Customer projects\n\n- ${approval}\n- Report the commit SHA.\n- Tag the customer release.` }])
+      expect(ruleMoves(old, whole)).toMatchObject({ lost: [], moved: [{ source: 'docs/release.md:3', target: 'docs/customers.md:3' }] })
+      const split = unitsOf([{ ...sourceBlock('docs/customers.md', []), text: `# Customer projects\n\n- ${approval}` }, { ...sourceBlock('docs/reports.md', []), text: '# Customer projects\n\n- Report the commit SHA.' }])
+      expect(ruleMoves(old, split).moved.map(finding => [finding.quote, finding.target])).toEqual([[approval, 'docs/customers.md:3'], ['Report the commit SHA.', 'docs/reports.md:3']])
+      const half = unitsOf([{ ...sourceBlock('docs/customers.md', []), text: `# Customer projects\n\n- ${approval}` }, sourceBlock('docs/reports.md', ['Report the commit SHA.'])])
+      expect(ruleMoves(old, half)).toMatchObject({ lost: [{ quote: 'Customer projects' }], moved: [] })
+    })
+
+    it('counts only lost rules in a scored run and keeps moves in its findings', async () => {
+      const blocks = [sourceBlock(goal, ['Report the commit SHA.']), sourceBlock(standard, [worktree])]
+      const corpus = { blocks, units: unitsOf(blocks), globalHashes: {}, bundles: runBundles(blocks, [], []) }
+      const previous = { scores: { duplication: 100, contradiction: 100, clarity: 100, layering: 100, length: 100, score: 100 }, units: before }
+      const result = await scoreCorpus(input({ corpus, previous }))
+      expect(result.rulesLost).toBe(1)
+      expect(result.findings.filter(finding => finding.dimension === 'rules_lost').map(finding => finding.quote)).toEqual([approval])
+      expect(result.findings.filter(finding => finding.dimension === 'rules_moved').map(finding => [finding.quote, finding.target])).toEqual([[worktree, standard]])
+    })
+  })
+
+  describe('rules kept in other words', () => {
+    const goal = 'db:workflow_nodes/dev.goal', standard = 'src/main/agent-instructions.ts#DEV_STANDARD'
+    const worktree = 'Change a project only in your own git worktree, never in its checkout.'
+    const reworded = "Work in your own git worktree; the project's checkout is shared."
+    const approval = 'Send the customer email only after the user approves the draft.'
+    const weakened = 'Send the customer email with the draft.'
+    const scores = { duplication: 100, contradiction: 100, clarity: 100, layering: 100, length: 100, score: 100 }
+    /** Places each lost rule on the current text `same` maps it to; any other moved question gets none. */
+    const meaningJudge = (same: Record<string, string>) => {
+      const rest = auditJudge()
+      return vi.fn<Decide>(async request => {
+        const answers = await rest(request)
+        for (const [id, question] of Object.entries(request.questions)) {
+          if (!question.instructions.startsWith(`items.${id}.rule is a rule the instructions used to state`)) continue
+          const rule = (request.state as { items: Items }).items[id].rule as string
+          answers[id] = Object.keys(question.criteria).find(key => key !== 'none' && bare(String(question.criteria[key])) === same[rule]) ?? 'none'
+        }
+        return answers
+      })
+    }
+    const scored = (current: string[], over: Partial<ScoreInput> = {}, units = snapshotRules(unitsOf([sourceBlock(goal, [worktree, approval, 'Report the commit SHA.'])]))) => {
+      const blocks = [sourceBlock(goal, ['Report the commit SHA.']), sourceBlock(standard, current)]
+      return scoreCorpus(input({ corpus: { blocks, units: unitsOf(blocks), globalHashes: {}, bundles: runBundles(blocks, [], []) }, previous: { scores, units }, ...over }))
+    }
+    const moves = (result: { findings: Finding[] }) => result.findings.filter(finding => finding.dimension === 'rules_moved').map(finding => [finding.quote, finding.source, finding.target])
+    const losses = (result: { findings: Finding[] }) => result.findings.filter(finding => finding.dimension === 'rules_lost').map(finding => finding.quote)
+
+    it('marks a rule Jev finds kept in other words as moved, with its new home', async () => {
+      const result = await scored([reworded, approval], { decide: meaningJudge({ [worktree]: reworded }) })
+      expect(result.rulesLost).toBe(0)
+      expect(moves(result)).toEqual([[approval, goal, standard], [worktree, goal, standard]])
+      expect(result.findings.find(finding => finding.quote === worktree)?.fix).toBe(`Same meaning: ${goal} → ${standard}. Nothing to restore.`)
+    })
+
+    it('still counts a protective rule whose closest current text drops its approval', async () => {
+      const decide = meaningJudge({ [worktree]: reworded })
+      const result = await scored([reworded, weakened], { decide })
+      expect(result.rulesLost).toBe(1)
+      expect(losses(result)).toEqual([approval])
+      // Jev was asked about the weakened text and answered none.
+      expect(decide.mock.calls.some(([request]) => Object.values(request.questions).some(question => Object.values(question.criteria).some(text => bare(text) === weakened)))).toBe(true)
+    })
+
+    it('counts a rule as lost without asking when no current rule shares its terms, numbers and code spans', async () => {
+      const budget = 'Ask before spending more than US$20 on `npm run e2e`.'
+      const units = snapshotRules(unitsOf([sourceBlock(goal, [budget, 'Report the commit SHA.'])]))
+      const decide = meaningJudge({ [budget]: 'Ask before spending more than US$50 on `npm run e2e`.' })
+      const result = await scored(['Ask before spending more than US$50 on `npm run e2e`.', 'Ask before spending more than US$20 on tests.'], { decide }, units)
+      expect(losses(result)).toEqual([budget])
+      expect(decide.mock.calls.some(([request]) => Object.values(request.questions).some(question => question.instructions.includes('used to state')))).toBe(false)
+      const deleted = await scored(['Tag the release.'], { decide: meaningJudge({}) })
+      expect(losses(deleted)).toEqual([worktree, approval])
+    })
+
+    it('offers a rule split into neighbouring bullets as one text, and one copy of a repeated template', () => {
+      const core = 'src/main/agent-instructions.ts#ATELIER_CORE'
+      const blocks = [
+        sourceBlock(core, ['Ask the user before:', 'spend over the approved budget (default US$20 or hours of runs)', 'production writes nobody approved', 'Report the commit SHA.']),
+        ...['Northwind', 'Contoso', 'Fabrikam'].map(name => sourceBlock(`db:owners/${name}.loop`, [`Own the "${name}" project: keep its tasks moving and coordinate its work.`])),
+        sourceBlock('src/main/agent-instructions.ts#STAGE_RULES', [reworded, 'Keep output per command under about 4K tokens.'])
+      ]
+      const nominate = moveCandidates(unitsOf(blocks))
+      expect(nominate('User-only: spend over budget (default US$20 or hours of runs) and unapproved production writes.')).toEqual([{
+        text: 'spend over the approved budget (default US$20 or hours of runs)\nproduction writes nobody approved', source: core
+      }])
+      const homes = nominate("Implement the task in your own git worktree, keeping others' work intact.").map(candidate => candidate.source)
+      expect(homes).toContain('src/main/agent-instructions.ts#STAGE_RULES')
+      expect(homes.filter(source => source.startsWith('db:owners/'))).toHaveLength(1)
+      expect(nominate('Ask before spending more than US$50 on runs.')).toEqual([])
+    })
+
+    it('counts a deleted approval rule as lost even when Jev would place every question', async () => {
+      const send = '寄給客戶的信需核准才可送出。'
+      const units = snapshotRules(unitsOf([sourceBlock(goal, [send, 'Report the commit SHA.'])]))
+      const decide = meaningJudge({})
+      const deleted = await scored(['寄給客戶的信先存成草稿。', 'Tag the release.'], { decide }, units)
+      expect([deleted.rulesLost, losses(deleted)]).toEqual([1, [send]])
+      const kept = await scored(['客戶信件需經核准才可送出。'], { decide: meaningJudge({ [send]: '客戶信件需經核准才可送出。' }) }, units)
+      expect([kept.rulesLost, moves(kept)]).toEqual([0, [[send, goal, standard]]])
+    })
+
+    it('without Jev counts every rule missing word for word', async () => {
+      const result = await scored([reworded, approval], { decide: null })
+      expect(losses(result)).toEqual([worktree])
+    })
+
+    it('holds an unanswered rule in the baseline for a later run, then counts it', async () => {
+      const waiting = await scored([reworded, approval], { decide: meaningJudge({ [worktree]: reworded }), budget: { take: () => false, failed: vi.fn() } })
+      expect(waiting.rulesLost).toBe(0)
+      expect(waiting.partial).toBe(true)
+      expect(waiting.held).toMatchObject([{ t: worktree, s: goal, rules: [{ t: worktree, s: goal }], w: 1 }])
+      const answered = await scored([reworded, approval], { decide: meaningJudge({ [worktree]: reworded }) }, waiting.held)
+      expect([answered.rulesLost, moves(answered)]).toEqual([0, [[worktree, goal, standard]]])
+      const late = await scored([reworded, approval], { decide: meaningJudge({}), budget: { take: () => false, failed: vi.fn() } }, [{ ...waiting.held[0], w: PROMPT_SCORE_LIMITS.moveWaitRuns }])
+      expect([late.rulesLost, late.held]).toEqual([1, []])
+      expect(late.findings.find(finding => finding.dimension === 'rules_lost')?.fix).toMatch(/^Its meaning check got no answer in 14 runs\./)
+    })
   })
 
   it('wires split-only edits through scoring and handles the first run', async () => {
