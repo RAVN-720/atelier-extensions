@@ -274,9 +274,9 @@ function syncWorkPoints(db: Database.Database, now: number): void {
   db.transaction(() => {
     const deleted = db.prepare(sql.exclude).run(now).changes
     // Releases up to 1.3.33 appended their package identity to an unchanged standard.
+    // Checks are append-only: the database role cannot update them, so drift counts from here.
     const version = workPointsVersion()
     const adopted = db.prepare(sql.adopt).run(version, `${version}/`).changes
-    db.prepare(sql.adoptChecks).run(version, `${version}/`)
     if (adopted) db.prepare(sql.markChanged).run(String(now))
     // Only ledger rows change here. Page by the stable task rowid, never by
     // offset into the shrinking eligible set. Keep all 64 cursor bits as text.

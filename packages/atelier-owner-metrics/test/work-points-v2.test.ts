@@ -144,7 +144,8 @@ describe('work points v2 against the database', () => {
     await pass(NOW + 1)
     expect(credited()).toBe(8)
     expect(row(other)?.version).toBe('v2/anchors-older/atelier-owner-metrics@1.3.33:abc')
-    expect(workPointsDrift(db(), NOW + 1).checks).toBe(1)
+    // The production role may only add checks, so an old one keeps its stamp.
+    expect(db().prepare('SELECT version FROM work_points_v2_checks').pluck().all()).toEqual([`${WORK_POINTS_VERSION}/atelier-owner-metrics@1.3.33:abc`])
     expect(judge).not.toHaveBeenCalled()
     const changedAt = () => (db().prepare("SELECT value FROM efficiency_meta WHERE key='work_points_v2_changed_at'").get() as { value: string }).value
     expect(changedAt()).toBe(String(NOW + 1))
