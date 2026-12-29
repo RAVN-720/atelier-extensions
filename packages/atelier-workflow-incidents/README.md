@@ -76,3 +76,11 @@ ended more than 72 hours before the sweep is marked `excluded` with
 100, so the backlog from earlier versions empties after the upgrade. Signals
 carry `sourceEndedAt`, and an end older than 72 hours never bumps a signal's
 `updatedAt`. Existing signals are left as they are.
+
+1.2.11 needs a core build that admits its four new queue reads (the `backlog`
+and `newest` statements in `src/discovery-plan.json`, once per status). Core's
+workspace PostgreSQL connection refuses any statement it has not registered, so
+an older core stops every sweep with `Invalid workspace PostgreSQL operation`.
+Release 1.2.11 only after the daemon runs a core that lists them under
+"Workflow incidents 1.2.11" in `official.rs`. A change to either statement needs
+the same core change first.
