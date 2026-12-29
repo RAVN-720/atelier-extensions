@@ -27,25 +27,19 @@ pub extern "C" fn remaining(base: usize, count: usize, weight: usize) -> usize {
 }
 
 #[no_mangle]
-pub extern "C" fn assessment(verdict: i32, avoidable: bool, attempts: f64) -> u32 {
-    if avoidable || matches!(verdict, 0 | 1) {
-        2 // assess and attach a signal
-    } else if verdict == 3 && attempts < 3. {
-        0 // retry unknown
-    } else {
-        1 // assessed
-    }
+pub extern "C" fn attaches_signal(verdict: i32, avoidable: bool) -> bool {
+    avoidable || matches!(verdict, 0 | 1)
+}
+
+/// Ends before this moment are backlog: never judged and never a new signal.
+#[no_mangle]
+pub extern "C" fn stale_before(now: f64) -> f64 {
+    now - 259_200_000.
 }
 
 #[no_mangle]
-pub extern "C" fn retry_delay(attempts: f64, capped: bool) -> u32 {
-    let attempts = attempts as u32;
-    let (start, exponent) = if capped {
-        (1_800_000, attempts.saturating_sub(1).min(4))
-    } else {
-        (30_000, attempts.min(10))
-    };
-    (start << exponent).min(21_600_000)
+pub extern "C" fn retry_delay(attempts: f64) -> u32 {
+    (30_000 << (attempts as u32).min(10)).min(21_600_000)
 }
 
 #[test]
@@ -70,14 +64,11 @@ fn exact_fragment_costs() {
 
 #[test]
 fn assessment_policy() {
-    assert_eq!(assessment(3, false, 2.), 0);
-    assert_eq!(assessment(3, false, 3.), 1);
-    assert_eq!(assessment(3, true, 1.), 2);
-    assert_eq!(assessment(2, true, 1.), 2);
-    assert_eq!(assessment(1, false, 1.), 2);
-    assert_eq!(retry_delay(1., false), 60_000);
-    assert_eq!(retry_delay(1., true), 1_800_000);
-    for capped in [true, false] {
-        assert_eq!(retry_delay(22., capped), 21_600_000);
+    for verdict in -1..4 {
+        assert!(attaches_signal(verdict, true));
+        assert_eq!(attaches_signal(verdict, false), matches!(verdict, 0 | 1));
     }
+    assert_eq!(stale_before(259_200_001.), 1.);
+    assert_eq!(retry_delay(1.), 60_000);
+    assert_eq!(retry_delay(22.), 21_600_000);
 }

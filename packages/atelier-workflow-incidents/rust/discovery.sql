@@ -35,3 +35,9 @@ SELECT r.node_id,r.visit_id,r.status,substr(r.error,1,12001) AS error,r.error_co
       substr(n.goal,1,4001) AS goal,substr(w.name,1,601) AS workflow_name
       FROM task_stage_records r JOIN tasks t ON t.id=r.task_id LEFT JOIN workflow_nodes n ON n.id=r.node_id
       LEFT JOIN workflows w ON w.id=COALESCE(n.workflow_id,t.workflow_id) WHERE r.id=?
+
+-- backlog
+SELECT body FROM workflow_incident_ends WHERE host=? AND status='{status}' AND next_at>=0 AND ended_at<? ORDER BY next_at LIMIT 50
+
+-- newest
+SELECT body FROM workflow_incident_ends WHERE host=? AND status='{status}' AND ended_at>=? AND next_at<=? ORDER BY ended_at DESC,id DESC LIMIT 1
