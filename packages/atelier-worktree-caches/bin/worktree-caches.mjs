@@ -628,11 +628,15 @@ function runAttribution(manifest, deps, locate) {
   return { assign, counters, runsStatus }
 }
 
+// Home-relative layouts. atelier-work holds projects; the others hold worktrees directly.
+// macOS workers export ~/atelier-worktrees.noindex as ATELIER_WORKTREE_ROOT (Spotlight skips it).
+const HOME_ROOTS = ['atelier-work', 'worktrees', 'atelier-worktrees', 'atelier-worktrees.noindex']
+
 async function discover(manifest, deps, cacheOnly) {
   const candidates = new Map(), main = new Set(), repos = new Set(), discoveryErrors = [], failedRoots = []
   const staleRegistrations = [], missingRepositories = []
   const unresolved = [], repositoryRoots = new Map(), mains = new Map(), boundaries = new Map()
-  const fixed = ['atelier-work', 'worktrees', 'atelier-worktrees'].map(name => join(manifest.home, name))
+  const fixed = HOME_ROOTS.map(name => join(manifest.home, name))
   // atelier-work holds projects. Only the dedicated layouts contain direct worktree children.
   const worktreeRoots = new Set(fixed.slice(1))
   const excludedChildren = new Map()
@@ -2876,7 +2880,7 @@ async function buildLedger(manifest, inventory, deps) {
   for (const [repo, path] of checkouts) worktrees[repo].bytes += total.get(path) ?? 0
   const cached = await queueSizes(targets.map(([, path]) => ({ path })), deps)
   for (const [repo, path] of targets) caches[repo] += cached.get(path) ?? 0
-  const fixed = ['atelier-work', 'worktrees', 'atelier-worktrees'].map(name => join(manifest.home, name)).filter(lexicalExists)
+  const fixed = HOME_ROOTS.map(name => join(manifest.home, name)).filter(lexicalExists)
   for (const root of fixed) roots[root] = (await queueSizes([{ path: root }], deps)).get(root) ?? null
   return { domain: 'worktree-ledger', at: new Date(deps.now()).toISOString(), caches, worktrees, roots }
 }
@@ -3526,7 +3530,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
     if (report.availableBefore === null) markIncomplete('volume')
     // Processes inside a checkout without a marker name its owner task.
     try {
-      const roots = [...['atelier-work', 'worktrees', 'atelier-worktrees'].map(name => join(manifest.home, name)),
+      const roots = [...HOME_ROOTS.map(name => join(manifest.home, name)),
         ...manifest.repositories.flatMap(repo => [repo, repo + '-worktrees'])]
       deps.sightingsList = await deps.sightings(roots)
     } catch { deps.sightingsList = [] }

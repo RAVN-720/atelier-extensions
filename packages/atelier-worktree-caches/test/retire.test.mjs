@@ -37,8 +37,8 @@ afterEach(() => rmSync(root, { recursive: true, force: true }))
 
 // A linked checkout on its own branch with a dependency cache, aged so
 // every time-based rule other than the one under test is satisfied.
-function tree(name, { owner = 'finished', finishedAt = NOW - 60 * HOUR, hours = 60, env = 'copy' } = {}) {
-  const path = join(home, 'atelier-worktrees', name)
+function tree(name, { owner = 'finished', finishedAt = NOW - 60 * HOUR, hours = 60, env = 'copy', under = 'atelier-worktrees' } = {}) {
+  const path = join(home, under, name)
   sh(repo, 'worktree', 'add', '-q', '-b', name, path, 'main')
   file(join(path, 'node_modules/leaf/index.js'))
   if (env === 'copy') file(join(path, '.env'), readFileSync(join(repo, '.env')))
@@ -276,6 +276,31 @@ it('labels checked passes and writes one ledger line a day', async () => {
   expect(Object.keys(ledger[0].roots)).toEqual([join(home, 'atelier-worktrees')])
   await run({}, { ledger: true })
   expect(history().filter(row => row.domain === 'worktree-ledger')).toHaveLength(1)
+})
+
+// macOS workers export ~/atelier-worktrees.noindex as ATELIER_WORKTREE_ROOT; checkouts there get the same rules.
+it('finds checkouts under the macOS .noindex root and protects them like the others', async () => {
+  const under = 'atelier-worktrees.noindex', noindex = join(home, under)
+  const done = tree('nectarine', { under }), open = tree('apricot', { under, owner: 'active' })
+  const busy = tree('date', { under }), draft = tree('lime', { under })
+  file(join(draft, 'notes/plan.md'), 'draft\n'); settle(draft)
+  const seen = []
+  const report = await run({}, {
+    ledger: true,
+    scan: async () => ({ commands: [], openPaths: [join(busy, 'src/app.ts')] }),
+    sightings: async roots => { seen.push(...roots); return [] }
+  })
+  expect(seen).toContain(noindex)
+  expect(existsSync(done)).toBe(false)
+  expect(removal(report).deleted.map(row => row.name).sort()).toEqual([draft, done].sort())
+  expect(sh(repo, 'show', 'refs/atelier/archive/lime/lime:notes/plan.md')).toBe('draft\n')
+  expect(readFileSync(join(open, 'src/app.ts'), 'utf8')).toBe('export const app = 1\n')
+  expect(record(report, open).reason).toBe('task-active')
+  expect(existsSync(join(busy, 'src/app.ts'))).toBe(true)
+  expect(record(report, busy).retire).toBe('in-use')
+  const ledger = readFileSync(join(data, 'artifact-retention', 'history.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
+    .filter(row => row.domain === 'worktree-ledger')
+  expect(Object.keys(ledger[0].roots)).toEqual([noindex])
 })
 
 it('reads task ids from process environments under the roots', async () => {
