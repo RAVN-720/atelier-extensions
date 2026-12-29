@@ -2,7 +2,7 @@
 // node tools/start-check.mjs [--out out]
 import { execFile } from 'node:child_process'
 import { cpSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { createRequire, registerHooks } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -60,6 +60,19 @@ function activate(dir, { name: id, version, main, contributes = {} }) {
       registerProvider: register('calendarProviders', methods('status', 'source', 'listSources', 'selectCalendars', 'startAuth', 'connect', 'disconnect'))
     }
   }
+  // Preserve the loaded source, including SQL probes. Function.toString() can
+  // differ from the staged file when the recorder rewrites the activation body.
+  const sources = new Map()
+  const prefix = pathToFileURL(dir + sep).href
+  registerHooks({
+    load(url, context, next) {
+      const loaded = next(url, context)
+      if (url.startsWith(prefix) && /\.[cm]?js$/.test(url) && loaded.source != null) {
+        sources.set(fileURLToPath(url), loaded.source.toString())
+      }
+      return loaded
+    }
+  })
   const extension = require(join(dir, main))
   if (!callable(extension?.activate) || (extension.deactivate !== undefined && !callable(extension.deactivate))) {
     throw new Error('Expected activate(context) and optional deactivate()')
@@ -71,9 +84,8 @@ function activate(dir, { name: id, version, main, contributes = {} }) {
     // After activate returns the stack no longer contains its frame. Locate the
     // function in the loaded package, including a re-export from a nested file.
     const source = Function.prototype.toString.call(extension.activate)
-    for (const path of Object.keys(require.cache)) {
-      if (!path.startsWith(dir + sep) || !/\.[cm]?js$/.test(path)) continue
-      const text = readFileSync(path, 'utf8'), offset = text.indexOf(source)
+    for (const [path, text] of sources) {
+      const offset = text.indexOf(source)
       if (offset >= 0) throw new Error(`${reason}\n    at activate (${path}:${text.slice(0, offset).split('\n').length})`)
     }
     throw new Error(reason)
