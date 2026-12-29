@@ -34,12 +34,32 @@ export function validate(env, head, digest) {
   }
 }
 
+// The manual entry shares checkRelease with auto-dist.mjs: the hosted build (including the package
+// start check), the private scan and the SQL gate. A failed or pending check prints no fingerprint.
+export async function releaseInputs({ check, print = console.log, fail = console.error }) {
+  let result
+  try {
+    result = await check({ checkOnly: true })
+  } catch {
+    fail('Public distribution check failed. Inspect the hosted checks and the local scanner.')
+    return null
+  }
+  const match = /^scan passed ([0-9a-f]{40}) ([0-9a-f]{64})$/.exec(result)
+  if (!match) {
+    fail('No release inputs: ' + result)
+    return null
+  }
+  const inputs = 'source=' + match[1] + ' output=' + match[2]
+  print(inputs)
+  return inputs
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const root = process.cwd()
-  const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim()
-  const sourceSha = git('rev-parse', 'HEAD')
-  const digest = () => fingerprint(join(root, 'out'))
   if (process.argv[2] === 'publish') {
+    const root = process.cwd()
+    const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim()
+    const sourceSha = git('rev-parse', 'HEAD')
+    const digest = () => fingerprint(join(root, 'out'))
     const { publishDist } = await import('./ci-publish.mjs')
     const check = () => {
       validate(process.env, sourceSha, digest())
@@ -48,10 +68,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     check()
     console.log(publishDist({ root, sourceSha, beforePush: check }))
   } else {
-    // Run the private scan directly before issuing the release inputs.
-    const before = digest()
-    execFileSync('npm', ['run', 'scan'], { stdio: 'inherit' })
-    if (digest() !== before || git('status', '--porcelain', '--untracked-files=no')) throw new Error('Source or output changed')
-    console.log('source=' + sourceSha + ' output=' + before)
+    // Manual recovery prints release inputs only after the scheduled publisher's own checks.
+    process.umask(0o077)
+    const { checkRelease } = await import('./auto-dist.mjs')
+    if (!await releaseInputs({ check: checkRelease })) process.exitCode = 1
   }
 }

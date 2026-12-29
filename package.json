@@ -13,6 +13,7 @@
     "test:affected": "node tools/affected.mjs",
     "test": "node --test \"tools/test/*.test.mjs\" && node tools/workspaces.mjs test",
     "check:sql": "node tools/check-sql.mjs",
+    "check:start": "node tools/start-check.mjs out",
     "stage": "node tools/stage-dist.mjs",
     "scan": "\"$HOME/atelier/node_modules/.bin/tsx\" tools/ci-scan.mjs --report",
     "verify": "node tools/verify-dist.mjs"

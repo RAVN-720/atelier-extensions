@@ -26,11 +26,12 @@ jobs:
         with:
           node-version: 22.24.0
       - run: npm ci && npm run build
-      - name: Record shipped SQL during affected tests
+      - name: Record shipped SQL during affected tests and package start
         env:
           ATELIER_SQL_RECORDINGS: ${{ runner.temp }}/sql-recordings
         run: |
           NODE_OPTIONS="--require=$PWD/tools/sql-record.cjs" npm run test:affected && npm run stage && npm run verify || exit 1
+          NODE_OPTIONS="--require=$PWD/tools/sql-record.cjs" npm run check:start || exit 1
           node tools/sql-list.mjs out "$ATELIER_SQL_RECORDINGS" "$RUNNER_TEMP/sql-list.json"
       - uses: actions/upload-artifact@v4
         with:

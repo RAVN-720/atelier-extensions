@@ -1,11 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { checkRelease, eligible } from '../auto-dist.mjs'
-import { fingerprint } from '../public-dist.mjs'
+import { fingerprint, releaseInputs } from '../public-dist.mjs'
 import { sqlList } from '../sql-list.mjs'
-import { manifest, writeTree } from './helpers.mjs'
+import { startCheck } from '../start-check.mjs'
+import { manifest, tempDir, writeTree } from './helpers.mjs'
 
 const head = 'a'.repeat(40)
 const repo = { id: 1484715650, owner: { id: 96278763 }, full_name: 'RAVN-720/atelier-extensions', private: false, fork: false }
@@ -67,8 +68,9 @@ function fixture({ candidate = build, previous = [], advanced = false, tamper = 
     checks.push(input)
     return { applicable: true, results: [{ approved: allow(), unknown: false, missingTables: [], missingRights: [] }] }
   }
-  return { requests, logs, checks,
-    check: checkOnly => checkRelease({run,scan,checkOnly,check,cache:null,log:line=>logs.push(line)}), output: () => output, cleaned: () => !source || !existsSync(source) }
+  const options = { run, scan, check, cache: null, log: line => logs.push(line) }
+  return { requests, logs, checks, options,
+    check: checkOnly => checkRelease({...options,checkOnly}), output: () => output, cleaned: () => !source || !existsSync(source) }
 }
 
 test('a verified push can only dispatch the existing digest-bound publisher after scanning both trees', async () => {
@@ -109,7 +111,78 @@ test('the push build has read permissions on a hosted runner and no publishing c
   assert.match(workflow, /runs-on: ubuntu-latest/)
   assert.match(workflow, /contents: read/)
   assert.match(workflow, /npm run test:affected && npm run stage && npm run verify/)
+  // A package that cannot start fails this build, so the scanner never sees a successful run to dispatch.
+  assert.match(workflow, /npm run verify \|\| exit 1\n\s+NODE_OPTIONS="--require=\$PWD\/tools\/sql-record.cjs" npm run check:start \|\| exit 1\n\s+node tools\/sql-list.mjs/)
   assert.doesNotMatch(workflow,/self-hosted|secrets\.|contents: write|pull_request/)
+  const publish = readFileSync(new URL('../../.github/workflows/public-dist.yml', import.meta.url),'utf8')
+  assert.match(publish, /npm run stage && npm run verify && npm run check:start\n/)
+  assert.equal(JSON.parse(readFileSync(new URL('../../package.json', import.meta.url),'utf8')).scripts['check:start'], 'node tools/start-check.mjs out')
+})
+
+function startFixture(t, packages) {
+  const out = tempDir(t)
+  writeTree(out, { 'index.json': { extensions: Object.keys(packages) } })
+  for (const [id, { source, extra = {}, files = {} }] of Object.entries(packages)) {
+    writeTree(out, { [id + '/package.json']: manifest(id, extra), [id + '/index.cjs']: source, ...Object.fromEntries(Object.entries(files).map(([name, text]) => [id + '/' + name, text])) })
+  }
+  return out
+}
+
+test('the hosted start check activates each staged package once and blocks any that cannot start', t => {
+  const good = `exports.activate = ctx => {
+    const db = ctx.workspace.openStore()
+    // Lowercase and assembled at run time, so a source text scan would not see it.
+    db.exec(['create table if not exists', 'demo', '(id TEXT PRIMARY KEY)'].join(' '))
+    ctx.features.register('demo', {})
+    ctx.commands.register('started.list', async () => db.prepare('SELECT id FROM demo').all())
+    const timer = setInterval(() => {}, 1000)
+    ctx.onDispose(() => clearInterval(timer))
+    ctx.workspace.taskOutbox.subscribe(() => {})
+  }`
+  const out = startFixture(t, {
+    started: { source: good, extra: { contributes: { features: ['demo'], commands: ['started.list'], background: true } } },
+    thrown: { source: "exports.activate = () => { require('./queue.cjs').createQueue() }", files: { 'queue.cjs': "exports.createQueue = () => { throw new Error('Unreviewed extension store statement') }" } },
+    missing: { source: "exports.activate = ctx => { require('./workspace.cjs'); ctx.features.register('demo', {}) }" },
+    pending: { source: 'exports.activate = async ctx => { ctx.features.register("demo", {}) }' },
+    partial: { source: 'exports.activate = () => {}' },
+    hung: { source: 'exports.activate = () => { for (;;) {} }' },
+    manifest: { source: 'exports.activate = ctx => ctx.features.register("demo", {})', extra: { main: undefined } }
+  })
+  const logs = [], records = tempDir(t)
+  const hook = new URL('../sql-record.cjs', import.meta.url).pathname
+  const failures = startCheck({ out, timeout: 5_000, log: line => logs.push(line),
+    env: { ...process.env, ATELIER_SQL_RECORDINGS: records, NODE_OPTIONS: '--require=' + JSON.stringify(hook) } })
+  assert.deepEqual(logs, ['start ok started@1.0.0'])
+  assert.deepEqual(failures, [
+    'thrown@1.0.0 activate failed: Unreviewed extension store statement (at exports.createQueue (queue.cjs:1:37))',
+    "missing@1.0.0 activate failed: Cannot find module './workspace.cjs' (at exports.activate (index.cjs:1:29))",
+    'pending@1.0.0 activate failed: activate() must be synchronous',
+    'partial@1.0.0 activate failed: Extension did not register every declared contribution: demo',
+    'hung@1.0.0 activate failed: did not finish activation within 5 s'
+  ])
+  // Start-time statements join the SQL inventory the installed gate sends to production.
+  const recorded = readdirSync(records).flatMap(name => readFileSync(join(records, name), 'utf8').trim().split('\n')).map(row => JSON.parse(row))
+  assert.deepEqual(recorded.map(([[id, file], sql]) => [id, file, sql]), [
+    ['started', 'index.cjs', 'create table if not exists demo (id TEXT PRIMARY KEY)']
+  ])
+  assert.deepEqual(startCheck({ out: startFixture(t, { started: { source: good, extra: { contributes: { features: ['demo'], commands: ['started.list'] } } } }), log: () => {} }), [])
+})
+
+test('manual recovery prints release inputs only when the scheduled checks pass', async () => {
+  const printed = [], failed = []
+  const manual = f => releaseInputs({ check: options => checkRelease({ ...f.options, ...options }), print: line => printed.push(line), fail: line => failed.push(line) })
+  for (const f of [fixture({ allow: () => false }), fixture({ hits: true }), fixture({ missing: true }), fixture({ candidate: { ...build, conclusion: 'failure' } }), fixture({ advanced: true })]) {
+    assert.equal(await manual(f), null)
+    assert.equal(f.requests.length, 0)
+  }
+  assert.deepEqual(printed, [])
+  assert.equal(failed.length, 5)
+  assert.match(failed[3], /^No release inputs: waiting for a successful build/)
+  const f = fixture()
+  assert.equal(await manual(f), 'source=' + head + ' output=' + f.output())
+  assert.deepEqual(printed, ['source=' + head + ' output=' + f.output()])
+  assert.deepEqual(f.checks, [{ id: 'demo', statements: ['SELECT 1'] }])
+  assert.equal(f.requests.length, 0)
 })
 
 test('blocking before dispatch never consumes publication attempts, including on repeated polls', async () => {
