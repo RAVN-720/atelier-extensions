@@ -48,6 +48,7 @@ export function selection(paths, sources, extra = []) {
   for (const path of paths) {
     if (owner(path)) names.add(owner(path))
     if (owner(path) === 'atelier-owner-metrics') check('owner-sql')
+    if (['tools/start-check.mjs', 'tools/lib/manifest.mjs', 'tools/sql-record.cjs', 'tools/check-sql.mjs'].includes(path)) check('start-check')
     if (/^tools\/sql-(calls|list|record|gate|exempt)\./.test(path)) check('sql-list', 'sql-gate', 'owner-sql', 'auto-dist')
     if (/^packages\/[^/]+\/(package|extension)\.json$/.test(path)) {
       check('stage-dist', 'verify-dist')

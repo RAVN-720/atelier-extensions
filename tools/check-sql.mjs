@@ -21,9 +21,11 @@ try {
   git('archive', '-o', join(work, 'base.tar'), base)
   execFileSync('tar', ['-xf', join(work, 'base.tar'), '-C', dist])
   const hook = join(REPO_ROOT, 'tools/sql-record.cjs')
-  execFileSync('npm', ['run', 'test:affected'], { stdio: 'inherit', cwd: REPO_ROOT,
+  const record = (...args) => execFileSync('npm', ['run', ...args], { stdio: 'inherit', cwd: REPO_ROOT,
     env: { ...process.env, ATELIER_SQL_RECORDINGS: records, NODE_OPTIONS: '--require=' + JSON.stringify(hook) } })
+  record('test:affected')
   stage({ out })
+  record('check:start', '--', '--out', out)
   const exemptions = join(REPO_ROOT, 'tools/sql-exempt.json')
   writeFileSync(artifact, JSON.stringify(applyExemptions(sqlList(out, records), exemptions)))
   const cache = join(homedir(), '.local/share/atelier-public-dist/sql')
