@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { checkRelease, eligible } from '../auto-dist.mjs'
-import { fingerprint } from '../public-dist.mjs'
+import { fingerprint, releaseInputs } from '../public-dist.mjs'
 import { sqlList } from '../sql-list.mjs'
 import { manifest, writeTree } from './helpers.mjs'
 
@@ -79,6 +79,21 @@ test('a verified push can only dispatch the existing digest-bound publisher afte
   assert.deepEqual(f.checks, [{ id: 'demo', statements: ['SELECT 1'] }])
 })
 
+test('manual inputs require a current build, matching scan and SQL approval without dispatch', async () => {
+  const manual = f => releaseInputs(({ checkOnly }) => f.check(checkOnly))
+  const ready = fixture()
+  assert.equal(await manual(ready), 'source=' + head + ' output=' + ready.output())
+  assert.equal(ready.checks.length, 1)
+  assert.deepEqual(ready.requests, [])
+  for (const options of [{ candidate: { ...build, conclusion: 'failure' } }, { advanced: true },
+    { hits: true }, { tamper: true }, { missing: true }, { allow: () => false }]) {
+    const f = fixture(options)
+    await assert.rejects(manual(f))
+    assert.deepEqual(f.requests, [])
+    assert(f.cleaned())
+  }
+})
+
 test('a rehearsal, existing publication, stale run or failed scan cannot dispatch', async () => {
   for (const previous of [[released], [{...released,status:'queued'}], Array(3).fill({...released,conclusion:'failure'})]) {
     const f = fixture({previous})
@@ -108,7 +123,9 @@ test('the push build has read permissions on a hosted runner and no publishing c
   assert.match(workflow, /push:\s+branches: \[main\]/)
   assert.match(workflow, /runs-on: ubuntu-latest/)
   assert.match(workflow, /contents: read/)
-  assert.match(workflow, /npm run test:affected && npm run stage && npm run verify/)
+  assert.match(workflow, /npm run test:affected && npm run stage && npm run verify[^\n]*\n\s*NODE_OPTIONS="--require=\$PWD\/tools\/sql-record.cjs" npm run check:start \|\| exit 1\s+node tools\/sql-list/)
+  const rebuild = readFileSync(new URL('../../.github/workflows/public-dist.yml', import.meta.url), 'utf8')
+  assert.match(rebuild, /npm run verify && npm run check:start\s+- uses: actions\/upload-artifact/)
   assert.doesNotMatch(workflow,/self-hosted|secrets\.|contents: write|pull_request/)
 })
 
