@@ -550,9 +550,30 @@ var import_node_crypto = require("node:crypto");
 var import_promises = require("node:fs/promises");
 var import_node_path = require("node:path");
 var import_node_util = require("node:util");
+var RETRY_NOTE = "\uFF08\u7576\u65E5\u5167\u6703\u518D\u8A66\uFF09";
+var RETRY_MS = 10 * 6e4;
+var POINTS_WAITING = "\u6709\u4EA4\u4ED8\u5C1A\u672A\u8A55\u9EDE\u6578\uFF0C\u8A55\u5B8C\u5F8C\u81EA\u52D5\u91CD\u6E2C";
+var USAGE_WAITING = "\u7528\u91CF\u8CC7\u6599\u5C1A\u672A\u5C31\u7DD2\uFF0C\u5099\u59A5\u5F8C\u81EA\u52D5\u91CD\u6E2C";
+var REPORT_REUSE_MS = 31 * 6e4;
+function sampleHistory(db, metricId, days) {
+  return db.prepare("SELECT date, value, error FROM owner_metric_samples WHERE metric_id=? ORDER BY date DESC LIMIT ?").all(metricId, days);
+}
+function samplesWithNote(db, metricId, note) {
+  const { sql } = ledgerPlan();
+  return ledgerPages(db, sql.samples, sql.later, "date", [metricId, note]);
+}
+function retryDue(db, metricId, yesterday, now) {
+  const [latest] = sampleHistory(db, metricId, 1);
+  if (latest?.date !== yesterday || latest.value !== null || !latest.error?.endsWith(RETRY_NOTE)) return false;
+  for (const page of samplesWithNote(db, metricId, latest.error)) {
+    const row = page.find((sample) => sample.date === yesterday);
+    if (row) return now - row.measuredAt >= RETRY_MS;
+  }
+  return false;
+}
 function createOwnerMetrics(host, modules) {
   const { dayEnd, dayStart, shiftDate } = modules["atelier-owner-scoreboard"];
-  const { computeEfficiencyMetric, efficiencyMetricNote, efficiencyMetricReady, isEfficiencyMetric, revisableEfficiencyDates, withEfficiencyMetricCache } = modules["efficiency-metrics"];
+  const { computeEfficiencyMetric, efficiencyMetricNote, efficiencyMetricReady, pointsSampleWait, isEfficiencyMetric, revisableEfficiencyDates, withEfficiencyMetricCache } = modules["efficiency-metrics"];
   const { computeUserMetric } = modules["user-engagement"];
   const { classifyUserMoods, userMoodDone, migrateMoodState } = modules["user-mood"];
   const { readOwnerState, writeOwnerState } = host["__atelier_owner_store"];
@@ -705,21 +726,47 @@ function createOwnerMetrics(host, modules) {
     await withEfficiencyMetricCache(async () => {
       for (const metric of rows) {
         if (metric.kind === "builtin" && isBuiltinMetric(metric.key)) {
-          if (isEfficiencyMetric(metric.key)) for (const day of revisableEfficiencyDates(db, metric.id, metric.key, now)) {
-            if (!efficiencyMetricReady(db, metric.key, day, now)) continue;
+          const key = metric.key;
+          const efficiency = isEfficiencyMetric(key);
+          if (efficiency) {
+            let days = [];
             try {
-              revise.run(computeBuiltinMetric(db, metric.ownerId, metric.key, day), efficiencyMetricNote(db, metric.key, day, now), now, metric.id, day);
+              days = revisableEfficiencyDates(db, metric.id, key, now);
             } catch (error) {
-              console.error(`[owners] revising ${metric.key} ${day} failed:`, error instanceof Error ? error.message : error);
+              console.error(`[owners] finding revisions for ${key} failed:`, sampleError(error));
+            }
+            for (const day of days) {
+              try {
+                if (!efficiencyMetricReady(db, key, day, now)) continue;
+                revise.run(computeBuiltinMetric(db, metric.ownerId, key, day), efficiencyMetricNote(db, key, day, now), now, metric.id, day);
+              } catch (error) {
+                console.error(`[owners] revising ${key} ${day} failed:`, sampleError(error));
+              }
             }
           }
-          if (has.get(metric.id, yesterday)) continue;
-          if (isEfficiencyMetric(metric.key) && !efficiencyMetricReady(db, metric.key, yesterday, now)) continue;
+          const existing = has.get(metric.id, yesterday);
+          if (existing) {
+            if (!efficiency) continue;
+            try {
+              if (!retryDue(db, metric.id, yesterday, now)) continue;
+            } catch (error) {
+              console.error(`[owners] checking retry for ${key} failed:`, sampleError(error));
+              continue;
+            }
+          }
+          const store = (value, error) => existing ? revise.run(value, error, now, metric.id, yesterday) : put.run(metric.id, yesterday, value, error, now);
           if (isUserBuiltin(metric.key) && metric.ownerScope === "user" && metric.ownerCreatedAt >= dayStart(date)) continue;
           if (isUserBuiltin(metric.key) && !moodDone && !noonReached) continue;
           try {
-            const value = computeBuiltinMetric(db, metric.ownerId, metric.key, yesterday);
-            let error = isEfficiencyMetric(metric.key) ? efficiencyMetricNote(db, metric.key, yesterday, now) : null;
+            if (key === "eff_points_v2_per_mtok") {
+              const wait = pointsSampleWait(db, yesterday, now);
+              if (wait) {
+                store(null, wait);
+                continue;
+              }
+            } else if (efficiency && !efficiencyMetricReady(db, key, yesterday, now)) continue;
+            const value = computeBuiltinMetric(db, metric.ownerId, key, yesterday);
+            let error = efficiency ? efficiencyMetricNote(db, key, yesterday, now) : null;
             if (isUserBuiltin(metric.key) && !moodDone && (metric.key === "user_mood" || metric.key === "user_score")) error = "\u90E8\u5206\u8A0A\u606F\u672A\u5B8C\u6210\u5FC3\u60C5\u5224\u65B7";
             if (metric.key === "user_mood" && value === null) {
               try {
@@ -728,9 +775,10 @@ function createOwnerMetrics(host, modules) {
                 error = "\u5FC3\u60C5\u5224\u65B7\u5C1A\u672A\u8A2D\u5B9A";
               }
             }
-            put.run(metric.id, yesterday, value, error, now);
+            store(value, error);
           } catch (error) {
-            put.run(metric.id, yesterday, null, sampleError(error), now);
+            const reason = sampleError(error);
+            store(null, efficiency ? reason.slice(0, ERROR_CHARS - RETRY_NOTE.length) + RETRY_NOTE : reason);
           }
         } else if (metric.kind === "probe" && metric.script && metric.scriptSha256) {
           if (has.get(metric.id, date) || !currentProbe(metric)) continue;
@@ -775,7 +823,7 @@ function createOwnerMetrics(host, modules) {
       ...script !== null ? { script } : {},
       ...scriptSha256 !== null ? { scriptSha256 } : {},
       ...approvedAt !== null ? { approvedAt } : {},
-      samples: db.prepare("SELECT date, value, error FROM owner_metric_samples WHERE metric_id=? ORDER BY date DESC LIMIT ?").all(metric.id, days).reverse().map((sample) => ({ date: sample.date, value: sample.value, ...sample.error ? { error: sample.error } : {} }))
+      samples: sampleHistory(db, metric.id, days).reverse().map((sample) => ({ date: sample.date, value: sample.value, ...sample.error ? { error: sample.error } : {} }))
     }));
   }
   return { BUILTIN_METRICS, DEFAULT_BUILTIN_METRICS, USER_BUILTIN_METRICS, defaultMetricsFor, isBuiltinMetric, computeBuiltinMetric, sha256Hex, runProbe, sampleOwnerMetrics, insertBuiltinMetric, listOwnerMetrics };
@@ -800,22 +848,31 @@ function createEfficiencyMetrics(host, modules) {
     if (backlog.bytes > 0 || backlog.error) return false;
     return !modelRequestAttributionPending(db);
   }
-  function efficiencyMetricReady(db, key, date, now) {
-    if (!efficiencyMetricsReady(db)) return false;
-    if (key !== "eff_points_v2_per_mtok") return true;
+  function pointsSampleWait(db, date, now) {
+    if (!efficiencyMetricsReady(db)) return USAGE_WAITING;
     const end = dayEnd(date);
-    return workPointsSettled(db, end - WINDOW_MS, end, now);
+    return workPointsSettled(db, end - WINDOW_MS, end, now) ? null : POINTS_WAITING;
+  }
+  function efficiencyMetricReady(db, key, date, now) {
+    return key === "eff_points_v2_per_mtok" ? !pointsSampleWait(db, date, now) : efficiencyMetricsReady(db);
   }
   function efficiencyMetricNote(db, key, date, now) {
     if (key !== "eff_points_v2_per_mtok") return null;
     const end = dayEnd(date);
-    return workPointsRecoverable(db, end - WINDOW_MS, end, now) ? POINTS_PROVISIONAL : null;
+    return workPointsRecoverable(db, end - WINDOW_MS, end, now) || now - workPointsChangedAt(db) < REPORT_REUSE_MS ? POINTS_PROVISIONAL : null;
   }
   function revisableEfficiencyDates(db, metricId, key, now) {
+    if (key !== "eff_points_v2_per_mtok") return [];
     const changedAt = workPointsChangedAt(db), dates = [];
-    for (const rows of ledgerPages(db, plan.sql.samples, plan.sql.later, "date", [metricId, POINTS_PROVISIONAL])) {
+    const freshAt = changedAt + REPORT_REUSE_MS;
+    for (const rows of samplesWithNote(db, metricId, POINTS_PROVISIONAL)) {
       for (const sample of rows) {
-        if (intakePolicy().sample_action(key === "eff_points_v2_per_mtok", sample.measuredAt, changedAt) === 1 || !efficiencyMetricNote(db, key, sample.date, now)) dates.push(sample.date);
+        if (intakePolicy().sample_action(true, sample.measuredAt, changedAt) === 1 || sample.measuredAt < freshAt && now >= freshAt || !efficiencyMetricNote(db, key, sample.date, now)) dates.push(sample.date);
+      }
+    }
+    for (const note of [POINTS_WAITING, USAGE_WAITING]) {
+      for (const page of samplesWithNote(db, metricId, note)) {
+        for (const row of page) dates.push(row.date);
       }
     }
     return dates;
@@ -850,7 +907,7 @@ function createEfficiencyMetrics(host, modules) {
     }
     return values[key];
   }
-  return { EFFICIENCY_METRICS, RETIRED_EFFICIENCY_METRICS, POINTS_V1_METRIC, isEfficiencyMetric, efficiencyMetricsReady, efficiencyMetricReady, POINTS_PROVISIONAL, efficiencyMetricNote, revisableEfficiencyDates, withEfficiencyMetricCache, computeEfficiencyMetric };
+  return { EFFICIENCY_METRICS, RETIRED_EFFICIENCY_METRICS, POINTS_V1_METRIC, isEfficiencyMetric, efficiencyMetricsReady, efficiencyMetricReady, pointsSampleWait, POINTS_PROVISIONAL, efficiencyMetricNote, revisableEfficiencyDates, withEfficiencyMetricCache, computeEfficiencyMetric };
 }
 
 // src/work-plan.json
@@ -1333,7 +1390,7 @@ ${evidenceText(evidence)}`;
     const task = db.prepare(sql.current).get(taskId);
     return task?.status === "done" ? liveEvidence(db, task, task.mainline_sha)?.key ?? null : null;
   }
-  async function judgeBatch(db, now, deps) {
+  async function judgeBatch(db, now, deps, clock) {
     if (!host.isCurrent()) return;
     const judge = deps.judge ?? judgeWithCodex, diffOf = deps.diff ?? gitDiff;
     const rows = db.prepare(sql.batch).all(now, WORK_POINT_RULES.batch);
@@ -1358,7 +1415,7 @@ ${evidenceText(evidence)}`;
             row.taskId,
             row.key
           );
-          if (result.changes) attributeWorkPoints(db, now);
+          if (result.changes) attributeWorkPoints(db, clock());
         })();
       } catch (error) {
         if (!host.isCurrent()) return;
@@ -1394,6 +1451,8 @@ ${evidenceText(evidence)}`;
   }
   let judging = null;
   async function reconcileWorkPoints(now, deps = {}) {
+    const started = Date.now();
+    const clock = () => now + (Date.now() - started);
     const db = getDb().$client;
     syncWorkPoints(db, now);
     if (judging) return;
@@ -1401,8 +1460,8 @@ ${evidenceText(evidence)}`;
     if (!release) return;
     judging = checkMainline(db, now, deps.onMain ?? gitOnMain).then((found) => {
       host.assertCurrent();
-      if (found) syncWorkPoints(db, now);
-    }).then(() => judgeBatch(db, now, deps)).then(() => consistencyCheck(db, now, deps)).catch((error) => console.error("[work-points] judging failed:", error)).finally(() => {
+      if (found) syncWorkPoints(db, clock());
+    }).then(() => judgeBatch(db, now, deps, clock)).then(() => consistencyCheck(db, now, deps)).catch((error) => console.error("[work-points] judging failed:", error)).finally(() => {
       judging = null;
       release();
     });

@@ -559,7 +559,7 @@ function currentKey(db: Database.Database, taskId: string): string | null {
 }
 
 
-async function judgeBatch(db: Database.Database, now: number, deps: WorkPointDeps): Promise<void> {
+async function judgeBatch(db: Database.Database, now: number, deps: WorkPointDeps, clock: () => number): Promise<void> {
   if(!host.isCurrent())return
   const judge = deps.judge ?? judgeWithCodex, diffOf = deps.diff ?? gitDiff
   // A parent waits for its pending children, so its evidence shows what they are credited.
@@ -577,7 +577,7 @@ async function judgeBatch(db: Database.Database, now: number, deps: WorkPointDep
         if (currentKey(db, row.taskId) !== row.key) return
         const result = db.prepare(sql.judge).run(workPointsVersion(), judgment.points, JSON.stringify(judgment), JSON.stringify(evidence),
           commits && JSON.stringify(commits), now, now, row.taskId, row.key)
-        if (result.changes) attributeWorkPoints(db, now)
+        if (result.changes) attributeWorkPoints(db, clock())
       })()
     } catch (error) {
       if (!host.isCurrent()) return
@@ -637,12 +637,14 @@ let judging: Promise<void> | null = null
  * Resolves without waiting for the judging.
  */
 async function reconcileWorkPoints(now: number, deps: WorkPointDeps = {}): Promise<void> {
+  const started = Date.now()
+  const clock = () => now + (Date.now() - started)
   const db = getDb().$client
   syncWorkPoints(db, now)
   if (judging) return
   const release=host.tryBegin(db,'points');if(!release)return
-  judging = checkMainline(db, now, deps.onMain ?? gitOnMain).then(found => { host.assertCurrent(); if (found) syncWorkPoints(db, now) })
-    .then(() => judgeBatch(db, now, deps)).then(() => consistencyCheck(db, now, deps))
+  judging = checkMainline(db, now, deps.onMain ?? gitOnMain).then(found => { host.assertCurrent(); if (found) syncWorkPoints(db, clock()) })
+    .then(() => judgeBatch(db, now, deps, clock)).then(() => consistencyCheck(db, now, deps))
     .catch(error => console.error('[work-points] judging failed:', error))
     .finally(() => { judging = null; release() })
 }

@@ -88,11 +88,24 @@ it('checks provisional dates across whole pages in order and includes the exact 
     } as never)
     const insert = db.prepare('INSERT INTO owner_metric_samples VALUES(?,?,?,?)')
     const dates = Array.from({ length: 512 }, (_, i) => String(1000 + i))
-    for (const date of [...dates].reverse()) insert.run('fixture', date, Number(date) % 2 ? 10 : 11, service.POINTS_PROVISIONAL)
-    const read = () => service.revisableEfficiencyDates(db, 'fixture', 'eff_points_v2_per_mtok', 100)
+    for (const date of [...dates].reverse()) insert.run('fixture', date, Number(date) % 2 ? 10 : 10 + 31 * 60_000, service.POINTS_PROVISIONAL)
+    const key = 'eff_points_v2_per_mtok'
+    const now = 10 + 31 * 60_000
+    const read = () => service.revisableEfficiencyDates(db, 'fixture', key, now)
     expect(read()).toEqual(dates.filter(d => Number(d) % 2))
     expect(recover).toHaveBeenCalledTimes(256)
+    insert.run('warm', '1000', 11, service.POINTS_PROVISIONAL)
+    expect(service.revisableEfficiencyDates(db, 'warm', key, now - 1)).toEqual([])
+    expect(service.revisableEfficiencyDates(db, 'warm', key, now)).toEqual(['1000'])
     recover.mockReturnValue(false)
     expect(read()).toEqual(dates)
+    expect(service.efficiencyMetricNote(db, key, '1000', now - 60_000)).toBe(service.POINTS_PROVISIONAL)
+    expect(service.efficiencyMetricNote(db, key, '1000', now)).toBeNull()
+    for (const date of dates) {
+      insert.run('waiting', date, 11, '有交付尚未評點數，評完後自動重測')
+      insert.run('waiting', '2' + date, 11, '用量資料尚未就緒，備妥後自動重測')
+    }
+    expect(service.revisableEfficiencyDates(db, 'waiting', key, now).sort()).toEqual([...dates, ...dates.map(d => '2' + d)])
+    expect(service.revisableEfficiencyDates(db, 'waiting', 'eff_tokens_per_task', now)).toEqual([])
   } finally { db.close() }
 })
