@@ -5,7 +5,7 @@
     "zh-TW": "Render",
     "en": "Render"
   },
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Render deployment verifier for Atelier",
   "main": "./index.cjs",
   "engines": {
