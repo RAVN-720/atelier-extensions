@@ -92,7 +92,7 @@ function checkedProjects(list) {
 function hasIntake(ws, projectId) {
   try {
     const projects = checkedProjects(ws.intake.projects())
-    return projects.some(p => projectId === undefined || p.id === projectId)
+    return projectId === undefined || projects.some(p => p.id === projectId)
   } catch { return false }
 }
 function visible(ws, {projectId,suffix}, guides, selected) {
