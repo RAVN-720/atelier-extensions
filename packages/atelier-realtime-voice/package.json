@@ -26,7 +26,7 @@
     "test:integration": "vitest run --config ../../vitest.integration.config.mts"
   },
   "devDependencies": {
-    "@atelier/extension-sdk": "file:../../vendor/atelier-extension-sdk-1.41.0.tgz",
+    "@atelier/extension-sdk": "file:../../vendor/atelier-extension-sdk-1.43.0.tgz",
     "esbuild": "^0.25.12",
     "vitest": "^4.1.11"
   }

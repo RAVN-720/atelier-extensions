@@ -1,6 +1,6 @@
 {
   "name": "atelier-outbox",
-  "version": "2.32.0",
+  "version": "2.33.0",
   "displayName": "Outbox",
   "displayNames": {"zh-TW": "待發送匣", "en": "Outbox"},
   "tags": ["messages", "review"],
@@ -9,7 +9,7 @@
   "private": true,
   "main": "./index.cjs",
   "engines": {
-    "atelier": "^1.41.0",
+    "atelier": "^1.43.0",
     "node": ">=22.13.0"
   },
   "contributes": {
@@ -100,6 +100,21 @@
         "hostRequests": [
           "pick-credential"
         ]
+      },
+      {
+        "id": "atelier-outbox.voice",
+        "slot": "settings.page",
+        "audience": "members",
+        "title": "代寫語氣",
+        "titles": { "zh-TW": "代寫語氣", "en": "Writing style" },
+        "script": "./dist/voice-view.js",
+        "style": "./dist/voice-view.css",
+        "procedures": [
+          "atelier-outbox.voiceProjects",
+          "atelier-outbox.voice",
+          "atelier-outbox.voiceSave",
+          "atelier-outbox.voiceManage"
+        ]
       }
     ],
     "chatInstructions": [
@@ -139,12 +154,14 @@
     "github-conversation.cjs",
     "dist/view.js",
     "dist/view.css",
+    "dist/voice-view.js",
+    "dist/voice-view.css",
     "docs/agent-replies.md",
     "README.md"
   ],
   "scripts": {
     "test": "node --test *.test.cjs",
-    "build": "node ../../service/build.cjs && esbuild view.jsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --minify --legal-comments=eof --outfile=dist/view.js"
+    "build": "node ../../service/build.cjs && esbuild view.jsx voice-view.jsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --minify --legal-comments=eof --outdir=dist"
   },
   "devDependencies": {
     "esbuild": "^0.25.12",

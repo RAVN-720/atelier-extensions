@@ -136,6 +136,21 @@ test('manifest parity: engines newer than the vendored SDK, unknown contribution
   }
 })
 
+test('member views require a settings page and API 1.43', t => {
+  const page = { ...view, slot: 'settings.page', title: 'Notes' }
+  const check = (entry, atelier = '^1.43.0') => failures(t, {
+    'demo/package.json': manifest('demo', { engines: { atelier }, contributes: { views: [entry] } })
+  })
+  const member = { ...page, audience: 'members' }
+  assert.deepEqual(check(page, '^1.42.0'), [])
+  assert.deepEqual(check(member), [])
+  assert.match(check(member, '^1.42.0').join(), /member views need engines.atelier/)
+  for (const entry of [{ ...member, slot: 'workspace.page' }, { ...member, slot: undefined },
+    ...[null, false, 'member', 'admins', ['members']].map(audience => ({ ...page, audience }))]) {
+    assert.match(check(entry).join(), /view audience/)
+  }
+})
+
 test('package.json must be normalized and alone as a manifest format', t => {
   assert.ok(failures(t, { 'demo/package.json': manifest('demo', { scripts: {} }) }).some(f => /not normalized \(extra fields: scripts\)/.test(f)))
   assert.ok(failures(t, { 'demo/extension.json': '{}' }).some(f => /only one extension manifest format/.test(f)))

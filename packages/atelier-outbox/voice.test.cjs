@@ -17,7 +17,7 @@ function setup(t, options = {}) {
   const ctx = {person:true,origin:{...north,taskId:'normal'}}
   const access = new Set(options.grants)
   const intake = {
-    projects: () => [{id:'north',name:'North',workflows:[]},{id:'south',name:'South',workflows:[]}],
+    projects: options.intakeProjects ?? (() => [{id:'north',name:'North',workflows:[]},{id:'south',name:'South',workflows:[]}]),
     search({projectId,query}) {
       searches.push({projectId,query})
       if (!access.has(projectId)) throw new Error('Grant required')
@@ -42,6 +42,7 @@ function setup(t, options = {}) {
     workspace:{
       openStore:()=>db,fromOwnView:()=>ctx.person,
       ...(options.person && {person:options.person}),
+      ...(options.personProjects && {personProjects:options.personProjects}),
       currentTask:()=>{if(ctx.person) throw new Error();return ctx.origin},
       intake,taskOutbox:{list:()=>options.history || []},
       async resume(origin,content) {
@@ -399,6 +400,88 @@ test('view edits and task reads isolate each person within the real project',asy
   ctx.person = true
   await assert.rejects(call('voice',north))
   await assert.rejects(call('voiceSave',original))
+})
+
+test('member access checks the current project list and identity before each operation',async t=>{
+  let identity = member, projects = [{id:'north',name:'North',workflows:['Private']}]
+  const intakeProjects = t.mock.fn(()=>{throw new Error('Admin only')})
+  const {call,db,submitted,calls,grants,searches} = setup(t,{
+    person:()=>identity, personProjects:()=>projects, intakeProjects
+  })
+  assert.deepEqual(await call('voiceProjects'),[{id:'north',name:'North'}])
+  const spoof = {...draft,primary:true,memberId:admin.memberId}
+  const saved = await call('voiceSave',spoof)
+  const personal = await call('voiceManage',{...saved,action:'create',...peers})
+  identity = {...member,memberId:'member_other'}
+  assert.equal((await call('voice',spoof)).text,'')
+  await assert.rejects(call('voice',personal))
+  await assert.rejects(call('voiceSave',personal))
+  await assert.rejects(call('voiceManage',{...personal,action:'delete'}))
+  identity = member
+  assert.deepEqual(await call('voice',personal),personal)
+  const before = db.prepare('SELECT profile FROM outbox_voice').all()
+  for (const projectId of ['south','north:'+admin.memberId]) {
+    for (const op of ['voice','voiceSave','voiceManage']) {
+      await assert.rejects(call(op,{...spoof,projectId,action:'create'}),/找不到此專案/)
+    }
+  }
+  assert.equal(intakeProjects.mock.callCount(),0)
+  await assert.rejects(call('voiceLearn',{...personal,primary:true}))
+  assert.deepEqual([submitted,calls,grants,searches],[[],[],[],[]])
+  projects = []
+  assert.deepEqual(await call('voiceProjects'),[])
+  for (const op of ['voice','voiceSave','voiceManage','voiceLearn']) {
+    await assert.rejects(call(op,{...personal,action:'delete'}))
+  }
+  assert.deepEqual(db.prepare('SELECT profile FROM outbox_voice').all(),before)
+})
+
+test('an unavailable personal catalog or identity never falls back to the admin catalog or guide',async t=>{
+  const catalog = () => [{id:'north',name:'North'}]
+  for (const options of [
+    {person:()=>member,personProjects:()=>{throw new Error('Unavailable')}},
+    {person:()=>member,personProjects:()=>null},
+    {person:()=>member,personProjects:()=>[...catalog(),...catalog()]},
+    {person:()=>member,personProjects:()=>[{id:'north:other',name:'South'}]},
+    {personProjects:catalog},
+    {person:()=>({...member,primary:undefined}),personProjects:catalog},
+    {person:()=>({...member,memberId:''}),personProjects:catalog}
+  ]) {
+    const {call,db} = setup(t,options)
+    for (const op of ['voiceProjects','voice','voiceSave','voiceManage','voiceLearn']) {
+      await assert.rejects(call(op,{...draft,action:'create'}))
+    }
+    assert.deepEqual(db.prepare('SELECT profile FROM outbox_voice').all(),[])
+  }
+})
+
+test('losing intake access conceals pending and ready learning through reads, saves and management',async t=>{
+  let allowed = true
+  const catalog = () => [{id:'north',name:'North'}]
+  const {call,ctx,calls,submitted} = setup(t,{
+    person:()=>member,personProjects:catalog,
+    intakeProjects:()=>{if (!allowed) throw new Error('Admin only'); return catalog()}
+  })
+  const {learning} = await call('voiceLearn',draft)
+  allowed = false
+  const hidden = profile => {
+    assert.equal(profile.learning,null)
+    for (const value of [learning.id,learning.taskId,sample.text]) assert.ok(!JSON.stringify(profile).includes(JSON.stringify(value)))
+  }
+  hidden(await call('voice',north))
+  ctx.person = false
+  ctx.origin = calls[0].origin
+  await call('agent.voice-result',{id:learning.id,...sample})
+  ctx.person = true
+  hidden(await call('voice',north))
+  await assert.rejects(call('voiceSave',{...draft,discardLearning:learning.id}))
+  const saved = await call('voiceSave',draft)
+  hidden(saved)
+  const custom = await call('voiceManage',{...saved,action:'create',...peers})
+  hidden(await call('voiceManage',{...custom,action:'delete'}))
+  allowed = true
+  assert.equal((await call('voice',north)).learning.text,sample.text)
+  assert.equal(submitted.length,1)
 })
 
 test('overlapping learning runs bind each snapshot and result to its own task even when unassigned',async t=>{

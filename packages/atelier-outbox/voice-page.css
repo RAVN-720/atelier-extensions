@@ -1,0 +1,5 @@
+/* The host sizes a settings page to its content, so nothing here may depend on the viewport height. */
+.outbox.voice { height:auto; min-height:620px; max-width:none; padding:4px }
+.voice-paper .prompt-editor { min-height:320px; max-height:none }
+.voice-notes { max-height:none }
+[data-settings-titled] .voice-top h2 { display:none }

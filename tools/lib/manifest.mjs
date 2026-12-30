@@ -93,6 +93,7 @@ export function notificationList(value, id) {
   return value
 }
 
+const MEMBER_VIEWS_API = '1.43.0'
 /** contributes.views of either manifest format (core manifest.ts viewList). */
 export function viewList(value, id) {
   if (value === undefined) return
@@ -114,6 +115,7 @@ export function viewList(value, id) {
       try { const url = new URL(u); return url.protocol === 'https:' && u === url.origin + url.pathname } catch { return false }
     }))) invalid('view external URLs must be unique HTTPS URLs without query strings or fragments')
     if (view.slot !== undefined && !SLOTS.has(view.slot)) invalid('unknown view slot')
+    if (view.audience !== undefined && (view.audience !== 'members' || view.slot !== 'settings.page')) invalid('view audience must be members on a settings.page')
     if (view.title !== undefined && (typeof view.title !== 'string' || !view.title.trim() || view.title.length > 100)) invalid('expected a readable view title')
     if (view.slot && typeof view.title !== 'string') invalid('a slotted view requires a title')
   }
@@ -140,7 +142,10 @@ export function parseManifest(value, id, hostVersion) {
   if (raw.chatInstructions !== undefined && (!Array.isArray(raw.chatInstructions) || !raw.chatInstructions.every(t => typeof t === 'string' && t.trim()))) invalid('chat instructions must be nonempty text')
   if (raw.skills !== undefined && (!Array.isArray(raw.skills) || !raw.skills.every(s => record(s) && typeof s.key === 'string' && PROVIDER_ID.test(s.key)
     && typeof s.slug === 'string' && typeof s.text === 'string' && (s.icon === undefined || typeof s.icon === 'string')) || !unique(raw.skills.map(s => s.key)))) invalid('skill contributions must have unique keys, slugs and source text')
-  viewList(raw.views, id)
+  const views = viewList(raw.views, id)
+  if (views?.some(view => view.audience === 'members') && compareVersions(requested.join('.'), MEMBER_VIEWS_API) < 0) {
+    invalid(`member views need engines.atelier ^${MEMBER_VIEWS_API} or later`)
+  }
   const notifications = notificationList(raw.notifications, id)
   const notificationApi = notifications?.some(row => row.titles) ? LOCALIZED_NOTIFICATIONS_API : NOTIFICATION_API
   if (notifications && compareVersions(requested.join('.'), notificationApi) < 0) {
