@@ -1388,7 +1388,7 @@ async function scoreCorpus(input) {
     scores.layering ?? NaN
   );
   scores.score = Number.isNaN(total) ? null : total;
-  const { held, compared } = heldRules(input.previous?.units ?? null, corpus.unavailable);
+  const { held, compared } = heldRules(input.previous?.units ?? null, corpus.unavailable, globalReadHost(corpus));
   const lost = rulesLost(compared, corpus.units);
   findings.push(...lost);
   const unavailable = new Map((corpus.unavailable ?? []).map((entry) => [JSON.stringify([entry.key, entry.workerId ?? entry.host, entry.sources?.slice().sort()]), entry]));
@@ -1435,12 +1435,24 @@ function originOf(source) {
   if (key === "~/.codex/AGENTS.md" || key === "~/.claude/CLAUDE.md") return "global";
   return /^[\w.-]+(?:\/[\w.-]+)*\.md$/.test(key) ? "repo" : null;
 }
-function heldRules(previous, unavailable = []) {
+var hostOf = (source) => /^([^:\n]+):(?=~\/)/.exec(source)?.[1] ?? null;
+function globalReadHost(corpus) {
+  if (corpus.globalHost) return corpus.globalHost;
+  for (const block of corpus.blocks) if (block.kind === "global_file") {
+    const host = hostOf(block.source);
+    if (host) return host;
+  }
+  return null;
+}
+function heldRules(previous, unavailable = [], readHost = null) {
   if (!previous) return { held: [], compared: null };
   const held = [], compared = [];
   for (const rule of previous) {
-    const unavailableRule = unavailable.some((entry) => entry.key === originOf(rule.s) && (!entry.sources || entry.sources.some((source) => sourceKey(source) === sourceKey(rule.s))));
-    if (unavailableRule) held.push(rule);
+    const origin = originOf(rule.s);
+    const unavailableRule = unavailable.some((entry) => entry.key === origin && (!entry.sources || entry.sources.some((source) => sourceKey(source) === sourceKey(rule.s))));
+    const ruleHost = origin === "global" ? hostOf(rule.s) : null;
+    const otherHost = readHost !== null && ruleHost !== null && ruleHost !== readHost;
+    if (unavailableRule || otherHost) held.push(rule);
     else compared.push(rule);
   }
   return { held, compared };

@@ -133,6 +133,8 @@ export interface Corpus {
     units: CorpusUnit[];
     globalHashes: Record<string, string>;
     bundles: RunBundle[];
+    /** Worker label the global files were read from this run, set even when they were missing or unreadable. Undefined outside cloud mode. */
+    globalHost?: string;
 }
 export declare const hashText: (text: string) => string;
 export declare const sectionHash: (text: string, heading: string) => string;

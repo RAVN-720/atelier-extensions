@@ -1056,7 +1056,7 @@ export async function scoreCorpus(input: ScoreInput): Promise<ScoreResult> {
     scores.clarity ?? NaN, scores.layering ?? NaN)
   scores.score = Number.isNaN(total) ? null : total
 
-  const { held, compared } = heldRules(input.previous?.units ?? null, corpus.unavailable)
+  const { held, compared } = heldRules(input.previous?.units ?? null, corpus.unavailable, globalReadHost(corpus))
   const lost = rulesLost(compared, corpus.units)
   findings.push(...lost)
   const unavailable = new Map((corpus.unavailable ?? []).map(entry => [JSON.stringify([entry.key, entry.workerId ?? entry.host, entry.sources?.slice().sort()]), entry]))
@@ -1101,14 +1101,34 @@ export function originOf(source: string): 'repo' | 'global' | null {
   return /^[\w.-]+(?:\/[\w.-]+)*\.md$/.test(key) ? 'repo' : null
 }
 
-/** Keep unreadable sources in the persisted baseline until they can be compared again. */
-export function heldRules(previous: RuleSnapshot[] | null, unavailable: UnavailableSource[] = []): { held: RuleSnapshot[]; compared: RuleSnapshot[] | null } {
+/** Worker prefix of a global-file source (`Mac mini:~/.codex/AGENTS.md:3` → `Mac mini`), else null. */
+export const hostOf = (source: string): string | null => /^([^:\n]+):(?=~\/)/.exec(source)?.[1] ?? null
+
+/** Host whose global files this run read: the host-supplied label, else the prefix on a global_file block (older core), else null. */
+export function globalReadHost(corpus: Corpus): string | null {
+  if (corpus.globalHost) return corpus.globalHost
+  for (const block of corpus.blocks) if (block.kind === 'global_file') {
+    const host = hostOf(block.source)
+    if (host) return host
+  }
+  return null
+}
+
+/**
+ * Keep unreadable sources in the persisted baseline until they can be compared again.
+ * Global files are compared per host: with a known read host, another host's prefixed global rules are kept, not compared.
+ * Unprefixed (legacy) global rules are compared against whichever host was read.
+ */
+export function heldRules(previous: RuleSnapshot[] | null, unavailable: UnavailableSource[] = [], readHost: string | null = null): { held: RuleSnapshot[]; compared: RuleSnapshot[] | null } {
   if (!previous) return { held: [], compared: null }
   const held: RuleSnapshot[] = [], compared: RuleSnapshot[] = []
   for (const rule of previous) {
-    const unavailableRule = unavailable.some(entry => entry.key === originOf(rule.s)
+    const origin = originOf(rule.s)
+    const unavailableRule = unavailable.some(entry => entry.key === origin
       && (!entry.sources || entry.sources.some(source => sourceKey(source) === sourceKey(rule.s))))
-    if (unavailableRule) held.push(rule)
+    const ruleHost = origin === 'global' ? hostOf(rule.s) : null
+    const otherHost = readHost !== null && ruleHost !== null && ruleHost !== readHost
+    if (unavailableRule || otherHost) held.push(rule)
     else compared.push(rule)
   }
   return { held, compared }
