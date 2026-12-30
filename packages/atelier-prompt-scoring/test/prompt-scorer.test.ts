@@ -7,7 +7,7 @@ import { basename, join } from 'node:path'
 import { CALIBRATION_FIXTURES, calibrationCorpus, calibrationExpectations, runCalibration } from '../src/prompt-calibration'
 import { hashText, sectionHash, normalizeUnit, runBundles, splitSections, splitUnits, unitsOf, type Corpus, type CorpusBlock, type StageNodeRun } from '../src/prompt-corpus'
 import {
-  BLOCK_BUDGETS, terms, shingles, bundleMates, largestBundleUnits, sourceKey, originOf, heldRules, brokenPointers, pointerPaths, buildRequest, clarityQuestion, clarityQuestions, roleOnly, ROUTING_CLARITY, routingClarityQuestion, candidatePairs, CURRENT_PLACEMENT, estimateTokens, layerCriteria, memoryTokenLimit, pairQuestion, parseConfirmReply, PROMPT_SCORE_LIMITS, QUESTIONS, repoPointerChecks, rulesLost, snapshotRules, scoreCorpus, unitClarity,
+  BLOCK_BUDGETS, terms, shingles, bundleMates, largestBundleUnits, sourceKey, originOf, heldRules, hostOf, globalReadHost, brokenPointers, pointerPaths, buildRequest, clarityQuestion, clarityQuestions, roleOnly, ROUTING_CLARITY, routingClarityQuestion, candidatePairs, CURRENT_PLACEMENT, estimateTokens, layerCriteria, memoryTokenLimit, pairQuestion, parseConfirmReply, PROMPT_SCORE_LIMITS, QUESTIONS, repoPointerChecks, rulesLost, snapshotRules, scoreCorpus, unitClarity,
   type ConfirmJudge, type JudgementCache, type PointerChecks, type QuestionKind, type ScoreInput
 } from '../src/prompt-scorer'
 import type { Decide } from '../src/contracts'
@@ -1057,6 +1057,28 @@ describe('source availability and worker pointers', () => {
     expect(heldRules(previous, [{ key: 'pointers', label: 'paths', reason: 'offline' }])).toEqual({ held: [], compared: previous })
     expect(heldRules(previous, [{ key: 'global', label: 'global', reason: 'too_large', sources: ['~/.codex/AGENTS.md'] }])).toEqual({ held: [previous[1]], compared: [previous[0], previous[2], previous[3]] })
     expect(heldRules(null, [{ key: 'repo', label: 'repo', reason: 'offline' }])).toEqual({ held: [], compared: null })
+  })
+
+  it('holds only another host\'s prefixed global rules once the read host is known', () => {
+    const previous = ['docs/a.md:1', 'Mac mini:~/.codex/AGENTS.md:3', '~/.claude/CLAUDE.md:1', 'db:projects/p.instructions'].map(s => ({ s, h: s, t: s }))
+    expect(heldRules(previous, [], 'Mac mini')).toEqual({ held: [], compared: previous })
+    expect(heldRules(previous, [], 'Desk PC')).toEqual({ held: [previous[1]], compared: [previous[0], previous[2], previous[3]] })
+    expect(heldRules(previous, [{ key: 'global', label: 'global', reason: 'too_large', sources: ['~/.codex/AGENTS.md'] }], 'Desk PC'))
+      .toEqual({ held: [previous[1]], compared: [previous[0], previous[2], previous[3]] })
+    expect(heldRules(previous, [], null)).toEqual({ held: [], compared: previous })
+  })
+
+  it('finds the host a run read its global files from', () => {
+    const block = (source: string): CorpusBlock => ({ ...GLOBAL_BLOCK, id: source, label: source, source, file: source })
+    const corpus = (blocks: CorpusBlock[], globalHost?: string): Corpus => ({ blocks, units: [], bundles: [], globalHashes: {}, ...(globalHost ? { globalHost } : {}) })
+    expect(hostOf('Mac mini:~/.codex/AGENTS.md:3')).toBe('Mac mini')
+    expect(hostOf('~/.codex/AGENTS.md:3')).toBeNull()
+    expect(hostOf('docs/a.md:1')).toBeNull()
+    expect(globalReadHost(corpus([block('Mac mini:~/.codex/AGENTS.md')], 'Desk PC'))).toBe('Desk PC')
+    expect(globalReadHost(corpus([], 'Desk PC'))).toBe('Desk PC')
+    expect(globalReadHost(corpus([block('Mac mini:~/.codex/AGENTS.md')]))).toBe('Mac mini')
+    expect(globalReadHost(corpus([block('~/.codex/AGENTS.md')]))).toBeNull()
+    expect(globalReadHost(corpus([]))).toBeNull()
   })
 
   it('checks paths per unit and strips the host for an older pointer host', () => {

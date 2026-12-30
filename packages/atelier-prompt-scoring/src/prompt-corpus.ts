@@ -82,7 +82,11 @@ export interface UnavailableSource {
   /** Omitted for a whole origin; otherwise the source files whose rules must be held. */
   sources?: string[]
 }
-export interface Corpus { unavailable?: UnavailableSource[]; blocks: CorpusBlock[]; units: CorpusUnit[]; globalHashes: Record<string, string>; bundles: RunBundle[] }
+export interface Corpus {
+  unavailable?: UnavailableSource[]; blocks: CorpusBlock[]; units: CorpusUnit[]; globalHashes: Record<string, string>; bundles: RunBundle[]
+  /** Worker label the global files were read from this run, set even when they were missing or unreadable. Undefined outside cloud mode. */
+  globalHost?: string
+}
 
 export const hashText = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 24)
 export const sectionHash = (text: string, heading: string) => hashText(heading ? `${heading}\n${text}` : text)

@@ -136,6 +136,51 @@ describe('manual runs', () => {
     expect(result.trigger).toBe('manual,global_files')
   })
 
+  it('compares global files per host, so a run on another worker loses none of the previous worker\'s rules', async () => {
+    const source = '~/.codex/AGENTS.md'
+    const rules = {
+      backup: '- Save a timestamped backup before changing the configuration.',
+      tests: '- Run the regression tests before publishing.',
+      review: '- Ask for a second review before merging a schema change.',
+      logs: '- Attach the failing log excerpt to every incident note.'
+    }
+    const make = (host: string, lines: string[] | 'missing', reportHost = true): Corpus => {
+      const file = `${host}:${source}`
+      const blocks: CorpusBlock[] = lines === 'missing' ? [] : [{ id: 'rules', kind: 'global_file', label: file, source: file, file,
+        text: `## Release\n${lines.join('\n')}`, placement: 'global_always', reaches: ['stage'], scope: {} }]
+      return { blocks, units: unitsOf(blocks), bundles: [], unavailable: [], ...(reportHost ? { globalHost: host } : {}),
+        globalHashes: { [source]: lines === 'missing' ? 'missing' : lines.join('|'), '~/.claude/CLAUDE.md': 'missing' } }
+    }
+    let hour = 8
+    const run = (value: Corpus) => runPromptScoreNow(db, `host-${hour}`, utc8(`${String(hour++).padStart(2, '0')}:00`), { ...deps(), corpus: async () => value })
+    const lost = (result: Awaited<ReturnType<typeof run>>) => result.findings.filter(row => row.dimension === 'rules_lost').map(row => row.source)
+    const stored = (id: string) => JSON.parse((db.prepare('SELECT units_json FROM prompt_score_runs WHERE id=?').get(id) as { units_json: string }).units_json) as Array<{ s: string; t: string }>
+
+    expect((await run(make('Mac mini', [rules.backup, rules.tests]))).rulesLost).toBe(0)
+    const otherHost = await run(make('Studio Laptop', [rules.review, rules.logs]))
+    expect(otherHost.rulesLost).toBe(0)
+    expect(stored(otherHost.id)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ s: expect.stringMatching(/^Mac mini:~\/\.codex\/AGENTS\.md:/), t: expect.stringContaining('timestamped backup') }),
+      expect.objectContaining({ s: expect.stringMatching(/^Mac mini:~\/\.codex\/AGENTS\.md:/), t: expect.stringContaining('regression tests') })]))
+    const persisted = snapshotMemoryDb(db)
+    db.close()
+    db = new Database(persisted)
+    // A host that answered without the files loses only its own previous rules.
+    expect((await run(make('Desk PC', 'missing'))).rulesLost).toBe(0)
+    const emptied = await run(make('Studio Laptop', 'missing'))
+    // The whole section is gone, so its heading is the one finding.
+    expect(lost(emptied)).toEqual([`Studio Laptop:${source}:1`])
+    // The first host is still compared when it is read again, after other hosts were read in between.
+    const removed = await run(make('Mac mini', [rules.tests]))
+    expect(removed.rulesLost).toBe(1)
+    expect(lost(removed)).toEqual([`Mac mini:${source}:2`])
+    expect(removed.findings.find(row => row.dimension === 'rules_lost')?.quote).toContain('timestamped backup')
+    expect((await run(make('Mac mini', [rules.tests]))).rulesLost).toBe(0)
+    // An older core without globalHost: the read host comes from the block prefix.
+    expect((await run(make('Studio Laptop', [rules.review], false))).rulesLost).toBe(0)
+    expect((await run(make('Mac mini', [], false))).rulesLost).toBe(1)
+  })
+
   it.each([
     { name: 'legacy host identity', workerIds: [undefined], count: 1 },
     { name: 'distinct workers sharing a name', workerIds: ['worker-a', 'worker-b'], count: 2 },
