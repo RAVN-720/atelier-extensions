@@ -3,7 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.sourceKey = exports.confirmPrompt = exports.pairQuestion = exports.scopedText = exports.isInvalidChoice = exports.isMaxTokensExceeded = exports.scorableScope = exports.revisit = exports.retainView = exports.viewedMs = exports.createScorePass = exports.scoreOrder = exports.scorePassSize = exports.calibrationMoves = exports.scoreSchedule = exports.placement = exports.DIMENSION_WEIGHTS = exports.clarityQuestion = exports.routesOnly = exports.pairKey = exports.VERDICT_VERSIONS = exports.ROUTING_CLARITY = exports.QUESTIONS = exports.NARROWER = exports.CURRENT_PLACEMENT = exports.LAYER_CHOICES = exports.RUN_BUDGETS = exports.BLOCK_BUDGETS = exports.shrunkTokenLimit = exports.PROMPT_SCORE_LIMITS = exports.PROMPT_DIMENSIONS = exports.SCORER_VERSION = void 0;
+exports.hostOf = exports.sourceKey = exports.confirmPrompt = exports.pairQuestion = exports.scopedText = exports.isInvalidChoice = exports.isMaxTokensExceeded = exports.scorableScope = exports.revisit = exports.retainView = exports.viewedMs = exports.createScorePass = exports.scoreOrder = exports.scorePassSize = exports.calibrationMoves = exports.scoreSchedule = exports.placement = exports.DIMENSION_WEIGHTS = exports.clarityQuestion = exports.routesOnly = exports.pairKey = exports.VERDICT_VERSIONS = exports.ROUTING_CLARITY = exports.QUESTIONS = exports.NARROWER = exports.CURRENT_PLACEMENT = exports.LAYER_CHOICES = exports.RUN_BUDGETS = exports.BLOCK_BUDGETS = exports.shrunkTokenLimit = exports.PROMPT_SCORE_LIMITS = exports.PROMPT_DIMENSIONS = exports.SCORER_VERSION = void 0;
 exports.estimateTokens = estimateTokens;
 exports.memoryTokenLimit = memoryTokenLimit;
 exports.layerCriteria = layerCriteria;
@@ -33,6 +33,7 @@ exports.conflictQuestion = conflictQuestion;
 exports.conflictChunks = conflictChunks;
 exports.scoreCorpus = scoreCorpus;
 exports.originOf = originOf;
+exports.globalReadHost = globalReadHost;
 exports.heldRules = heldRules;
 exports.snapshotRules = snapshotRules;
 exports.retainsRule = retainsRule;
@@ -1067,7 +1068,7 @@ async function scoreCorpus(input) {
     }
     const total = rules.corpus_total(scores.duplication ?? NaN, scores.contradiction ?? NaN, scores.length ?? NaN, scores.clarity ?? NaN, scores.layering ?? NaN);
     scores.score = Number.isNaN(total) ? null : total;
-    const { held, compared } = heldRules(input.previous?.units ?? null, corpus.unavailable);
+    const { held, compared } = heldRules(input.previous?.units ?? null, corpus.unavailable, globalReadHost(corpus));
     const lost = rulesLost(compared, corpus.units);
     findings.push(...lost);
     const unavailable = new Map((corpus.unavailable ?? []).map(entry => [JSON.stringify([entry.key, entry.workerId ?? entry.host, entry.sources?.slice().sort()]), entry]));
@@ -1114,15 +1115,37 @@ function originOf(source) {
         return 'global';
     return /^[\w.-]+(?:\/[\w.-]+)*\.md$/.test(key) ? 'repo' : null;
 }
-/** Keep unreadable sources in the persisted baseline until they can be compared again. */
-function heldRules(previous, unavailable = []) {
+/** Worker prefix of a global-file source (`Mac mini:~/.codex/AGENTS.md:3` → `Mac mini`), else null. */
+const hostOf = (source) => /^([^:\n]+):(?=~\/)/.exec(source)?.[1] ?? null;
+exports.hostOf = hostOf;
+/** Host whose global files this run read: the host-supplied label, else the prefix on a global_file block (older core), else null. */
+function globalReadHost(corpus) {
+    if (corpus.globalHost)
+        return corpus.globalHost;
+    for (const block of corpus.blocks)
+        if (block.kind === 'global_file') {
+            const host = (0, exports.hostOf)(block.source);
+            if (host)
+                return host;
+        }
+    return null;
+}
+/**
+ * Keep unreadable sources in the persisted baseline until they can be compared again.
+ * Global files are compared per host: with a known read host, another host's prefixed global rules are kept, not compared.
+ * Unprefixed (legacy) global rules are compared against whichever host was read.
+ */
+function heldRules(previous, unavailable = [], readHost = null) {
     if (!previous)
         return { held: [], compared: null };
     const held = [], compared = [];
     for (const rule of previous) {
-        const unavailableRule = unavailable.some(entry => entry.key === originOf(rule.s)
+        const origin = originOf(rule.s);
+        const unavailableRule = unavailable.some(entry => entry.key === origin
             && (!entry.sources || entry.sources.some(source => (0, exports.sourceKey)(source) === (0, exports.sourceKey)(rule.s))));
-        if (unavailableRule)
+        const ruleHost = origin === 'global' ? (0, exports.hostOf)(rule.s) : null;
+        const otherHost = readHost !== null && ruleHost !== null && ruleHost !== readHost;
+        if (unavailableRule || otherHost)
             held.push(rule);
         else
             compared.push(rule);

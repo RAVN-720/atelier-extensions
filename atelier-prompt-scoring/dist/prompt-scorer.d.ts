@@ -340,8 +340,16 @@ export declare function scoreCorpus(input: ScoreInput): Promise<ScoreResult>;
 export declare const sourceKey: (source: string) => string;
 /** Snapshot source patterns also classify snapshots written before host reporting. */
 export declare function originOf(source: string): 'repo' | 'global' | null;
-/** Keep unreadable sources in the persisted baseline until they can be compared again. */
-export declare function heldRules(previous: RuleSnapshot[] | null, unavailable?: UnavailableSource[]): {
+/** Worker prefix of a global-file source (`Mac mini:~/.codex/AGENTS.md:3` → `Mac mini`), else null. */
+export declare const hostOf: (source: string) => string | null;
+/** Host whose global files this run read: the host-supplied label, else the prefix on a global_file block (older core), else null. */
+export declare function globalReadHost(corpus: Corpus): string | null;
+/**
+ * Keep unreadable sources in the persisted baseline until they can be compared again.
+ * Global files are compared per host: with a known read host, another host's prefixed global rules are kept, not compared.
+ * Unprefixed (legacy) global rules are compared against whichever host was read.
+ */
+export declare function heldRules(previous: RuleSnapshot[] | null, unavailable?: UnavailableSource[], readHost?: string | null): {
     held: RuleSnapshot[];
     compared: RuleSnapshot[] | null;
 };
