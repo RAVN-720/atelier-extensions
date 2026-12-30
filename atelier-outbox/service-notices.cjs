@@ -50,21 +50,31 @@ exports.reviewNotices = function reviewNotices({ notifications, secrets }, clock
     }).catch(() => {})
     return pending
   }
+  const DAY = 86400000
+  // A provider that is starting lists nothing, so a missing request is only over once it has expired.
+  const expired = (items, now) => Object.entries(state.seen ?? {}).filter(([key, at]) =>
+    now - at >= DAY && !items.some(row => row.packageId + ':' + row.id === key)).map(([key]) => key)
   function observe(items) {
     const now = clock()
     // A draft can be deferred before the first service read.
     if (!Number.isFinite(state.since)) return { since:now, seen:{} }
-    if (now < state.blockedUntil) return
     // Provider requests expire after 24 hours. Keep only identifiers and times.
-    const seen = Object.fromEntries(Object.entries(state.seen).filter(([, at]) => now - at < 86400000))
+    const seen = { ...state.seen }
     let changed = false
+    for (const key of expired(items, now)) {
+      // Only an administrator's read may settle. The next one tries again.
+      try { notifications.settle?.({ memberId:'member_admin', kind:'operation', key }) } catch { continue }
+      delete seen[key]
+      changed = true
+    }
+    if (now < state.blockedUntil) return changed ? { seen } : undefined
     for (const row of items) {
       const { packageId, id, createdAt } = row
       const service = services[packageId], key = packageId + ':' + id
       if (!service || !Number.isFinite(createdAt) || createdAt <= state.since || seen[key]) continue
       try {
         notifications.post({
-          memberId:'member_admin', kind:'operation', key,
+          memberId:'member_admin', kind:'operation', key, awaits:true,
           title:service + ' · ' + row.project + ' 的操作待核准',
           body:summary(row).slice(0,4096),
           target:{kind:'view',viewId:'atelier-outbox.panel',params:{packageId,requestId:id}}
@@ -80,7 +90,7 @@ exports.reviewNotices = function reviewNotices({ notifications, secrets }, clock
   }
   return {
     observe: items => secrets && update(() => observe(items), () =>
-      !Number.isFinite(state.since) || (clock() >= (state.blockedUntil ?? 0) &&
+      !Number.isFinite(state.since) || expired(items, clock()).length || (clock() >= (state.blockedUntil ?? 0) &&
         items.some(row => row.createdAt > state.since && !state.seen[row.packageId + ':' + row.id]))),
     defer({ id, revision, due }) {
       // Re-read the words and derive the key from the same revision at retry.

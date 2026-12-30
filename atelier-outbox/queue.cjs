@@ -88,7 +88,7 @@ function createQueue({ db, notifications, secrets, now = Date.now, dispatch, rel
     );
   `)
   // Only a new request for approval emits an event. No queue scan on upgrade.
-  let staged
+  let staged, ended = [], unsettled = []
   const reviews = require('./service-notices.cjs').reviewNotices({ notifications, secrets }, now)
   function approval(row) {
     if (notifications?.post && row.state === 'pending') {
@@ -96,16 +96,28 @@ function createQueue({ db, notifications, secrets, now = Date.now, dispatch, rel
     }
     return item(row)
   }
+  const noticeKey = (row, revision) => hash(JSON.stringify([row.project_id, row.task_id, row.proposal_key, revision]))
+  // The payload keeps the revision its notice was posted for, as edits raise the row's own.
+  // Call with the row as it was before it was decided, replaced or dismissed.
+  function answered(row) {
+    if (notifications?.settle && row.state === 'pending') ended.push({kind:'approval',key:noticeKey(row, JSON.parse(row.payload).notice ?? 1)})
+  }
+  // Only an administrator's call or the delivery tick may settle. A refused one waits for the tick.
+  function settle(notices) {
+    return notices.filter(notice => {
+      try { notifications.settle({memberId:'member_admin',...notice}) }
+      catch { return true }
+    })
+  }
   // Post only after commit. Retry rate limits on the existing delivery tick.
   function postApproval({id,revision}) {
     try {
       const row = get(id)
       if (row.state !== 'pending' || row.revision !== revision || !current(row)) return
-      const key = hash(JSON.stringify([row.project_id, row.task_id, row.proposal_key, revision]))
       const draft = JSON.parse(row.payload)
       const body = draft.body.trim() || draft.actions?.map(action => action.title).join('、') || draft.title
       // The queue is admin-only. A service recipient is never an Atelier member id.
-      notifications.post({ memberId:'member_admin', kind:'approval', key,
+      notifications.post({ memberId:'member_admin', kind:'approval', key:noticeKey(row, revision), awaits:true,
         title:draft.service + ' · 傳給 ' + draft.recipient + ' 的草稿待核准', body:body.slice(0,4096),
         target:{kind:'view',viewId:'atelier-outbox.panel',params:{draftId:id}} })
     } catch (error) {
@@ -120,8 +132,14 @@ function createQueue({ db, notifications, secrets, now = Date.now, dispatch, rel
       db.exec('COMMIT')
     } catch (err) {
       staged = undefined
+      ended = []
       db.exec('ROLLBACK')
       throw err
+    }
+    if (ended.length) {
+      const notices = ended
+      ended = []
+      unsettled.push(...settle(notices))
     }
     if (staged) {
       const notice = staged
@@ -178,6 +196,7 @@ function createQueue({ db, notifications, secrets, now = Date.now, dispatch, rel
   }
   function supersede(row) {
     if (row.claimed !== null || !['pending','scheduled','sending'].includes(row.state)) return
+    answered(row)
     db.prepare(`UPDATE outbox_items SET state='superseded',revision=revision+1,token_hash=NULL,
       reason='已回覆或有更新的私訊，未執行。' WHERE id=?`).run(row.id)
     policy.failure(row.id)
@@ -209,19 +228,20 @@ function createQueue({ db, notifications, secrets, now = Date.now, dispatch, rel
     const rows = db.prepare(`SELECT * FROM outbox_items WHERE state IN ('pending','scheduled','sending')
       AND claimed IS NULL AND json_extract(origin,'$.tracked')=1`).all()
     for (const row of rows) if (!current(row)) {
+      answered(row)
       db.prepare(`UPDATE outbox_items SET state='superseded', revision=revision+1,token_hash=NULL,
         reason='來源已更新或無法核對，未執行。' WHERE id=?`).run(row.id)
       policy.failure(row.id)
     }
   }
   function reviewerItem(row) {
-    const {request = '', ...draft} = JSON.parse(row.payload)
+    const {request = '', notice, ...draft} = JSON.parse(row.payload)
     const outcome = request && row.state === 'sent' && db.prepare('SELECT state,reason FROM outbox_requests WHERE id=?').get(row.id)
     return {...describe(row,draft),request,requestState:outcome?.state || '',requestReason:outcome?.reason || ''}
   }
   // Agent status, revisions, claims and delivery providers never carry a reviewer instruction.
   function item(row) {
-    const {request, ...draft} = JSON.parse(row.payload)
+    const {request, notice, ...draft} = JSON.parse(row.payload)
     return describe(row,draft)
   }
   function describe(row,draft) {
@@ -269,7 +289,9 @@ function createQueue({ db, notifications, secrets, now = Date.now, dispatch, rel
     check(row.state === 'pending' && row.claimed === null, '這則訊息已核准或已處理，內容不能再替換。')
     check(!sourceBound(JSON.parse(row.origin), JSON.parse(row.payload)) && !sourceBound(source, draft),
       '這則草稿綁定原訊息來源，不能直接替換，請由訊息匣的修改意見調整。')
-    draft.request = JSON.parse(row.payload).request || ''
+    const prior = JSON.parse(row.payload)
+    draft.request = prior.request || ''
+    draft.notice = prior.notice
     db.prepare(`UPDATE outbox_items SET origin=?,payload=?,fingerprint=?,created_at=?,revision=revision+1,
       due=NULL,attempted=NULL,token_hash=NULL,connection_id=NULL,reason='' WHERE id=?`)
       .run(JSON.stringify(source), payloadFor(row.id, draft, files), fingerprint, now(), row.id)
@@ -313,6 +335,8 @@ function createQueue({ db, notifications, secrets, now = Date.now, dispatch, rel
       draft.request = prior.request || ''
     }
     else source.intakeRevision = row.revision + 1
+    draft.notice = row.revision + 1
+    answered(row)
     const payload = payloadFor(row.id,draft,files)
     const proof = source.intakeProposal
     policy.edited(row.id)
@@ -458,6 +482,7 @@ function createQueue({ db, notifications, secrets, now = Date.now, dispatch, rel
         seen.add(row.id)
         const value = reviewerItem(row)
         if (due !== null) {
+          answered(row)
           check(current(row), '來源已更新。')
           if (!value.actions?.length && !value.request) text(value.body, 32000)
         }
@@ -665,6 +690,7 @@ function createQueue({ db, notifications, secrets, now = Date.now, dispatch, rel
   async function deliveries() {
     const at = now()
     if (notifications?.post) await reviews.retry(postApproval, isClosed)
+    if (unsettled.length) unsettled = settle(unsettled)
     if (!db.prepare("SELECT 1 FROM outbox_items WHERE (state='scheduled' AND due<=?) OR (state='sending' AND attempted<=?) LIMIT 1").get(at,at-60*minute)
       && !db.prepare(`SELECT 1 ${recoverable} LIMIT 1`).get(at,instance)) return
     for (let i = 0; i < 20 && !isClosed(); i++) {
@@ -712,6 +738,8 @@ function createQueue({ db, notifications, secrets, now = Date.now, dispatch, rel
     }
   }
   return {
+    /** A service operation was approved or refused here. */
+    reviewed(key) { if (notifications?.settle) unsettled.push(...settle([{kind:'operation',key}])) },
     propose, pending, save, retryRequest, decide, tick, claim, report, file, reviews,
     interrupted(id, token) {
       const row = get(id)
@@ -730,6 +758,7 @@ function createQueue({ db, notifications, secrets, now = Date.now, dispatch, rel
     dismiss(input) {
       return transact(() => {
         const row = editable(input,['pending'])
+        answered(row)
         db.prepare("UPDATE outbox_items SET revision=revision+1,state='dismissed',token_hash=NULL WHERE id=?").run(row.id)
         policy.edited(row.id)
         return item(get(row.id))
@@ -759,6 +788,8 @@ function createQueue({ db, notifications, secrets, now = Date.now, dispatch, rel
         }
         draft.body = text(input.body,32000,!!draft.actions?.length)
         delete draft.mentions
+        draft.notice = row.revision + 1
+        answered(row)
         db.prepare(`UPDATE outbox_items SET revision=revision+1,token_hash=NULL,reason='',payload=? WHERE id=?`)
           .run(JSON.stringify(draft),row.id)
         return approval(get(row.id))

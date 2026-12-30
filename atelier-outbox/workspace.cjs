@@ -119,9 +119,11 @@ function activateWorkspace(context, providers) {
     if (!closed && ws.serviceRequests) await queue.reviews.observe(result.items)
     return result
   }
-  view('reviewService', input => {
+  view('reviewService', async input => {
     if (!ws.serviceRequests) throw new Error('請更新 Atelier。')
-    return ws.serviceRequests.review(input)
+    const result = await ws.serviceRequests.review(input)
+    if (result?.state !== 'pending') queue.reviewed(input.packageId + ':' + input.id)
+    return result
   })
   view('list', async () => {
     const queued = queue.list(), drafts = core ? core.list() : []
