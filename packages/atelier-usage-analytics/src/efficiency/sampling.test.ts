@@ -145,12 +145,33 @@ it('allows absent retired homes without treating a missing directory as a read f
   await sample(); expect(samples()).toHaveLength(3)
 })
 
-it('samples points per MTok only once the window\'s deliveries are judged, from the first sample after the upgrade', async () => {
+const v2 = () => db.prepare("SELECT s.value, s.error FROM owner_metric_samples s JOIN owner_metrics m ON m.id=s.metric_id WHERE m.key='eff_points_v2_per_mtok'").get()
+
+it('keeps usage waits across days and finishes each window after discovery', async () => {
+  metrics.insertBuiltinMetric(db, 'owner', 'eff_points_v2_per_mtok', null, keys.length)
+  await Promise.all([sample(), sample()])
+  expect(samples()).toEqual([{ key: 'eff_points_v2_per_mtok', value: null }])
+  expect(v2()).toMatchObject({ error: '用量資料尚未就緒，備妥後自動重測' })
+  const next = () => metrics.sampleOwnerMetrics(db, '2026-11-06', NOW + 86_400_000)
+  await next()
+  expect(samples()).toHaveLength(2)
+  await ledger.scanModelRequests(NOW, { roots }); ledger.attributeModelRequests(NOW)
+  const points = await import('@atelier-main/work-points-v2')
+  points.syncWorkPoints(db, NOW)
+  db.prepare("UPDATE work_points_v2 SET state='credited', points=6, judged_key=evidence_key").run()
+  points.attributeWorkPoints(db, NOW)
+  await next()
+  expect(samples().filter(row => (row as { key: string }).key === 'eff_points_v2_per_mtok'))
+    .toEqual(Array(2).fill({ key: 'eff_points_v2_per_mtok', value: 20_000 }))
+})
+
+it('records pending deliveries and replaces the waiting sample when points settle', async () => {
   metrics.insertBuiltinMetric(db, 'owner', 'eff_points_v2_per_mtok', null, keys.length)
   await ledger.scanModelRequests(NOW, { roots }); ledger.attributeModelRequests(NOW)
   // No work points row exists yet: sampling brings the delivery in and finds it waiting for its judgment.
   await sample()
-  expect(samples()).toHaveLength(3)
+  expect(samples()).toHaveLength(4)
+  expect(v2()).toEqual({ value: null, error: '有交付尚未評點數，評完後自動重測' })
   expect(db.prepare("SELECT state FROM work_points_v2 WHERE task_id='delivered'").get()).toEqual({ state: 'pending' })
   db.prepare("UPDATE work_points_v2 SET state='credited', points=6, credited_points=6, judged_key=evidence_key").run()
   // Simulate the next report refresh after changing the ledger directly.
@@ -159,14 +180,14 @@ it('samples points per MTok only once the window\'s deliveries are judged, from 
   expect(samples()).toContainEqual({ key: 'eff_points_v2_per_mtok', value: 20_000 })
 })
 
-it('stores a provisional points sample while a judgment failed and measures it again once the credit lands', async () => {
+it.each([false, true])('finalizes the live points after credit lands (warm cache: %s)', async warm => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(NOW)
   metrics.insertBuiltinMetric(db, 'owner', 'eff_points_v2_per_mtok', null, keys.length)
   await ledger.scanModelRequests(NOW, { roots }); ledger.attributeModelRequests(NOW)
   const points = await import('@atelier-main/work-points-v2')
   points.syncWorkPoints(db, NOW)
   db.prepare("UPDATE work_points_v2 SET state='failed'").run()
   await sample()
-  const v2 = () => db.prepare("SELECT s.value, s.error FROM owner_metric_samples s JOIN owner_metrics m ON m.id=s.metric_id WHERE m.key='eff_points_v2_per_mtok'").get()
   expect(v2()).toEqual({ value: null, error: efficiency.efficiencyMetricRules().POINTS_PROVISIONAL })
   // A later sweep without a credit change leaves it alone.
   await metrics.sampleOwnerMetrics(db, DATE, NOW + 1)
@@ -174,8 +195,13 @@ it('stores a provisional points sample while a judgment failed and measures it a
   // The daily retry succeeds: the credit lands and the next sweep measures the date again.
   db.prepare("UPDATE work_points_v2 SET state='credited', points=6, judged_key=evidence_key").run()
   points.attributeWorkPoints(db, NOW + 2)
-  ;(await import('@atelier-main/efficiency-report')).clearEfficiencyReportCache()
+  const reports = await import('@atelier-main/efficiency-report')
+  if (!warm) reports.clearEfficiencyReportCache()
   await metrics.sampleOwnerMetrics(db, DATE, NOW + 3)
+  expect(v2()).toEqual({ value: warm ? null : 20_000, error: efficiency.efficiencyMetricRules().POINTS_PROVISIONAL })
+  const end = NOW + 2 + 31 * 60_000
+  clock.mockReturnValue(end)
+  await metrics.sampleOwnerMetrics(db, DATE, end)
   expect(v2()).toEqual({ value: 20_000, error: null })
 })
 

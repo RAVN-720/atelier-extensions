@@ -8,9 +8,35 @@ import type Database from 'better-sqlite3'
 import type { EfficiencyMetric, OwnerBuiltinMetric, OwnerMetric, OwnerScope, UserBuiltinMetric } from '@atelier-shared/contracts/owners'
 import type { OwnerMetricsHost } from '@atelier-main/owner-metrics-host'
 
+const RETRY_NOTE = '（當日內會再試）'
+const RETRY_MS = 10 * 60_000
+const POINTS_WAITING = '有交付尚未評點數，評完後自動重測'
+const USAGE_WAITING = '用量資料尚未就緒，備妥後自動重測'
+// Core can serve a report built up to 30 minutes before the last credit.
+const REPORT_REUSE_MS = 31 * 60_000
+
+function sampleHistory(db: Database.Database, metricId: string, days: number) {
+  return db.prepare('SELECT date, value, error FROM owner_metric_samples WHERE metric_id=? ORDER BY date DESC LIMIT ?').all(metricId, days) as Array<{ date: string; value: number | null; error: string | null }>
+}
+
+function samplesWithNote(db: Database.Database, metricId: string, note: string) {
+  const { sql } = ledgerPlan()
+  return ledgerPages<{ date: string; measuredAt: number }>(db, sql.samples, sql.later, 'date', [metricId, note])
+}
+
+function retryDue(db: Database.Database, metricId: string, yesterday: string, now: number): boolean {
+  const [latest] = sampleHistory(db, metricId, 1)
+  if (latest?.date !== yesterday || latest.value !== null || !latest.error?.endsWith(RETRY_NOTE)) return false
+  for (const page of samplesWithNote(db, metricId, latest.error)) {
+    const row = page.find(sample => sample.date === yesterday)
+    if (row) return now - row.measuredAt >= RETRY_MS
+  }
+  return false
+}
+
 export function createOwnerMetrics(host: OwnerMetricsHost, modules: { 'efficiency-metrics':ReturnType<typeof createEfficiencyMetrics>, 'atelier-owner-scoreboard': ReturnType<typeof import('./owner-kpi').createAtelierOwnerScoreboard>, 'user-engagement': ReturnType<typeof import('./user-engagement').createUserServices>['user-engagement'], 'user-mood': ReturnType<typeof import('./user-engagement').createUserServices>['user-mood'] }) {
 const { dayEnd, dayStart, shiftDate } = modules["atelier-owner-scoreboard"]
-const { computeEfficiencyMetric, efficiencyMetricNote, efficiencyMetricReady, isEfficiencyMetric, revisableEfficiencyDates, withEfficiencyMetricCache } = modules["efficiency-metrics"]
+const { computeEfficiencyMetric, efficiencyMetricNote, efficiencyMetricReady, pointsSampleWait, isEfficiencyMetric, revisableEfficiencyDates, withEfficiencyMetricCache } = modules["efficiency-metrics"]
 const { computeUserMetric } = modules["user-engagement"]
 const { classifyUserMoods, userMoodDone, migrateMoodState } = modules["user-mood"]
 const { readOwnerState, writeOwnerState } = host["__atelier_owner_store"]
@@ -181,29 +207,47 @@ async function sampleOwnerMetricsPass(db: Database.Database, date: string, now =
   await withEfficiencyMetricCache(async () => {
   for (const metric of rows) {
     if (metric.kind === 'builtin' && isBuiltinMetric(metric.key)) {
-      // A provisional points sample is measured again once credit changed, until its window can gain no more.
-      if (isEfficiencyMetric(metric.key)) for (const day of revisableEfficiencyDates(db, metric.id, metric.key, now)) {
-        if (!efficiencyMetricReady(db, metric.key, day, now)) continue
-        try { revise.run(computeBuiltinMetric(db, metric.ownerId, metric.key, day), efficiencyMetricNote(db, metric.key, day, now), now, metric.id, day) }
-        catch (error) { console.error(`[owners] revising ${metric.key} ${day} failed:`, error instanceof Error ? error.message : error) }
+      const key = metric.key
+      const efficiency = isEfficiencyMetric(key)
+      if (efficiency) {
+        let days: string[] = []
+        try { days = revisableEfficiencyDates(db, metric.id, key, now) }
+        catch (error) { console.error(`[owners] finding revisions for ${key} failed:`, sampleError(error)) }
+        for (const day of days) {
+          try {
+            if (!efficiencyMetricReady(db, key, day, now)) continue
+            revise.run(computeBuiltinMetric(db, metric.ownerId, key, day), efficiencyMetricNote(db, key, day, now), now, metric.id, day)
+          } catch (error) { console.error(`[owners] revising ${key} ${day} failed:`, sampleError(error)) }
+        }
       }
-      if (has.get(metric.id, yesterday)) continue
-      // Do not freeze fallback-only values (including null coverage) while the scanner is
-      // discovering, recovering or still attributing request rows, or points still being judged.
-      if (isEfficiencyMetric(metric.key) && !efficiencyMetricReady(db, metric.key, yesterday, now)) continue
+      const existing = has.get(metric.id, yesterday)
+      if (existing) {
+        if (!efficiency) continue
+        try { if (!retryDue(db, metric.id, yesterday, now)) continue }
+        catch (error) { console.error(`[owners] checking retry for ${key} failed:`, sampleError(error)); continue }
+      }
+      const store = (value: number | null, error: string | null) => existing
+        ? revise.run(value, error, now, metric.id, yesterday)
+        : put.run(metric.id, yesterday, value, error, now)
       // No pre-launch backfill: a personal owner's first complete sample is the next morning.
       if (isUserBuiltin(metric.key) && metric.ownerScope === 'user' && metric.ownerCreatedAt >= dayStart(date)) continue
       if (isUserBuiltin(metric.key) && !moodDone && !noonReached) continue
       try {
-        const value = computeBuiltinMetric(db, metric.ownerId, metric.key, yesterday)
-        let error: string | null = isEfficiencyMetric(metric.key) ? efficiencyMetricNote(db, metric.key, yesterday, now) : null
+        if (key === 'eff_points_v2_per_mtok') {
+          const wait = pointsSampleWait(db, yesterday, now)
+          if (wait) { store(null, wait); continue }
+        } else if (efficiency && !efficiencyMetricReady(db, key, yesterday, now)) continue
+        const value = computeBuiltinMetric(db, metric.ownerId, key, yesterday)
+        let error: string | null = efficiency ? efficiencyMetricNote(db, key, yesterday, now) : null
         if (isUserBuiltin(metric.key) && !moodDone && (metric.key === 'user_mood' || metric.key === 'user_score')) error = '部分訊息未完成心情判斷'
         if (metric.key === 'user_mood' && value === null) {
           try { assertJudgeAvailable() } catch { error = '心情判斷尚未設定' }
         }
-        put.run(metric.id, yesterday, value, error, now)
+        store(value, error)
+      } catch (error) {
+        const reason = sampleError(error)
+        store(null, efficiency ? reason.slice(0, ERROR_CHARS - RETRY_NOTE.length) + RETRY_NOTE : reason)
       }
-      catch (error) { put.run(metric.id, yesterday, null, sampleError(error), now) }
     } else if (metric.kind === 'probe' && metric.script && metric.scriptSha256) {
       if (has.get(metric.id, date) || !currentProbe(metric)) continue
       try {
@@ -240,7 +284,7 @@ function listOwnerMetrics(db: Database.Database, ownerId: string, days = 30, inc
   return rows.map(({ script, scriptSha256, approvedAt, ...metric }) => ({
     ...metric,
     ...(script !== null ? { script } : {}), ...(scriptSha256 !== null ? { scriptSha256 } : {}), ...(approvedAt !== null ? { approvedAt } : {}),
-    samples: (db.prepare('SELECT date, value, error FROM owner_metric_samples WHERE metric_id=? ORDER BY date DESC LIMIT ?').all(metric.id, days) as Array<{ date: string; value: number | null; error: string | null }>)
+    samples: sampleHistory(db, metric.id, days)
       .reverse().map(sample => ({ date: sample.date, value: sample.value, ...(sample.error ? { error: sample.error } : {}) }))
   }))
 }
@@ -262,9 +306,7 @@ const RETIRED_EFFICIENCY_METRICS = [...plan.RETIRED_EFFICIENCY_METRICS]
 // The retired v1 metric stays computable so its history reads keep their meaning.
 const isEfficiencyMetric = (key: string): key is EfficiencyMetric => (EFFICIENCY_METRICS as string[]).includes(key) || key === POINTS_V1_METRIC
 
-/** Daily samples are immutable, except a provisional points sample (POINTS_PROVISIONAL). Wait for this process to discover the session
- * files and finish their first attribution pass before reserving a sample date.
- * A processed historical unknown is a measured coverage gap, not pending work. */
+// A processed historical unknown is a measured coverage gap, not pending work.
 function efficiencyMetricsReady(db: Database.Database): boolean {
   if (!hasEfficiencyAnalytics() || process.env.ATELIER_MODEL_REQUEST_LEDGER === 'off' || !modelRequestDiscoveryCompleted()) return false
   const discovery = db.prepare(plan.sql.pending).get() as { value: string } | undefined
@@ -275,30 +317,41 @@ function efficiencyMetricsReady(db: Database.Database): boolean {
   return !modelRequestAttributionPending(db)
 }
 
-/** Points per MTok also waits for the window's deliveries to be judged. */
-function efficiencyMetricReady(db: Database.Database, key: EfficiencyMetric, date: string, now: number): boolean {
-  if (!efficiencyMetricsReady(db)) return false
-  if (key !== 'eff_points_v2_per_mtok') return true
+function pointsSampleWait(db: Database.Database, date: string, now: number): string | null {
+  if (!efficiencyMetricsReady(db)) return USAGE_WAITING
   const end = dayEnd(date)
-  return workPointsSettled(db, end - WINDOW_MS, end, now)
+  return workPointsSettled(db, end - WINDOW_MS, end, now) ? null : POINTS_WAITING
+}
+
+function efficiencyMetricReady(db: Database.Database, key: EfficiencyMetric, date: string, now: number): boolean {
+  return key === 'eff_points_v2_per_mtok' ? !pointsSampleWait(db, date, now) : efficiencyMetricsReady(db)
 }
 
 /** The note on a points sample whose window may still gain credit (a failed judgment or a delivery not yet found on its default branch). */
 function efficiencyMetricNote(db: Database.Database, key: EfficiencyMetric, date: string, now: number): string | null {
   if (key !== 'eff_points_v2_per_mtok') return null
   const end = dayEnd(date)
-  return workPointsRecoverable(db, end - WINDOW_MS, end, now) ? POINTS_PROVISIONAL : null
+  return workPointsRecoverable(db, end - WINDOW_MS, end, now) || now - workPointsChangedAt(db) < REPORT_REUSE_MS
+    ? POINTS_PROVISIONAL : null
 }
 
 /** Limit each read to a page of the unique metric/date key. Close the
  * read before consulting recovery state, including on older DB facades. */
 function revisableEfficiencyDates(db: Database.Database, metricId: string, key: EfficiencyMetric, now: number): string[] {
+  if (key !== 'eff_points_v2_per_mtok') return []
   const changedAt = workPointsChangedAt(db), dates: string[] = []
-  type Sample = { date: string; measuredAt: number }
-  for (const rows of ledgerPages<Sample>(db, plan.sql.samples, plan.sql.later, 'date', [metricId, POINTS_PROVISIONAL])) {
+  const freshAt = changedAt + REPORT_REUSE_MS
+  for (const rows of samplesWithNote(db, metricId, POINTS_PROVISIONAL)) {
     for (const sample of rows) {
-      if (intakePolicy().sample_action(key === 'eff_points_v2_per_mtok', sample.measuredAt, changedAt) === 1 ||
+      // Even with other recoverable deliveries, refresh a potentially stale number once.
+      if (intakePolicy().sample_action(true, sample.measuredAt, changedAt) === 1 ||
+          (sample.measuredAt < freshAt && now >= freshAt) ||
           !efficiencyMetricNote(db, key, sample.date, now)) dates.push(sample.date)
+    }
+  }
+  for (const note of [POINTS_WAITING, USAGE_WAITING]) {
+    for (const page of samplesWithNote(db, metricId, note)) {
+      for (const row of page) dates.push(row.date)
     }
   }
   return dates
@@ -335,5 +388,5 @@ function computeEfficiencyMetric(_db: Database.Database, key: EfficiencyMetric, 
   }
   return values[key]
 }
-return {EFFICIENCY_METRICS,RETIRED_EFFICIENCY_METRICS,POINTS_V1_METRIC,isEfficiencyMetric,efficiencyMetricsReady,efficiencyMetricReady,POINTS_PROVISIONAL,efficiencyMetricNote,revisableEfficiencyDates,withEfficiencyMetricCache,computeEfficiencyMetric}
+return {EFFICIENCY_METRICS,RETIRED_EFFICIENCY_METRICS,POINTS_V1_METRIC,isEfficiencyMetric,efficiencyMetricsReady,efficiencyMetricReady,pointsSampleWait,POINTS_PROVISIONAL,efficiencyMetricNote,revisableEfficiencyDates,withEfficiencyMetricCache,computeEfficiencyMetric}
 }
