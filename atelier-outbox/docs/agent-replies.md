@@ -6,6 +6,8 @@ Commands run as `node "$ATELIER_TASK_HELPER" extension atelier-outbox.agent.<com
 
 ## Project voice
 
+- Each guide belongs to one person in one project. You get the voice of the person the task belongs to. Unassigned tasks use the primary admin’s voice.
+- If the instructions are empty, draft without a guide.
 - Read the voice before you draft or revise an external message as the user in a project task with `agent.propose '{"voiceOnly":true}'`. The read creates no proposal.
 - Skip the read for delivery wakes and voice learning.
 - When the result lists guides, take the first whose condition clearly matches the verified conversation, recipient and service.
