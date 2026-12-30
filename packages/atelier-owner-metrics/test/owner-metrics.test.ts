@@ -450,3 +450,54 @@ describe('User global builtins', () => {
     ])
   })
 })
+
+describe('daily efficiency recovery', () => {
+  const points = 'eff_points_v2_per_mtok'
+  const yesterday = '2026-10-19'
+  const minute = 60_000
+  const read = (id: string) => db.prepare('SELECT * FROM owner_metric_samples WHERE metric_id=? AND date=?').get(id, yesterday)
+  function sampler(overrides: Partial<typeof metrics['efficiency-metrics']>) {
+    return createOwnerMetrics(host, { ...metrics, 'efficiency-metrics': {
+      ...metrics['efficiency-metrics'], efficiencyMetricReady: () => true, pointsSampleWait: () => null,
+      efficiencyMetricNote: () => null, computeEfficiencyMetric: () => 42, ...overrides
+    } }).sampleOwnerMetrics
+  }
+
+  it.each(['readiness', 'report'])('isolates a %s error and retries from persisted time across restart', async failure => {
+    const owner = addOwner()
+    const id = insertBuiltinMetric(db, owner, points, null, 0)
+    const other = insertBuiltinMetric(db, owner, 'eff_tokens_per_task', null, 1)
+    const fail = () => { throw new Error('temporary failure') }
+    const run = sampler({
+      revisableEfficiencyDates: fail,
+      pointsSampleWait: failure === 'readiness' ? fail : () => null,
+      computeEfficiencyMetric: (_, key) => key === points ? fail() : 42
+    })
+    await run(db, D, at(D))
+    const first = read(id)
+    expect(first).toMatchObject({ value: null, error: expect.stringContaining('temporary failure') })
+    expect(read(other)).toMatchObject({ value: 42, error: null })
+    await sampler({})(db, D, at(D) + 9 * minute)
+    expect(read(id)).toEqual(first)
+    await run(db, D, at(D) + 10 * minute)
+    expect(read(id)).toMatchObject({ measured_at: at(D) + 10 * minute, value: null })
+    await sampler({})(db, D, at(D) + 20 * minute)
+    expect(read(id)).toMatchObject({ value: 42, error: null })
+  })
+
+  it('preserves old errors, expired retries, final numbers and provisional numbers on failed revision', async () => {
+    const ids = [0, 1, 2, 3].map(i => insertBuiltinMetric(db, addOwner('fixture' + i), points, null, i))
+    const put = db.prepare('INSERT INTO owner_metric_samples VALUES (?,?,?,?,?)')
+    put.run(ids[0], yesterday, null, 'old failure', 1)
+    put.run(ids[1], yesterday, 8, null, 1)
+    put.run(ids[2], yesterday, 9, metrics['efficiency-metrics'].POINTS_PROVISIONAL, 1)
+    const original = ids.slice(0, 3).map(read)
+    const fail = () => { throw new Error('not ready') }
+    await sampler({ computeEfficiencyMetric: fail })(db, D, at(D))
+    const before = ids.map(read)
+    expect(before.slice(0, 3)).toEqual(original)
+    expect(before[3]).toMatchObject({ value: null, error: expect.any(String) })
+    await sampler({})(db, '2026-10-21', at('2026-10-21'))
+    expect(ids.map(read)).toEqual(before)
+  })
+})

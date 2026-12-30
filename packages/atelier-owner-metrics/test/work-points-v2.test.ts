@@ -500,6 +500,17 @@ describe('work points v2 against the database', () => {
     expect(workPointsDrift(db(), NOW)).toEqual({ checks: 0, same: 0, withinOneStep: 0, meanSteps: null })
   })
 
+  it('invalidates a sample taken during an asynchronous judgment on the caller clock', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1000)
+    task()
+    judge.mockImplementationOnce(async () => {
+      clock.mockReturnValue(121000)
+      return { points: 8, anchor: 8, reason: 'one stage', model: 'm' }
+    })
+    await pass()
+    expect(metrics['work-points-v2'].workPointsChangedAt(db())).toBeGreaterThan(NOW + 60_000)
+  })
+
   const provisional = () => workPointsRecoverable(db(), NOW - 7 * DAY, NOW, NOW)
   it.each([
     ['a judgment still to come', () => { task() }, false, [false, false]],
