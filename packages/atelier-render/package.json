@@ -3,7 +3,7 @@
   "displayName": "Render",
   "displayNames": {"zh-TW": "Render", "en": "Render"},
   "tags": ["render", "deployment", "checks"],
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Render deployment verifier for Atelier",
   "private": true,
   "main": "./index.cjs",

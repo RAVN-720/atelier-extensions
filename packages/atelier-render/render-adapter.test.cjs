@@ -57,6 +57,8 @@ function fixture(t) {
     const endpoint = new URL(input)
     assert.equal(endpoint.origin, 'https://api.render.com')
     assert.equal(init.headers.Authorization, 'Bearer fixture-render-key')
+    // A cancelled compressed body can stay pending forever (Node 22), so every read asks for plain JSON.
+    assert.equal(init.headers['Accept-Encoding'], 'identity')
     const path = endpoint.pathname.replace(/^\/v1\//, '') + endpoint.search
     paths.push(path)
     assert.ok(data.has(path), `unexpected provider read: ${path}`)
