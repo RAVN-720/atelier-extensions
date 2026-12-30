@@ -39,6 +39,8 @@ When the host rate-limits a draft notice, Outbox saves its ID, revision and retr
 
 Core owns approval forms for task drafts and calendar invites, including invites forwarded by `agent.propose`. The Outbox page only displays them. Core also owns attention for tasks handling synced messages. The badge and page already read pending service operations. The first read establishes a baseline. Later reads post `operation` for each new write awaiting review and link to that provider’s exact request. Read-only operations run immediately and stay quiet.
 
+Since 2.34 (API 1.44) `approval` and `operation` notices stay unread until they are answered, also after being opened. Approving, scheduling or dismissing a draft, replacing it with a newer one, or losing its source settles its notice, and so does deciding a service operation or its expiry after 24 hours. Only an administrator's call may settle, so a member's dismissal is settled by the next delivery check. Older hosts mark a notice read when it is opened.
+
 An existing GitHub connection that previously worked and now explicitly requires sign-in produces `reconnect` once per interruption. Its link opens the matching direct delivery account. Temporary failures and missing scopes do not indicate an expired sign-in.
 
 ## Connections (API 1.29)

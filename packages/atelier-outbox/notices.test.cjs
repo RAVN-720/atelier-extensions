@@ -27,7 +27,7 @@ test('new approvals only, stable across replays, restart, and another host', asy
   queue.propose(origin,{...draft,body:'Updated time.'})
   createQueue({db,notifications}).propose(origin,{...draft,body:'Updated time.'})
   assert.equal(posts.length,1)
-  assert.deepEqual(posts[0],{memberId:'member_admin', kind:'approval', key:posts[0].key,
+  assert.deepEqual(posts[0],{memberId:'member_admin', kind:'approval', key:posts[0].key, awaits:true,
     title:'Desk · 傳給 Kai 的草稿待核准',body:draft.body,
     target:{kind:'view',viewId:'atelier-outbox.panel',params:{draftId:created.id}}})
   createQueue({db:second,notifications}).propose(origin,draft)
@@ -136,6 +136,7 @@ test('badge and queue see one new service approval, ignoring history, unrelated 
   await reviewNotices({...workspace,notifications:undefined}).observe([fresh])
   assert.equal(posts.length,1)
   assert.equal(posts[0].kind,'operation')
+  assert.equal(posts[0].awaits,true)
   assert.equal(posts[0].body,'Open at noon.')
   assert.deepEqual(posts[0].target.params,{packageId:fresh.packageId,requestId:'new'})
   assert.doesNotMatch(JSON.stringify([...stored]),/private|Open at noon/)
@@ -246,4 +247,80 @@ test('an already running coordinator preserves reviews and deferrals written by 
     request:{operation:'chat.postMessage',body:{text:'Hours'}}}])
   assert.deepEqual(record.drafts,{[mine.id]:{revision:1,due:60101},[other.id]:{revision:1,due:60100}})
   assert.deepEqual(record.seen,{'atelier-slack-triage:op':101})
+})
+
+test('a draft notice settles once the draft is decided, replaced or dismissed, and not before', async t => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  const posts = [], settled = []
+  let refuse = false
+  const notifications = {post:notice=>posts.push(notice),settle(input) {
+    if (refuse) throw Object.assign(new Error(),{code:'admin_only'})
+    settled.push(input)
+  }}
+  const queue = createQueue({db,notifications,now:()=>1000})
+  const notice = index => ({memberId:'member_admin',kind:'approval',key:posts[index].key})
+  const make = key => queue.propose(origin,{...proposal,key,target:key})
+
+  // Reading, editing and the task's own rewrite leave the same draft waiting.
+  let draft = queue.save({...make('a'),body:'Edited.'})
+  draft = queue.propose(origin,{...proposal,key:'a',target:'a',body:'Rewritten.'})
+  assert.equal(draft.notice,undefined)
+  assert.equal(queue.list().items[0].notice,undefined)
+  const {token} = queue.feedback({...draft,feedback:'Shorter'})
+  assert.deepEqual(settled,[])
+  // The requested rewrite posts its own notice and ends the first one.
+  draft = queue.revise(origin,{id:draft.id,token,body:'Noon.'})
+  assert.equal(draft.notice,undefined)
+  assert.equal(posts.length,2)
+  assert.deepEqual(settled,[notice(0)])
+  draft = queue.save({...draft,body:'Noon!'})
+  queue.decide({items:[draft],action:'schedule',sendAt:9000})
+  assert.deepEqual(settled,[notice(0),notice(1)])
+
+  // Refused in a member's call, settled by the next delivery check.
+  refuse = true
+  queue.dismiss(make('b'))
+  assert.equal(settled.length,2)
+  refuse = false
+  await queue.tick()
+  await queue.tick()
+  assert.deepEqual(settled.slice(2),[notice(2)])
+
+  // A failed decision changes nothing.
+  const waiting = make('c')
+  assert.throws(() => queue.decide({items:[waiting,{id:waiting.id,revision:9}],action:'send'}))
+  assert.equal(settled.length,3)
+  createQueue({db,notifications:{post(){}}}).dismiss(waiting)
+})
+
+test('a service operation settles when decided, or once it has expired unread', async t => {
+  let now = 1000, refuse = false
+  t.mock.method(Date,'now',() => now)
+  const settled = [], stored = new Map()
+  const workspace = {
+    notifications:{post(){},settle(input) { if (refuse) throw new Error(); settled.push(input.kind+' '+input.key) }},
+    secrets:{read:key=>stored.get(key),write:(key,value)=>stored.set(key,value)}
+  }
+  const { observe } = require('./service-notices.cjs').reviewNotices(workspace)
+  const row = {id:'op',createdAt:++now,project:'Harbor',packageId:'atelier-slack-triage',request:{operation:'chat.postMessage',body:{text:'Hours'}}}
+  await observe([])
+  now++
+  await observe([{...row,createdAt:now}])
+  // The provider is still starting after a restart.
+  await observe([])
+  assert.deepEqual(settled,[])
+  now += 86400000
+  refuse = true
+  await observe([])
+  refuse = false
+  await observe([])
+  await observe([])
+  assert.deepEqual(settled,['operation atelier-slack-triage:op'])
+  assert.deepEqual(stored.get('inbox-service-approvals-v1').seen,{})
+
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  createQueue({db,...workspace}).reviewed('atelier-slack-triage:next')
+  assert.equal(settled.at(-1),'operation atelier-slack-triage:next')
 })
