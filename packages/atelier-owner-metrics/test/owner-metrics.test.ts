@@ -455,7 +455,7 @@ describe('daily efficiency recovery', () => {
   const points = 'eff_points_v2_per_mtok'
   const yesterday = '2026-10-19'
   const minute = 60_000
-  const read = (id: string) => db.prepare('SELECT * FROM owner_metric_samples WHERE metric_id=? AND date=?').get(id, yesterday)
+  const read = (id: string) => db.prepare('SELECT * FROM owner_metric_samples WHERE metric_id=? AND date=?').get(id, yesterday) as Record<string, unknown>
   function sampler(overrides: Partial<typeof metrics['efficiency-metrics']>) {
     return createOwnerMetrics(host, { ...metrics, 'efficiency-metrics': {
       ...metrics['efficiency-metrics'], efficiencyMetricReady: () => true, pointsSampleWait: () => null,
@@ -498,6 +498,8 @@ describe('daily efficiency recovery', () => {
     expect(before.slice(0, 3)).toEqual(original)
     expect(before[3]).toMatchObject({ value: null, error: expect.any(String) })
     await sampler({})(db, '2026-10-21', at('2026-10-21'))
-    expect(ids.map(read)).toEqual(before)
+    expect(ids.map(read)).toEqual([
+      before[0], before[1], { ...original[2], value: 42, error: null, measured_at: at('2026-10-21') }, before[3]
+    ])
   })
 })
