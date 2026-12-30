@@ -1,4 +1,6 @@
 import { readConfirmed, saveConfirmed, trackRead } from '../../view-ui/confirmed'
+import { compiledMessages } from '../../view-ui/catalog'
+import viewCatalog from './messages.compiled.json'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowLeft, Folder, MessageSquarePlus, MessagesSquare, BookOpen, ExternalLink, X, ArrowUp, ArrowDown, PenLine, Plus, Ellipsis, Pause, Trash2 } from 'lucide-react'
 import { PromptEditor, PromptDocumentEditor, documentText, openDocument } from '@atelier/prompt-editor'
@@ -9,6 +11,7 @@ import { SelectField } from '../../view-ui/SelectField'
 import { InlineName, PropertyBar, PopoverSegment } from '../../view-ui/Properties'
 import './voice.css'
 
+const { t: uiText } = compiledMessages(viewCatalog)
 const message = error => error?.message || '無法讀取語氣設定，請再試一次。'
 const documentFor = text => openDocument(text, () => null)
 
@@ -113,9 +116,9 @@ const draftFields = ({ text, comments, name, when }) => ({ text, comments, name,
 
 function GuideList({ profile, act, show }) {
   const { guides, guideId } = profile
-  return <nav className="voice-list" aria-label="專案語氣" data-part="voice-list">
+  return <nav className="voice-list" aria-label={uiText('語氣指南')} data-part="voice-list">
     <header className="line">
-      <h3>語氣指南</h3>
+      <h3>{uiText('語氣指南')}</h3>
       <Pressable className="line end" onClick={() => show('create')}><Plus/>新增語氣</Pressable>
     </header>
     {guides.length > 1 && <small>依序選第一份符合的已套用語氣。</small>}
@@ -144,7 +147,7 @@ function GuideSettings({ profile, edit, act, show, status, busy, changed }) {
       <div className="line end voice-actions">
         {(!profile.learning || profile.learning.status === 'failed') && <Button variant={!profile.text ? 'primary' : 'secondary'} onClick={() => show('learn')}><BookOpen/>從對話學習</Button>}
         {!!changed && <Button variant="primary" aria-disabled={busy} onClick={() => profile.text.trim() ? act('apply') : show('disable')}>
-          {profile.text.trim() ? '套用到專案' : '停用語氣'}</Button>}
+          {profile.text.trim() ? uiText('套用') : '停用語氣'}</Button>}
       </div>
       {(custom || applied) && <PropertyBar name="管理語氣">
         <PopoverSegment name="管理語氣" Icon={Ellipsis} value="管理">{close =>
@@ -193,7 +196,8 @@ function CreateGuide({ act, busy, close, Modal, error }) {
   </Modal>
 }
 
-// One serialized save stream per open project. A late save acknowledges only the snapshot it sent.
+// Keep editable profiles in this view. An older core may have cached a shared project guide.
+// A late save acknowledges only the snapshot it sent.
 function ProjectVoice({ call, project, select, close, selector, Modal, openTask }) {
   const editor = useRef(null), draft = useRef(), pending = useRef(), dirty = useRef(false), generation = useRef(0)
   const acting = useRef(false)
@@ -207,7 +211,6 @@ function ProjectVoice({ call, project, select, close, selector, Modal, openTask 
       const guideId = draft.current?.guideId ?? 'default'
       const next = await trackRead(call('voice', { projectId, guideId }), 'voice')
       if (at !== generation.current) return
-      saveConfirmed(['voice', projectId, guideId], next)
       stale('')
       if (dirty.current || pending.current || acting.current || editor.current?.focused()) {
         if (draft.current && JSON.stringify(next.learning) !== JSON.stringify(draft.current.learning)) update({ ...draft.current, learning: next.learning })
@@ -215,9 +218,6 @@ function ProjectVoice({ call, project, select, close, selector, Modal, openTask 
     } catch (e) { if (at === generation.current && e?.definitive) stale(message(e)) }
   }
   useEffect(() => {
-    void readConfirmed(['voice',projectId,'default']).then(value => {
-      if (value && !draft.current && !dirty.current && generation.current === 1) update(value)
-    })
     void read()
     const refresh = () => { if (!document.hidden) void read() }
     const timer = setInterval(() => { if (!draft.current || draft.current.learning?.status === 'pending') refresh() }, 4000)
@@ -290,11 +290,11 @@ function ProjectVoice({ call, project, select, close, selector, Modal, openTask 
   const learning = profile?.learning
   const changed = profile && hasChanges(profile)
   const status = unsaved ? '尚未儲存' : changed ? '草稿已儲存，套用後從下一次代寫生效。' :
-    profile?.applied ? '已套用到專案' : '未套用'
+    profile?.applied ? uiText('已套用') : uiText('未套用')
   return <>
     <header className="voice-top line">
       <Button variant="icon" title="返回訊息匣" aria-label="返回訊息匣" onClick={() => act('leave')}><ArrowLeft/></Button>
-      <h2>代寫語氣</h2>
+      <h2>{uiText('代寫語氣')}</h2>
       {selector(id => act('leave', id))}
     </header>
     {readError && <div role="alert">{readError} <Button onClick={read}>重試</Button></div>}
