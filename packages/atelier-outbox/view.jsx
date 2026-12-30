@@ -19,6 +19,7 @@ import threadsModule from './threads.cjs'
 import './view.css'
 import './append.css'
 import { useAppend } from '../../view-ui/useAppend'
+import { Modal } from './modal'
 import { Voice } from './voice'
 import { DraftInput, DraftText } from './mention-editor'
 
@@ -366,16 +367,6 @@ function encode(file) {
     reader.readAsDataURL(file)
   })
 }
-function Modal({ children, close, label }) {
-  useUiLocale()
-  const ref = useRef(null)
-  useEffect(() => { ref.current.showModal() }, [])
-  return <dialog ref={ref} aria-label={label} onCancel={event => { event.preventDefault(); close() }}>
-    <header className="line"><h2>{label}</h2><Button className="end" variant="icon" onClick={close} aria-label={uiText("關閉")}><X/></Button></header>
-    {children}
-  </dialog>
-}
-
 /** Send times: now, the agent's proposal, presets and a custom time, all in the reader's own zone. */
 function TimeMenu({ menu, zone, proposal, selected, onPick, title = uiText('送出時間'), now = true }) {
   useUiLocale()
@@ -1412,7 +1403,7 @@ function Inbox() {
     finally { await read(); running.current = false; lock(false) }
   }
   const openTask = taskId => bridge.emit('openTask', taskId)
-  if (settings === 'voice') return <Voice call={call} initial={item?.projectId} close={() => configure(false)} Modal={Modal} openTask={openTask}/>
+  if (settings === 'voice') return <Voice call={call} initial={item?.projectId} close={() => configure(false)} learn={scope => call('voiceLearn', scope)} openTask={openTask}/>
   return <div data-part="outbox" className="outbox inbox" data-phone={mobile || undefined}>
     <header className="line top inbox-top">
       <SlidingTabs tab={tab} counts={counts} onChange={key => { setTab(key); pick(new Set()); choose('') }}/>

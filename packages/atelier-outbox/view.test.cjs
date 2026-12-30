@@ -12,14 +12,15 @@ async function waitFor(read){
   assert.fail('Expected UI did not appear')
 }
 
-function mount(t,bridge){
+function mount(t,bridge,view={script:'dist/view.js'},width=1024){
   const dom=new JSDOM('<div id="root"></div>',{runScripts:'outside-only',pretendToBeVisual:true})
   const w=dom.window
   w.CSS ??= {escape:value=>String(value),supports:()=>false}
   t.after(()=>w.close())
   w.HTMLDialogElement.prototype.showModal=function(){this.open=true}
   w.atelierView={onState(cb){cb({active:true});return ()=>{}},emit(){},...bridge}
-  w.eval(readFileSync(__dirname+'/dist/view.js','utf8'))
+  w.innerWidth=width
+  w.eval(readFileSync(__dirname+'/'+view.script,'utf8'))
   const $=selector=>w.document.querySelector(selector)
   const all=selector=>[...w.document.querySelectorAll(selector)]
   const button=text=>all('button').find(b=>b.textContent===text)
@@ -544,6 +545,127 @@ test('略過 under 正在處理中: one row, several rows, and 復原 reopens th
   // The detail pane has the same control.
   await waitFor(()=>all('.thread-row').length===3)
   assert.ok(all('.thread header button').some(b=>b.textContent==='略過'))
+})
+
+const views=require('./package.json').contributes.views
+const memberPage=views.find(v=>v.id==='atelier-outbox.voice')
+const memberMethods=['voiceProjects','voice','voiceSave','voiceManage'].map(name=>'atelier-outbox.'+name)
+
+test('only the standalone settings page is offered to members',()=>{
+  assert.deepEqual(views.filter(v=>v.audience!==undefined),[memberPage])
+  assert.equal(memberPage.slot,'settings.page')
+  assert.equal(memberPage.audience,'members')
+  assert.equal(memberPage.title,'代寫語氣')
+  assert.equal(memberPage.titles.en,'Writing style')
+  assert.deepEqual(memberPage.procedures,memberMethods)
+  assert.equal(memberPage.hostRequests,undefined)
+  assert.equal(memberPage.badge,undefined)
+  const panel=views.find(v=>v.id==='atelier-outbox.panel')
+  assert.ok(panel.procedures.includes('atelier-outbox.voiceLearn'))
+  assert.notEqual(memberPage.script,panel.script)
+  assert.doesNotMatch(readFileSync(__dirname+'/'+memberPage.script,'utf8'),/voiceLearn|inbox-preview-v2|thread-row/)
+})
+
+for(const locale of ['zh-TW','en']){
+  const en=locale==='en'
+  test('member empty state in '+locale,async t=>{
+    const calls=[]
+    const {$}=mount(t,{
+      onState(cb){cb({locale});return ()=>{}},
+      async call(path){calls.push(path);return []}
+    },memberPage)
+    assert.equal((await waitFor(()=>$('.voice p'))).textContent,en
+      ? 'Once you work on a project task, you can set your writing style here.'
+      : '參與專案的任務後，就能在這裡設定語氣。')
+    assert.equal($('button'),null)
+    assert.deepEqual(calls,['atelier-outbox.voiceProjects'])
+  })
+
+  for(const width of [320,392]) test('standalone guide reopens, creates and saves in '+locale+' at '+width,async t=>{
+    const db=new (require('node:sqlite').DatabaseSync)(':memory:')
+    t.after(()=>db.close())
+    const projects=[{id:'leaf',name:'Leaf Studio '.repeat(8)}]
+    const ws={person:()=>({memberId:'member_juno',name:'Juno Vale',primary:false}),personProjects:()=>projects}
+    const voice=require('./voice.cjs').createVoice({db,ws})
+    const scope={projectId:'leaf'}
+    const cached=voice.save({...scope,revision:0,text:'Previous guide'})
+    const live=voice.save({...scope,revision:1,text:'Current guide'})
+    const held=Promise.withResolvers(),catalog=Promise.withResolvers()
+    const calls=[],saved=[],tracked=[]
+    const learning={id:'old',taskId:'private-task',status:'ready',text:'Private suggestion'}
+    const {w,$,button,type}=mount(t,{
+      onState(cb){cb({active:true,locale});return ()=>{}},
+      async readConfirmed(key){
+        if(key==='voiceProjects')return projects
+        assert.equal(key.join('/'),'voice/leaf/default')
+        return {...cached,learning}
+      },
+      async saveConfirmed(key,value){saved.push([key,value])},
+      trackRead(promise,key){tracked.push(key);return promise},
+      async call(path,args){
+        calls.push(path)
+        if(path==='atelier-outbox.voiceProjects')return catalog.promise
+        if(path==='atelier-outbox.voice')return held.promise
+        if(path==='atelier-outbox.voiceSave')return voice.save(args)
+        if(path==='atelier-outbox.voiceManage')return voice.manage(args)
+        throw Error('Unexpected call')
+      }
+    },memberPage,width)
+    const checkPage=()=>{
+      assert.equal($('.voice-top h2').textContent,en?'Writing style':'代寫語氣')
+      assert.equal($('.voice-result,.voice-back,.voice-top .icon-btn,.thread-row'),null)
+      assert.doesNotMatch($('#root').innerHTML,/返回訊息匣|學習|Private suggestion|private-task|inbox|learn from/i)
+    }
+    const editor=await waitFor(()=>$('.voice-paper .prompt-editor'))
+    assert.equal(editor.textContent,'Previous guide')
+    assert.equal($('.voice-project'),null)
+    checkPage()
+    catalog.resolve(projects)
+    held.resolve({...live,learning})
+    await waitFor(()=>editor.textContent==='Current guide')
+    assert.equal($('.voice-paper .prompt-editor'),editor)
+    assert.deepEqual(tracked,['voiceProjects','voice'])
+    assert.ok($('.voice-project').textContent.includes('Leaf Studio'))
+    assert.deepEqual(JSON.parse(JSON.stringify(saved.find(([key])=>key==='voiceProjects')[1])),[{id:'leaf'}])
+    assert.equal(saved.find(([key])=>key[0]==='voice')[1].learning,null)
+    checkPage()
+    button(en?'New style':'新增語氣').click()
+    type(await waitFor(()=>$('dialog input')),'Updates')
+    type($('dialog textarea'),'Weekly updates')
+    ;(await waitFor(()=>!$('dialog footer .primary').disabled&&$('dialog footer .primary'))).click()
+    const box=await waitFor(()=>$('.voice-paper[data-empty=true] .prompt-editor'))
+    checkPage()
+    const block=box.querySelector('p')
+    w.getSelection().setBaseAndExtent(block,0,block,0)
+    box.dispatchEvent(new w.InputEvent('beforeinput',{bubbles:true,cancelable:true,inputType:'insertText',data:'Start with dates.'}))
+    box.dispatchEvent(new w.FocusEvent('focusout',{bubbles:true}))
+    ;(await waitFor(()=>button(en?'Apply':'套用'))).click()
+    await waitFor(()=>$('.voice-title [role=status]').textContent===(en?'Applied':'已套用'))
+    const guideId=voice.get(scope).guides[0].guideId
+    assert.equal(voice.get({...scope,guideId}).applied,'Start with dates.')
+    assert.deepEqual(new Set(calls),new Set(memberMethods))
+    checkPage()
+  })
+}
+
+test('revoking a member project drops the cached guide and ignores a late read',async t=>{
+  const live=Promise.withResolvers(),catalog=Promise.withResolvers()
+  const cached={projectId:'leaf',guideId:'default',revision:2,text:'Saved guide',comments:[],applied:'',name:'預設語氣',
+    guides:[{guideId:'default',name:'預設語氣',active:false}]}
+  const saved=[]
+  const {$}=mount(t,{
+    async readConfirmed(key){return key==='voiceProjects'?[{id:'leaf',name:'Former project'}]:cached},
+    async saveConfirmed(key,value){saved.push([key,value])},
+    async call(path){return path==='atelier-outbox.voiceProjects'?catalog.promise:live.promise}
+  },memberPage,320)
+  await waitFor(()=>$('.prompt-editor'))
+  assert.doesNotMatch($('#root').textContent,/Former project/)
+  catalog.resolve([])
+  await waitFor(()=>$('.voice > p'))
+  live.resolve(cached)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal($('.prompt-editor'),null)
+  assert.deepEqual(JSON.parse(JSON.stringify(saved)),[['voiceProjects',[]]])
 })
 
 function voiceScreen(t,{locale='zh-TW',...bridge}={}) {

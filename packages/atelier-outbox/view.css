@@ -1,23 +1,11 @@
-* { box-sizing:border-box }
-body { color:var(--ink); font:500 var(--text-md)/1.5 var(--font); margin:0 }
-.outbox { --plate:var(--glass-panel,var(--surface)); --rim:0 0 0 1px var(--hairline); --small:calc(var(--r-control)*.75); --gold:var(--clay-butter,var(--accent)); height:100vh; height:100dvh; display:flex; flex-direction:column; gap:14px; padding:12px clamp(10px,2vw,28px) }
-.line,button { display:flex; gap:9px; align-items:center }
-button { font:inherit; color:inherit; background:none; border:0; padding:0; font-weight:600; justify-content:center; white-space:nowrap }
-button:hover:enabled { background-color:var(--hover-wash) }
-svg { width:17px; height:17px; flex:none }
-.end { margin-inline-start:auto }
-small { font-size:var(--text-sm); color:var(--ink-2); font-weight:500 }
-h2,h3,p { margin:0; overflow-wrap:anywhere }
-h2 { font-size:var(--text-xl); font-weight:800 }
-h3 { font-size:var(--text-lg) }
+@import './base.css';
 .top,.bar,.actions { flex-wrap:wrap }
 .tabs,.modes { gap:2px; padding:4px; border-radius:var(--r-full); background:color-mix(in srgb,var(--surface) 64%,transparent); box-shadow:var(--rim); overflow-x:auto; min-width:0 }
 .top button { padding:8px 16px; border-radius:var(--r-full); gap:6px }
 .top button[aria-pressed=true] { background:var(--surface); box-shadow:var(--shadow-card) }
 .modes button[aria-pressed=true] { background:var(--btn-primary-bg,var(--accent)); color:var(--btn-primary-ink,var(--surface)) }
 main { flex:1; min-height:0; display:grid; grid-template-columns:minmax(310px,34%) minmax(0,1fr); gap:18px }
-aside { display:flex; flex-direction:column; min-height:0; min-width:0 }
-.rail,.group-title,.row,.panel { background:var(--plate); box-shadow:var(--shadow-card),var(--rim); border-radius:var(--small) }
+.rail,.group-title,.row { background:var(--plate); box-shadow:var(--shadow-card),var(--rim); border-radius:var(--small) }
 .rail,.group-title,.row { padding-inline:13px; gap:11px; margin-inline:3px }
 .rail { min-height:44px; margin-bottom:6px }
 .rail input[type=search] { width:100%; background:none; border:none; padding-inline:0; border-radius:0 }
@@ -36,7 +24,6 @@ aside { display:flex; flex-direction:column; min-height:0; min-width:0 }
 .identity .line { gap:6px }
 .identity small.agent { display:flex; gap:3px; align-items:center; color:var(--clay-sage-text); flex:none }
 .row small svg { width:14px; height:14px }
-.panel { border-radius:var(--r-card); backdrop-filter:blur(18px) }
 article { overflow:auto; display:flex; flex-direction:column; padding:24px 28px; gap:18px; overflow-wrap:anywhere }
 article>* { flex:none }
 article header div { min-width:0 }
@@ -58,11 +45,7 @@ blockquote { margin:0; background:var(--canvas); border-radius:var(--small); pad
 .bar small { border-left:1px solid var(--hairline); padding-left:12px }
 .actions .btn { border-radius:var(--r-full); padding-inline:18px; box-shadow:var(--rim) }
 .empty { display:grid; place-items:center; color:var(--ink-2) }
-[role=alert],.warning { color:var(--danger); background:var(--danger-tint); padding:8px; border-radius:var(--small); overflow-wrap:anywhere; flex-wrap:wrap }
-dialog { border:0; border-radius:var(--r-card); background:var(--surface); color:inherit; width:min(94vw,680px); padding:20px; box-shadow:var(--shadow-raised); overflow-wrap:anywhere }
-dialog::backdrop { background:color-mix(in srgb,var(--ink) 32%,transparent); backdrop-filter:blur(6px) }
-dialog label { flex-wrap:wrap }
-dialog footer { margin-top:16px }
+.warning { color:var(--danger); background:var(--danger-tint); padding:8px; border-radius:var(--small); overflow-wrap:anywhere; flex-wrap:wrap }
 .review { max-height:46vh; overflow:auto; margin:12px 0 }
 .review section { border-top:1px solid var(--hairline); padding:14px 0 }
 .review p { white-space:pre-wrap; margin:10px 0 }
@@ -78,7 +61,6 @@ dialog footer { margin-top:16px }
   .row,.group-title,.rail { padding-inline:9px; gap:7px }
 }
 @media(max-width:740px){
-  .outbox { height:auto; min-height:100vh; padding:8px }
   main { display:flex; flex-direction:column }
   .top { gap:6px }
   .top>div { margin:0; max-width:100% }
@@ -93,7 +75,7 @@ dialog footer { margin-top:16px }
   .actions .btn { font-size:var(--text-sm); gap:4px }
   .actions svg { display:none }
 }
-@media(prefers-reduced-transparency:reduce){ .panel,.row,.group-title,.rail,.tabs,.modes { background:var(--surface) } }
+@media(prefers-reduced-transparency:reduce){ .row,.group-title,.rail,.tabs,.modes { background:var(--surface) } }
 .connections,.connections label { display:grid; gap:10px; margin-top:8px }
 .connections select { min-width:0; max-width:100%; padding:10px; border-radius:var(--r-control); color:var(--ink); background:var(--surface); border:1px solid var(--hairline); font:inherit }
 .connections section { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; min-width:0; overflow-wrap:anywhere }

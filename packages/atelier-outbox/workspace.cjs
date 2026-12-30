@@ -1,6 +1,6 @@
 'use strict'
 const { createAccounts } = require('./accounts.cjs')
-const { createVoice } = require('./voice.cjs')
+const { createVoice, workspacePerson, hasIntake } = require('./voice.cjs')
 const { createQueue, onlyRequest } = require('./queue.cjs')
 const { createSlackDM, isDM } = require('./slack-dm.cjs')
 const { createDirect } = require('./direct.cjs')
@@ -91,9 +91,21 @@ function activateWorkspace(context, providers) {
       }
     })
   }
-  function view(name,fn) {
+  function ownView(name,fn) {
     register(name, input => {
-      if (!ws.fromOwnView()) throw new Error('請從訊息匣操作。')
+      if (ws.fromOwnView() !== true) throw new Error('請從訊息匣操作。')
+      return fn(input)
+    })
+  }
+  function view(name,fn) {
+    ownView(name, input => {
+      if (!workspacePerson(ws).primary) {
+        const approval = (name === 'decide' && input?.action !== 'cancel') ||
+          (name === 'taskDecide' && !['dismiss','revise','cancel'].includes(input?.action)) ||
+          (name === 'reviewService' && input?.approve !== false) ||
+          (name === 'learning' && input?.enabled !== false)
+        if (approval || !hasIntake(ws)) throw new Error('請從訊息匣操作。')
+      }
       return fn(input)
     })
   }
@@ -218,11 +230,11 @@ function activateWorkspace(context, providers) {
   ignoreCommand('ignored', rules.list)
   ignoreCommand('unignore', ({id}) => rules.remove(id))
   const voice = createVoice({db,ws,ValidationError:context.commands.ValidationError,closed:() => closed})
-  view('voiceProjects', voice.projects)
-  view('voice', voice.get)
-  view('voiceSave', voice.save)
-  view('voiceManage', voice.manage)
-  view('voiceLearn', voice.learn)
+  ownView('voiceProjects', voice.projects)
+  ownView('voice', voice.get)
+  ownView('voiceSave', voice.save)
+  ownView('voiceManage', voice.manage)
+  ownView('voiceLearn', voice.learn)
   register('agent.voice-input', input => voice.input(ws.currentTask(),input))
   register('agent.voice-result', input => voice.result(ws.currentTask(),input))
   view('learning', queue.learning)

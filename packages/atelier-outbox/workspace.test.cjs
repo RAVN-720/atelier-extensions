@@ -3,6 +3,39 @@ const assert=require('node:assert/strict')
 const fs=require('node:fs')
 const dir=require('node:os').tmpdir()
 const path=require('node:path')
+
+test('an own view grants no inbox access to a member and only the primary admin can approve',async t=>{
+  const commands={},clean=[],decisions=[]
+  const projects=()=>[{id:'north',name:'North'}]
+  let primary=false,admin=false
+  const workspace={
+    openStore:()=>new (require('node:sqlite').DatabaseSync)(':memory:'),fromOwnView:()=>true,
+    person:()=>({primary,name:'Juno Vale',memberId:'member_juno'}),personProjects:projects,
+    intake:{projects:()=>{if (!admin) throw new Error('Admin only'); return projects()}},
+    taskOutbox:{list:()=>[{id:'c1',projectId:'north',action:'github.comment',body:'Private'}],decide:input=>decisions.push(input)}
+  }
+  require('./index.cjs').activate({
+    id:'atelier-outbox',features:{register(){}},timeZone:()=> 'UTC',onDispose:f=>clean.push(f),
+    commands:{ValidationError:Error,register:(k,f)=>commands[k]=f},workspace
+  })
+  t.after(()=>clean.reverse().forEach(f=>f()))
+  const call=(name,input)=>commands['atelier-outbox.'+name](input)
+  const panel=require('./package.json').contributes.views.find(view=>view.id==='atelier-outbox.panel')
+  for (const key of panel.procedures) {
+    if (!key.startsWith('atelier-outbox.voice')) await assert.rejects(commands[key]({primary:true}),/請從訊息匣操作/)
+  }
+  admin=true
+  assert.equal((await call('list')).core[0].body,'Private')
+  for (const [name,input] of [
+    ['decide',{action:'send'}],['decide',{action:'schedule'}],['taskDecide',{action:'approve'}],
+    ['taskDecide',{action:'reschedule'}],['reviewService',{approve:true}],['learning',{enabled:true}]
+  ]) await assert.rejects(call(name,input),/請從訊息匣操作/)
+  assert.deepEqual(decisions,[])
+  primary=true
+  await call('taskDecide',{action:'approve',id:'c1'})
+  assert.deepEqual(decisions,[{action:'approve',id:'c1'}])
+})
+
 test('only the human view approves; the original task receives the revised item once',async t=>{
   const root=fs.mkdtempSync(path.join(dir,'sample-queue-'))
   const commands={},clean=[],calls=[]

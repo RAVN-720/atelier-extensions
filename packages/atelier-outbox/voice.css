@@ -12,7 +12,7 @@
 .voice-body { flex:1; min-height:0; display:grid; grid-template-columns:minmax(0,1fr) minmax(220px,26%); gap:26px; padding-top:22px }
 .voice-page { position:relative; min-height:0; display:flex; flex-direction:column }
 .voice-paper { position:relative; flex:1; min-height:0; display:flex; flex-direction:column }
-.voice-paper[data-empty=true]::before { content:"直接寫下你平常怎麼回覆，或從對話學習。"; position:absolute; top:0; left:2px; pointer-events:none; color:var(--ink-3); line-height:1.8; font-size:var(--text-lg) }
+.voice-paper[data-empty=true]::before { content:attr(data-placeholder); position:absolute; top:0; left:2px; pointer-events:none; color:var(--ink-3); line-height:1.8; font-size:var(--text-lg) }
 .voice-paper .prompt-editor { flex:1; max-height:none; min-height:0; padding:0 10px 60px 2px; font-size:var(--text-lg); line-height:1.8; background:none; border-radius:0; box-shadow:none; scrollbar-width:thin }
 .voice-paper .prompt-editor:focus-visible { box-shadow:none; outline:2px solid var(--accent-tint); outline-offset:5px }
 .voice-paper .prompt-editor h2 { font-size:var(--text-lg); font-weight:650; margin:22px 0 6px }
