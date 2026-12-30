@@ -114,6 +114,7 @@ A single link-only internal handoff can learn independently. Use an empty reply 
 ## Project writing voice
 
 - Each guide belongs to one person in one project. With Atelier API 1.42, the primary admin keeps the existing guides. Everyone else starts with an empty default guide. Older cores keep the shared project guide.
+- Members use Settings → 代寫語氣 to edit only their own guides in projects they can access. The page leaves out the inbox, approvals, sending, scheduling, account connections and conversation learning.
 - Open 訊息匣 → 代寫語氣 and choose a project. Edit 預設語氣 or use 新增語氣 to name a guide and describe 何時使用, such as “when reporting a delay to my manager in Slack.”
 - Select a passage to comment. Each guide keeps its own draft, comments and learning result. Choose 套用 to apply the name, condition and text to your future drafts.
 - Use 管理 to change priority immediately. 停用語氣 keeps the draft. Deleting a custom guide permanently removes its draft and comments.

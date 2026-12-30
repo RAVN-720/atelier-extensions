@@ -5,11 +5,11 @@
     "zh-TW": "待發送匣",
     "en": "Outbox"
   },
-  "version": "2.32.0",
+  "version": "2.33.0",
   "description": "依對話串審核所有待送訊息，包含任務草稿。Slack 私訊使用原工作區帳號送出。",
   "main": "./index.cjs",
   "engines": {
-    "atelier": "^1.41.0",
+    "atelier": "^1.43.0",
     "node": ">=22.13.0"
   },
   "category": "integration",
@@ -127,6 +127,24 @@
         "badge": "atelier-outbox.count",
         "hostRequests": [
           "pick-credential"
+        ]
+      },
+      {
+        "id": "atelier-outbox.voice",
+        "slot": "settings.page",
+        "audience": "members",
+        "title": "代寫語氣",
+        "titles": {
+          "zh-TW": "代寫語氣",
+          "en": "Writing style"
+        },
+        "script": "./dist/voice-view.js",
+        "style": "./dist/voice-view.css",
+        "procedures": [
+          "atelier-outbox.voiceProjects",
+          "atelier-outbox.voice",
+          "atelier-outbox.voiceSave",
+          "atelier-outbox.voiceManage"
         ]
       }
     ],

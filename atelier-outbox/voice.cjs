@@ -74,9 +74,31 @@ function select(guides, guideId = fallback) {
   check(guide,'找不到這份語氣指南，請重新開啟。')
   return guide
 }
-function visible(projectId, guides, selected) {
-  const profile = {...selected,projectId}
-  if (selected.learning) {
+function workspacePerson(ws) {
+  if (ws.person === undefined && ws.personProjects === undefined) return {primary:true}
+  const {primary,memberId,name} = ws.person()
+  check(typeof primary === 'boolean' && typeof memberId === 'string' && memberId.trim() && !memberId.includes('\0') && typeof name === 'string')
+  return {primary,memberId,name}
+}
+function checkedProjects(list) {
+  check(Array.isArray(list))
+  const ids = new Set()
+  return list.map(({id,name}) => {
+    check(typeof id === 'string' && id.trim() && !/[:\0]/.test(id) && !ids.has(id) && typeof name === 'string')
+    ids.add(id)
+    return {id,name}
+  })
+}
+function hasIntake(ws, projectId) {
+  try {
+    const projects = checkedProjects(ws.intake.projects())
+    return projectId === undefined || projects.some(p => p.id === projectId)
+  } catch { return false }
+}
+function visible(ws, {projectId,suffix}, guides, selected) {
+  const {guideId,name,when,revision,text,comments,applied,appliedName,appliedWhen} = selected
+  const profile = {projectId,guideId,name,when,revision,text,comments,applied,appliedName,appliedWhen,learning:null}
+  if (selected.learning && (suffix === '' || hasIntake(ws,projectId))) {
     const {input,...learning} = selected.learning
     profile.learning = learning
   }
@@ -89,19 +111,18 @@ function visible(projectId, guides, selected) {
 
 function createVoice({db, ws, ValidationError, closed, now = Date.now}) {
   db.exec('CREATE TABLE IF NOT EXISTS outbox_voice (project_id TEXT PRIMARY KEY, profile TEXT NOT NULL)')
-  function projects() {
-    return ws.intake.projects().map(({id,name}) => ({id,name}))
+  function projectList() {
+    return checkedProjects(ws.personProjects === undefined ? ws.intake.projects() : ws.personProjects())
   }
   function project(projectId) {
-    const found = projects().find(p => p.id === projectId)
+    const found = projectList().find(p => p.id === projectId)
     check(found,'找不到此專案。')
     return found
   }
   // Only the primary admin and pre-1.42 cores use the original project row.
   function currentScope(projectId) {
-    const {primary,memberId,name} = ws.person === undefined ? {primary:true} : ws.person()
+    const {primary,memberId,name} = workspacePerson(ws)
     if (primary === true) return {projectId,key:projectId,suffix:''}
-    check(primary === false && typeof memberId === 'string' && memberId && !memberId.includes('\0') && typeof name === 'string')
     const suffix = ':' + memberId
     return {projectId,key:projectId + suffix,suffix,ownerName:name}
   }
@@ -135,7 +156,7 @@ function createVoice({db, ws, ValidationError, closed, now = Date.now}) {
       db.prepare('INSERT INTO outbox_voice VALUES(?,?) ON CONFLICT(project_id) DO UPDATE SET profile=excluded.profile')
         .run(key,JSON.stringify(stored))
       db.exec('COMMIT')
-      return selected && visible(projectId,guides,selected)
+      return selected && visible(ws,scope,guides,selected)
     } catch (error) {
       db.exec('ROLLBACK')
       throw error
@@ -205,6 +226,7 @@ function createVoice({db, ws, ValidationError, closed, now = Date.now}) {
       }
       if (input.disable === true) guide.applied = guide.appliedName = guide.appliedWhen = ''
       if (input.discardLearning) {
+        check(hasIntake(ws,input.projectId))
         check(guide.learning?.id === input.discardLearning,'學習結果已更新，請重新開啟。')
         guide.learning = null
       }
@@ -250,6 +272,7 @@ function createVoice({db, ws, ValidationError, closed, now = Date.now}) {
   }
   async function learn(input) {
     const {projectId} = input, scope = currentScope(projectId)
+    if (ws.personProjects !== undefined) check(hasIntake(ws,projectId),'找不到此專案。')
     const uuid = randomUUID(), id = uuid + scope.suffix
     let projectName
     edit(input, (profile,guides,name) => {
@@ -324,14 +347,19 @@ function createVoice({db, ws, ValidationError, closed, now = Date.now}) {
     ].join('\n')}
   }
   return {
-    projects, save, learn, result, manage, instructions,
+    save, learn, result, manage, instructions,
+    projects() {
+      workspacePerson(ws)
+      return projectList()
+    },
     get({projectId,guideId}) {
+      const scope = currentScope(projectId)
       project(projectId)
-      const guides = read(currentScope(projectId))
-      return visible(projectId,guides,select(guides,guideId))
+      const guides = read(scope)
+      return visible(ws,scope,guides,select(guides,guideId))
     },
     input: (origin,{id}) => bound(read(runScope(origin.projectId,id)),origin,id).input
   }
 }
 
-module.exports = {createVoice}
+module.exports = {createVoice,workspacePerson,hasIntake}
