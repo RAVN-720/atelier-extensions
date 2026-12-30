@@ -668,6 +668,35 @@ test('revoking a member project drops the cached guide and ignores a late read',
   assert.deepEqual(JSON.parse(JSON.stringify(saved)),[['voiceProjects',[]]])
 })
 
+test('the member page waits until it is in front and a refused read keeps the text',async t=>{
+  let state,refuse=false
+  const listeners=new Set(),calls=[]
+  const guide={projectId:'leaf',guideId:'default',revision:2,text:'Saved guide',comments:[],applied:'',name:'預設語氣',learning:null,
+    guides:[{guideId:'default',name:'預設語氣',active:false}]}
+  const {$,window:w}=mount(t,{
+    onState(cb){listeners.add(cb);if(state)cb(state);return ()=>listeners.delete(cb)},
+    async call(path){
+      calls.push(path)
+      if(refuse)throw Object.assign(new Error('Try later'),{definitive:true})
+      return path==='atelier-outbox.voiceProjects'?[{id:'leaf',name:'Leaf'}]:guide
+    }
+  },memberPage,392)
+  await waitFor(()=>$('.voice'))
+  assert.deepEqual(calls,[])
+  assert.equal($('[role=alert]'),null)
+  const show=active=>{state={active};listeners.forEach(cb=>cb(state))}
+  show(true)
+  await waitFor(()=>$('.prompt-editor'))
+  const count=calls.length
+  show(false)
+  w.document.dispatchEvent(new w.Event('visibilitychange'))
+  assert.equal(calls.length,count)
+  refuse=true
+  show(true)
+  await waitFor(()=>$('[role=alert]'))
+  assert.match($('.prompt-editor').textContent,/Saved guide/)
+})
+
 function voiceScreen(t,{locale='zh-TW',...bridge}={}) {
   const profile={projectId:'leaf',revision:1,text:'Start here.',comments:[],applied:'',learning:null,
     guideId:'default',name:'預設語氣',when:'',appliedName:'',appliedWhen:'',guides:[{guideId:'default',name:'預設語氣',when:'',active:false}]}

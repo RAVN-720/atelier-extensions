@@ -18,6 +18,23 @@ const original = compiledMessages({})
 const message = error => error?.message || '無法讀取語氣設定，請再試一次。'
 const documentFor = text => openDocument(text, () => null)
 
+/** The host refuses calls from a page that is not in front, so reads wait and run again on return. */
+function useFront(read) {
+  const host = globalThis.atelierView
+  const front = useRef(!host?.onState)
+  useEffect(() => {
+    let mounted = false
+    const stop = host?.onState?.(state => {
+      const returned = !front.current && state.active !== false
+      front.current = state.active !== false
+      if (returned && mounted) void read()
+    })
+    mounted = true
+    return stop
+  }, [])
+  return front
+}
+
 // Quote ranges use visible text, so Markdown prefixes and list markers never shift a comment.
 // Match a moved phrase only when it is unique. Keep the original quote when its text disappears.
 function locate(root, { quote, offset }) {
@@ -210,7 +227,9 @@ function ProjectVoice({ call, project, select, close, selector, learn, openTask,
   const [dialog, show] = useState(''), [busy, lock] = useState(false), [unsaved, mark] = useState(false)
   const projectId = project.id
   function update(value) { draft.current = value; set(value) }
+  const front = useFront(read)
   async function read() {
+    if (!front.current) return
     const at = ++generation.current
     try {
       const guideId = draft.current?.guideId ?? 'default'
@@ -222,14 +241,7 @@ function ProjectVoice({ call, project, select, close, selector, learn, openTask,
         if (learn && draft.current && JSON.stringify(next.learning) !== JSON.stringify(draft.current.learning)) update({ ...draft.current, learning: next.learning })
       } else if (JSON.stringify(next) !== JSON.stringify(draft.current)) update(next)
     } catch (e) {
-      if (at !== generation.current || !e?.definitive) return
-      if (!learn && !dirty.current && !pending.current && !acting.current) {
-        generation.current++
-        saveConfirmed(['voice',projectId,'default'], null)
-        update(undefined)
-        show('')
-      }
-      stale(message(e))
+      if (at === generation.current && front.current && e?.definitive) stale(message(e))
     }
   }
   useEffect(() => {
@@ -368,7 +380,9 @@ export function Voice({ call, initial, close, learn, openTask }) {
   const [projects, set] = useState(), [id, select] = useState(initial), [error, warn] = useState('')
   const generation = useRef(0)
   const preview = list => learn ? list : list.slice(0,1).map(({id}) => ({id}))
+  const front = useFront(read)
   async function read() {
+    if (!front.current) return
     const at = ++generation.current
     try {
       const value = await trackRead(call('voiceProjects'), 'voiceProjects')
@@ -377,12 +391,7 @@ export function Voice({ call, initial, close, learn, openTask }) {
       saveConfirmed('voiceProjects', preview(value))
       warn('')
     } catch (e) {
-      if (at !== generation.current || !e?.definitive) return
-      if (!learn) {
-        set([])
-        saveConfirmed('voiceProjects', null)
-      }
-      warn(message(e))
+      if (at === generation.current && front.current && e?.definitive) warn(message(e))
     }
   }
   useEffect(() => {
