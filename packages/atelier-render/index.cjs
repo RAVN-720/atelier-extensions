@@ -4,6 +4,7 @@ const { createHash } = require('node:crypto')
 
 const shaPattern = /^[a-f0-9]{40}$/i
 const servicePattern = /^(?:srv|crn)-[a-z0-9]+$/
+const READ_LIMIT_MS = 30_000
 const inProgress = ['created', 'build_in_progress', 'update_in_progress', 'pre_deploy_in_progress']
 const supersededStates = ['deactivated', 'canceled']
 const failedStates = ['build_failed', 'update_failed', 'pre_deploy_failed']
@@ -25,10 +26,12 @@ function createVerifier({ InvalidDeployment, PendingDeployment, DeploymentTransp
       if (!key) throw new InvalidDeployment('Render 部署驗證缺少唯讀 API 金鑰（RENDER_API_KEY）；請在專案環境設定後重試部署驗證。')
       countRequest?.()
       if (scope) await options.reserveRemote?.('http', scope)
-      const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(10_000)])
+      // Cancelling a compressed body can leave the read pending forever when the
+      // host's event loop stalls. Ask for plain JSON and allow for the stall.
+      const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(READ_LIMIT_MS)])
       requestSignal.throwIfAborted()
       const response = await (fetch ?? globalThis.fetch)(`https://api.render.com/v1/${path}`, {
-        headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' }, signal: requestSignal
+        headers: { Authorization: `Bearer ${key}`, Accept: 'application/json', 'Accept-Encoding': 'identity' }, signal: requestSignal
       })
       if (response.status === 429) {
         const retry = Number(response.headers.get('retry-after'))
