@@ -113,13 +113,15 @@ A single link-only internal handoff can learn independently. Use an empty reply 
 
 ## Project writing voice
 
-In 訊息匣 → 代寫語氣, choose a project. Its existing guide remains the 預設語氣. Use 新增語氣 to name a guide and describe 何時使用 in plain language, for example “when reporting a delay to my manager in Slack.” Edit text directly or select a passage to comment. Each guide keeps its own draft, comments and learning result. 套用到專案 publishes the selected name, condition and text for future drafts in that project.
-
-The drafting agent uses the first applied guide that clearly matches the verified context, including the service and recipient. It falls back to 預設語氣 if none match. Under 管理, moving a guide changes priority immediately. 停用語氣 keeps the draft. Deleting a custom guide permanently removes its draft and comments.
-
-從對話學習 starts a task for the selected guide after confirmation. The agent uses authorized project connections and thread references to find recent owner messages on Slack, Asana, Notion and GitHub. It verifies each account and project, skips uncertain sources and filters examples by the guide’s condition. A proposal requires at least three samples. It includes counts by service and considers the draft, comments, platform differences and recipient habits. Review the suggestion before replacing the draft. Ignoring a result prevents its use without stopping the underlying task.
-
-An active task reads its own project’s applied style with `node "$ATELIER_TASK_HELPER" extension atelier-outbox.agent.propose '{"voiceOnly":true}'`. With active conditional guides, the result lists their names and conditions in priority order. Repeat the lookup with `guideId` set to the first clear match or `default`. Use only that guide. Neither lookup creates a proposal or changes approval, scheduling or delivery rules.
+- Each guide belongs to one person in one project. With Atelier API 1.42, the primary admin keeps the existing guides. Everyone else starts with an empty default guide. Older cores keep the shared project guide.
+- Open 訊息匣 → 代寫語氣 and choose a project. Edit 預設語氣 or use 新增語氣 to name a guide and describe 何時使用, such as “when reporting a delay to my manager in Slack.”
+- Select a passage to comment. Each guide keeps its own draft, comments and learning result. Choose 套用 to apply the name, condition and text to your future drafts.
+- Use 管理 to change priority immediately. 停用語氣 keeps the draft. Deleting a custom guide permanently removes its draft and comments.
+- Confirm 從對話學習 to start a task for the selected guide. The agent uses authorized project connections and thread references to verify your messages on Slack, Asana, Notion and GitHub.
+- Learning takes at least three verified samples matching the guide’s condition. The suggestion includes counts by service and considers your draft, comments, platform and recipient. Review it before replacing your draft. Ignoring it leaves the task running.
+- Agents get the voice of the person the task belongs to. Unassigned tasks use the primary admin’s voice. A person with no applied guide gets empty instructions.
+- Read the voice with `node "$ATELIER_TASK_HELPER" extension atelier-outbox.agent.propose '{"voiceOnly":true}'`. This leaves proposals, approvals, scheduling and delivery unchanged.
+- When the result lists guides, repeat the lookup with `guideId` set to the first clear match for the conversation, service and recipient, or `default` if none match. Use only that guide.
 
 ## Service requests (API 1.39)
 

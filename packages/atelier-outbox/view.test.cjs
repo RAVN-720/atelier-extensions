@@ -546,12 +546,14 @@ test('略過 under 正在處理中: one row, several rows, and 復原 reopens th
   assert.ok(all('.thread header button').some(b=>b.textContent==='略過'))
 })
 
-function voiceScreen(t,learning=null) {
-  const profile={projectId:'leaf',revision:1,text:'Start here.',comments:[],applied:'',learning,
+function voiceScreen(t,{locale='zh-TW',...bridge}={}) {
+  const profile={projectId:'leaf',revision:1,text:'Start here.',comments:[],applied:'',learning:null,
     guideId:'default',name:'預設語氣',when:'',appliedName:'',appliedWhen:'',guides:[{guideId:'default',name:'預設語氣',when:'',active:false}]}
   const writes=[]
   let refresh
   const ui=mount(t,{
+    ...bridge,
+    onState(cb){cb({active:true,locale});return ()=>{}},
     async call(path,args){
       if(path==='atelier-outbox.list')return {items:[],core:[],timeZone:'UTC'}
       if(path==='atelier-outbox.voiceProjects')return [{id:'leaf',name:'Leaf'}]
@@ -589,13 +591,43 @@ test('voice guide saves a selected comment, then applies only the text and reope
   await waitFor(()=>profile.comments.length)
   assert.equal(profile.comments[0].quote,'Start')
   assert.equal(profile.applied,'')
-  button('套用到專案').click()
+  button('套用').click()
   await waitFor(()=>profile.applied)
   assert.equal(profile.applied,'Start here.')
   $('button[aria-label="返回訊息匣"]').click()
   ;(await waitFor(()=>button('代寫語氣'))).click()
   assert.equal((await waitFor(()=>$('.voice-notes section p'))).textContent,'Change the greeting')
-  assert.match($('.voice-title').textContent,/已套用/)
+  assert.equal($('.voice-title [role=status]').textContent,'已套用')
+})
+
+test('the English voice controls apply the guide without claiming a project-wide change',async t=>{
+  const {button,$}=voiceScreen(t,{locale:'en'})
+  ;(await waitFor(()=>button('Writing style'))).click()
+  ;(await waitFor(()=>button('Apply'))).click()
+  await waitFor(()=>$('.voice-title [role=status]').textContent==='Applied')
+})
+
+test('the last confirmed guide shows while the current one loads, then updates in place',async t=>{
+  const projects=[{id:'leaf',name:'Leaf'}]
+  const reads=[],saved=[]
+  const {button,$,profile,refresh}=voiceScreen(t,{
+    async readConfirmed(key){
+      reads.push(key)
+      if(key==='voiceProjects')return projects
+      if(key[0]==='voice')return {...profile,text:'Previous guide'}
+    },
+    async saveConfirmed(key,value){saved.push([key,value])}
+  })
+  let release
+  refresh(()=>new Promise(resolve=>{release=resolve}))
+  ;(await waitFor(()=>button('代寫語氣'))).click()
+  await waitFor(()=>release)
+  assert.ok(reads.includes('voiceProjects'))
+  assert.equal((await waitFor(()=>$('.voice-paper .prompt-editor'))).textContent,'Previous guide')
+  release(structuredClone(profile))
+  await waitFor(()=>$('.voice-paper .prompt-editor').textContent===profile.text)
+  assert.ok(saved.some(([key])=>key==='voiceProjects'))
+  assert.equal(saved.find(([key])=>key[0]==='voice')[0].join('/'),'voice/leaf/default')
 })
 
 test('learning waits for confirmation, keeps the guide through refresh failures and reviews a separate suggestion',async t=>{
@@ -620,7 +652,7 @@ test('learning waits for confirmation, keeps the guide through refresh failures 
   await waitFor(()=>editor.textContent==='New suggestion')
   assert.equal(profile.applied,'')
   assert.equal(profile.learning,null)
-  button('套用到專案').click()
+  button('套用').click()
   await waitFor(()=>profile.applied==='New suggestion')
 })
 
@@ -654,7 +686,7 @@ test('a new voice keeps its own conditions, text and comments across delayed swi
   w.getSelection().setBaseAndExtent(block,0,block,0)
   editor.dispatchEvent(new w.InputEvent('beforeinput',{bubbles:true,cancelable:true,inputType:'insertText',data:'Report risks first.'}))
   editor.dispatchEvent(new w.FocusEvent('focusout',{bubbles:true}))
-  ;(await waitFor(()=>button('套用到專案'))).click()
+  ;(await waitFor(()=>button('套用'))).click()
   await waitFor(()=>voice.instructions(scope).instructions.includes('Send progress'))
   const node=editor.querySelector('p').firstChild
   w.getSelection().setBaseAndExtent(node,0,node,6)

@@ -8,15 +8,18 @@ const north = {projectId:'north'}
 const note = {id:'n1',quote:'開頭',note:'先問候',offset:0}
 const draft = {...north,revision:0,text:'開頭先寫結論',comments:[note]}
 const sample = {text:'## 對象\n對專案主管先寫結論。',sources:[{channel:'Asana',count:4},{channel:'Slack',count:8}]}
+const admin = {memberId:'member_admin',name:'Noel Vale',primary:true}
+const member = {memberId:'member_12345678-1234-4321-8765-123456789abc',name:'Mira "North"\nVale',primary:false}
 
 function setup(t, options = {}) {
-  const db = new DatabaseSync(':memory:'), commands = {}, clean = []
-  const calls = [], submitted = [], grants = []
+  const db = options.db ?? new DatabaseSync(':memory:'), commands = {}, clean = []
+  const calls = [], submitted = [], grants = [], searches = []
   const ctx = {person:true,origin:{...north,taskId:'normal'}}
   const access = new Set(options.grants)
   const intake = {
     projects: () => [{id:'north',name:'North',workflows:[]},{id:'south',name:'South',workflows:[]}],
-    search({projectId}) {
+    search({projectId,query}) {
+      searches.push({projectId,query})
       if (!access.has(projectId)) throw new Error('Grant required')
       return []
     },
@@ -38,6 +41,7 @@ function setup(t, options = {}) {
     commands:{ValidationError:Error,register:(key,fn)=>{commands[key]=fn}},
     workspace:{
       openStore:()=>db,fromOwnView:()=>ctx.person,
+      ...(options.person && {person:options.person}),
       currentTask:()=>{if(ctx.person) throw new Error();return ctx.origin},
       intake,taskOutbox:{list:()=>options.history || []},
       async resume(origin,content) {
@@ -47,7 +51,7 @@ function setup(t, options = {}) {
     }
   })
   t.after(()=>clean.reverse().forEach(fn=>fn()))
-  return {db,calls,submitted,grants,ctx,call:(name,input)=>commands['atelier-outbox.'+name](input)}
+  return {db,calls,submitted,grants,searches,ctx,call:(name,input)=>commands['atelier-outbox.'+name](input)}
 }
 
 test('only the project view edits and applies, while preflight exposes only applied style and cannot enqueue',async t=>{
@@ -323,4 +327,179 @@ test('parallel learning snapshots conditions separately, shares the temporary gr
   ctx.origin = calls[1].origin
   await assert.rejects(call('agent.voice-result',{...sample,id:second.learning.id}))
   assert.deepEqual(await call('agent.propose',{voiceOnly:true}),{instructions:''})
+})
+
+test('the primary admin and older cores read and update the same legacy row and use the same prompt',async t=>{
+  const prompts = []
+  for (const person of [undefined,()=>admin]) {
+    const {db,call,calls} = setup(t,{person})
+    db.prepare('INSERT INTO outbox_voice VALUES(?,?)').run('north',JSON.stringify({...draft,revision:5,applied:'Existing'}))
+    const original = await call('voice',north)
+    assert.equal(original.applied,'Existing')
+    assert.deepEqual(original.comments,[note])
+    const saved = await call('voiceSave',{...ref(original),text:'Updated',apply:true})
+    const rows = db.prepare('SELECT project_id,profile FROM outbox_voice').all()
+    assert.equal(rows.length,1)
+    assert.equal(rows[0].project_id,'north')
+    assert.equal(JSON.parse(rows[0].profile).applied,'Updated')
+    const {learning} = await call('voiceLearn',saved)
+    assert.match(learning.id,/^[a-f0-9-]{36}$/)
+    prompts.push(calls[0].content.replaceAll(learning.id,'RUN'))
+  }
+  assert.equal(prompts[0],prompts[1])
+  assert.ok(!prompts[1].includes(admin.name))
+})
+
+test('view edits and task reads isolate each person within the real project',async t=>{
+  let identity = admin
+  const {db,ctx,call} = setup(t,{person:()=>{
+    if (!identity) throw new Error('No verified identity')
+    return identity
+  }})
+  const read = guideId => call('agent.propose',{voiceOnly:true,guideId})
+  const initial = await call('voice',north)
+  const saved = await call('voiceSave',{...draft,apply:true})
+  const custom = await call('voiceManage',{...ref(saved),action:'create',...managers})
+  await call('voiceSave',{...custom,text:'Admin guide',apply:true})
+  const original = await call('voice',north)
+  identity = member
+  const spoof = {...north,memberId:admin.memberId,primary:true}
+  assert.deepEqual(await call('voice',spoof),initial)
+  await assert.rejects(call('voice',custom))
+  await assert.rejects(call('voiceManage',{...custom,action:'delete'}))
+  await assert.rejects(call('voiceSave',{...custom,text:'Changed'}))
+  ctx.person = false
+  assert.deepEqual(await read(),{instructions:''})
+  await assert.rejects(read(custom.guideId))
+  await assert.rejects(call('agent.propose',{voiceOnly:true,memberId:admin.memberId}))
+  ctx.person = true
+  const own = await call('voiceSave',{...spoof,revision:0,text:'Brief',comments:[],apply:true})
+  assert.equal(own.projectId,'north')
+  assert.equal(own.revision,1)
+  const personal = await call('voiceManage',{...ref(own),action:'create',...peers})
+  assert.deepEqual(personal.guides.map(g=>g.name),[peers.name,initial.name])
+  const key = 'north:'+member.memberId
+  const row = db.prepare('SELECT profile FROM outbox_voice WHERE project_id=?').get(key)
+  assert.equal(JSON.parse(row.profile).projectId,'north')
+  identity = admin
+  assert.deepEqual(await call('voice',north),original)
+  for (const op of ['voice','voiceSave','voiceLearn','voiceManage']) {
+    await assert.rejects(call(op,{...own,projectId:key,action:'create'}),/找不到此專案/)
+  }
+  ctx.person = false
+  assert.deepEqual(await read(custom.guideId),{instructions:'Admin guide'})
+  assert.deepEqual(await read('default'),{instructions:draft.text})
+  identity = member
+  assert.deepEqual(await read(),{instructions:'Brief'})
+  ctx.origin.projectId = 'south'
+  assert.deepEqual(await read(),{instructions:''})
+  ctx.origin.projectId = 'north'
+  identity = null
+  await assert.rejects(read())
+  ctx.person = true
+  await assert.rejects(call('voice',north))
+  await assert.rejects(call('voiceSave',original))
+})
+
+test('overlapping learning runs bind each snapshot and result to its own task even when unassigned',async t=>{
+  let identity = member
+  const person = t.mock.fn(()=>identity)
+  const {call,calls,ctx,submitted,searches,grants} = setup(t,{person})
+  const own = await call('voiceSave',{...north,revision:0,text:'Personal draft'})
+  identity = admin
+  const original = await call('voiceSave',draft)
+  identity = member
+  const pending = call('voiceLearn',{...ref(own),memberId:admin.memberId})
+  identity = admin
+  const [first,second] = await Promise.all([pending,call('voiceLearn',original)])
+  const {id} = first.learning, other = second.learning.id
+  const nonce = id.split(':')[0]
+  assert.equal(id,nonce+':'+member.memberId)
+  assert.notEqual(first.learning.taskId,second.learning.taskId)
+  assert.equal(first.projectId,'north')
+  assert.deepEqual(grants,[['north',true],['north',false]])
+  assert.deepEqual(searches,[{...north,query:nonce}])
+  assert.ok(searches[0].query.length <= 256)
+  assert.deepEqual(submitted.map(s=>s.key),['voice:'+nonce,'voice:'+other])
+  assert.ok(submitted.every(s=>s.projectId==='north' && s.key.length<=512))
+  const mine = calls.find(wake=>wake.origin.taskId===first.learning.taskId)
+  const theirs = calls.find(wake=>wake.origin.taskId===second.learning.taskId)
+  assert.ok(mine.content.includes(JSON.stringify(member.name)))
+  assert.ok(mine.content.includes(id))
+  assert.match(mine.content,/connection.*"access"/i)
+  assert.ok(!theirs.content.includes(JSON.stringify(member.name)))
+  ctx.person = false
+  person.mock.resetCalls()
+  ctx.origin = mine.origin
+  assert.deepEqual(await call('agent.voice-input',{id}),{text:own.text,comments:[],references:[]})
+  for (const forged of [other,nonce,other+':'+member.memberId,id+':extra']) {
+    await assert.rejects(call('agent.voice-input',{id:forged}))
+    await assert.rejects(call('agent.voice-result',{...sample,id:forged}))
+  }
+  ctx.origin = theirs.origin
+  await assert.rejects(call('agent.voice-input',{id}))
+  await assert.rejects(call('agent.voice-result',{...sample,id}))
+  assert.deepEqual((await call('agent.voice-input',{id:other})).comments,[note])
+  await call('agent.voice-result',{id:other,error:'access'})
+  ctx.origin = mine.origin
+  await call('agent.voice-result',{...sample,id})
+  assert.equal(person.mock.callCount(),0)
+  ctx.person = true
+  const failed = await call('voice',north)
+  assert.match(failed.learning.error,/帳號/)
+  assert.equal(failed.text,draft.text)
+  identity = member
+  const ready = await call('voice',north)
+  assert.deepEqual(ready.learning,{...first.learning,status:'ready',...sample})
+  assert.equal(ready.text,own.text)
+  assert.equal(ready.revision,own.revision)
+})
+
+test('an expired personal run and a failed retry leave the other person’s pending run untouched',async t=>{
+  let at = Date.now(), identity = member
+  t.mock.method(Date,'now',()=>at)
+  const wake = Promise.withResolvers()
+  const {call,ctx,calls} = setup(t,{person:()=>identity,resume:()=>{
+    if (calls.length===3) return wake.promise
+  }})
+  const first = await call('voiceLearn',draft)
+  at += 3600000
+  identity = admin
+  const pending = await call('voiceLearn',draft)
+  ctx.person = false
+  ctx.origin = calls[0].origin
+  await assert.rejects(call('agent.voice-result',{...sample,id:first.learning.id}))
+  ctx.person = true
+  identity = member
+  assert.equal((await call('voice',north)).learning.status,'failed')
+  const retry = await call('voiceLearn',draft)
+  identity = admin
+  wake.reject(new Error('Wake interrupted'))
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(await call('voice',north),pending)
+  identity = member
+  const current = await call('voice',north)
+  assert.equal(current.learning.id,retry.learning.id)
+  assert.match(current.learning.error,/未回傳/)
+})
+
+test('personal learning uses the exact approved voice SQL',async t=>{
+  const db = new DatabaseSync(':memory:')
+  const exec = t.mock.method(db,'exec'), prepare = t.mock.method(db,'prepare')
+  const {call} = setup(t,{db,person:()=>member})
+  const statements = fn => fn.mock.calls.map(c=>c.arguments[0])
+  assert.deepEqual(statements(exec).filter(sql=>sql.includes('outbox_voice')),[
+    'CREATE TABLE IF NOT EXISTS outbox_voice (project_id TEXT PRIMARY KEY, profile TEXT NOT NULL)'
+  ])
+  exec.mock.resetCalls()
+  prepare.mock.resetCalls()
+  await call('voiceLearn',draft)
+  await assert.rejects(call('voiceSave',{...draft,revision:5}))
+  assert.deepEqual(new Set(statements(exec)),new Set(['BEGIN IMMEDIATE','COMMIT','ROLLBACK']))
+  assert.deepEqual(new Set(statements(prepare)),new Set([
+    'SELECT profile FROM outbox_voice WHERE project_id=?',
+    `SELECT json_extract(payload,'$.service') AS service, json_extract(payload,'$.target') AS target
+    FROM outbox_items WHERE project_id=? AND state='sent' ORDER BY created_at DESC LIMIT 200`,
+    'INSERT INTO outbox_voice VALUES(?,?) ON CONFLICT(project_id) DO UPDATE SET profile=excluded.profile'
+  ]))
 })
