@@ -673,7 +673,7 @@ test('the member page waits until it is in front and a refused read keeps the te
   const listeners=new Set(),calls=[]
   const guide={projectId:'leaf',guideId:'default',revision:2,text:'Saved guide',comments:[],applied:'',name:'預設語氣',learning:null,
     guides:[{guideId:'default',name:'預設語氣',active:false}]}
-  const {$,window:w}=mount(t,{
+  const {$,w}=mount(t,{
     onState(cb){listeners.add(cb);if(state)cb(state);return ()=>listeners.delete(cb)},
     async call(path){
       calls.push(path)
