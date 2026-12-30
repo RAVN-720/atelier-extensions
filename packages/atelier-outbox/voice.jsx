@@ -196,7 +196,7 @@ function CreateGuide({ act, busy, close, Modal, error }) {
   </Modal>
 }
 
-// Keep editable profiles in this view. An older core may have cached a shared project guide.
+// One serialized save stream per open project. The host keeps confirmed values per member.
 // A late save acknowledges only the snapshot it sent.
 function ProjectVoice({ call, project, select, close, selector, Modal, openTask }) {
   const editor = useRef(null), draft = useRef(), pending = useRef(), dirty = useRef(false), generation = useRef(0)
@@ -211,6 +211,7 @@ function ProjectVoice({ call, project, select, close, selector, Modal, openTask 
       const guideId = draft.current?.guideId ?? 'default'
       const next = await trackRead(call('voice', { projectId, guideId }), 'voice')
       if (at !== generation.current) return
+      saveConfirmed(['voice', projectId, guideId], next)
       stale('')
       if (dirty.current || pending.current || acting.current || editor.current?.focused()) {
         if (draft.current && JSON.stringify(next.learning) !== JSON.stringify(draft.current.learning)) update({ ...draft.current, learning: next.learning })
@@ -218,6 +219,9 @@ function ProjectVoice({ call, project, select, close, selector, Modal, openTask 
     } catch (e) { if (at === generation.current && e?.definitive) stale(message(e)) }
   }
   useEffect(() => {
+    void readConfirmed(['voice',projectId,'default']).then(value => {
+      if (value && !draft.current && !dirty.current && generation.current === 1) update(value)
+    })
     void read()
     const refresh = () => { if (!document.hidden) void read() }
     const timer = setInterval(() => { if (!draft.current || draft.current.learning?.status === 'pending') refresh() }, 4000)

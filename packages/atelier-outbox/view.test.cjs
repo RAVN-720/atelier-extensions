@@ -607,14 +607,14 @@ test('the English voice controls apply the guide without claiming a project-wide
   await waitFor(()=>$('.voice-title [role=status]').textContent==='Applied')
 })
 
-test('a cached project list opens without restoring or saving an editable voice profile',async t=>{
+test('the last confirmed guide shows while the current one loads, then updates in place',async t=>{
   const projects=[{id:'leaf',name:'Leaf'}]
   const reads=[],saved=[]
   const {button,$,profile,refresh}=voiceScreen(t,{
     async readConfirmed(key){
       reads.push(key)
       if(key==='voiceProjects')return projects
-      if(key[0]==='voice')return {...profile,text:'Previous shared guide'}
+      if(key[0]==='voice')return {...profile,text:'Previous guide'}
     },
     async saveConfirmed(key,value){saved.push([key,value])}
   })
@@ -623,12 +623,11 @@ test('a cached project list opens without restoring or saving an editable voice 
   ;(await waitFor(()=>button('代寫語氣'))).click()
   await waitFor(()=>release)
   assert.ok(reads.includes('voiceProjects'))
-  assert.ok(!reads.some(key=>key[0]==='voice'))
-  assert.equal($('.voice-paper'),null)
+  assert.equal((await waitFor(()=>$('.voice-paper .prompt-editor'))).textContent,'Previous guide')
   release(structuredClone(profile))
-  assert.equal((await waitFor(()=>$('.voice-paper .prompt-editor'))).textContent,profile.text)
+  await waitFor(()=>$('.voice-paper .prompt-editor').textContent===profile.text)
   assert.ok(saved.some(([key])=>key==='voiceProjects'))
-  assert.ok(!saved.some(([key])=>key[0]==='voice'))
+  assert.equal(saved.find(([key])=>key[0]==='voice')[0].join('/'),'voice/leaf/default')
 })
 
 test('learning waits for confirmation, keeps the guide through refresh failures and reviews a separate suggestion',async t=>{
